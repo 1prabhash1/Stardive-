@@ -230,6 +230,7 @@ class MainActivity : ComponentActivity() {
                             onSetClipboardEnabled = { session.setClipboardPermissionEnabled(it) },
                             onOpenOverlaySettings = { openOverlaySettings() },
                             onToggleMediaProjectionFallback = toggleMediaProjectionFallback,
+                            onSetBurstMediaProjectionEnabled = { session.setBurstMediaProjectionEnabled(it) },
                             onRequestMicPermission = requestPermissions,
                             onOpenCustomProvider = { navController.navigate(ROUTE_CUSTOM_PROVIDER) },
                         )

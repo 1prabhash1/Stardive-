@@ -4,7 +4,7 @@
     <string name="accessibility_service_description">Reads on-screen controls, takes screenshots during active voice sessions, and performs taps, swipes, and typing that you ask for.</string>
     <string name="notification_channel_name">Voice Session</string>
     <string name="notification_channel_description">Shows what Stardive heard and is doing during an active session, with a Stop button.</string>
-    <string name="tagline_idle">Tap Talk, then leave the app and speak.</string>
+    <string name="tagline_idle">Tap Talk and control your phone by voice.</string>
     <string name="action_talk">Talk</string>
     <string name="action_stop">Stop</string>
     <string name="action_cancel">Cancel</string>
@@ -42,6 +42,8 @@
     <string name="label_notification_access">Notification access</string>
     <string name="label_clipboard_access">Clipboard access</string>
     <string name="desc_clipboard_access">Paste text and copy prompts</string>
+    <string name="label_burst_media_projection">Burst MediaProjection</string>
+    <string name="desc_burst_media_projection">Warm multi-buffer capture for faster frames</string>
     <string name="action_open_sms">Open SMS</string>
     <string name="action_ai_good">Good</string>
     <string name="action_ai_try_next">Try %1$s</string>

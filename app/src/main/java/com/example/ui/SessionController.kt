@@ -141,6 +141,7 @@ data class SessionUiState(
     val micPermissionGranted: Boolean = false,
     val overlayPermissionGranted: Boolean = false,
     val mediaProjectionReady: Boolean = false,
+    val burstMediaProjectionEnabled: Boolean = false,
     val exactAlarmPermitted: Boolean = true,
     val phonePermissionGranted: Boolean = false,
     val notificationsGranted: Boolean = true,
@@ -225,6 +226,7 @@ class SessionController(application: Application) : AndroidViewModel(application
             micPermissionGranted = hasMicPermission(),
             overlayPermissionGranted = Settings.canDrawOverlays(appContext),
             mediaProjectionReady = MediaProjectionCaptureService.isReady.value,
+            burstMediaProjectionEnabled = MediaProjectionCaptureService.isBurstModeEnabled(appContext),
             exactAlarmPermitted = AlarmPlanner.canScheduleExactAlarms(appContext),
             phonePermissionGranted = hasPhonePermission(),
             notificationsGranted = hasNotificationPermission(),
@@ -369,6 +371,11 @@ class SessionController(application: Application) : AndroidViewModel(application
     fun setClipboardPermissionEnabled(enabled: Boolean) {
         ClipboardAccess.setEnabled(appContext, enabled)
         _uiState.update { it.copy(clipboardPermissionEnabled = enabled) }
+    }
+
+    fun setBurstMediaProjectionEnabled(enabled: Boolean) {
+        MediaProjectionCaptureService.setBurstModeEnabled(appContext, enabled)
+        _uiState.update { it.copy(burstMediaProjectionEnabled = enabled) }
     }
 
     fun setGeminiModelCategory(category: GeminiModelCategory) {

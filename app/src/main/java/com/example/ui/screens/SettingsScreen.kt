@@ -73,6 +73,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.actionmodels.VoiceChoice
+import com.example.core.live.GeminiModelCatalog
+import com.example.core.live.GeminiModelCategory
 import com.example.core.live.LiveAuthMode
 import com.example.data.ActionCatalog
 import com.example.data.KeyProvider
@@ -118,6 +120,7 @@ fun SettingsScreen(
     onSetClipboardEnabled: (Boolean) -> Unit = {},
     onOpenOverlaySettings: () -> Unit,
     onToggleMediaProjectionFallback: () -> Unit,
+    onSetBurstMediaProjectionEnabled: (Boolean) -> Unit = {},
     onRequestMicPermission: () -> Unit,
     onOpenCustomProvider: () -> Unit = {},
 ) {
@@ -201,8 +204,22 @@ fun SettingsScreen(
                                         EngineMode.OPEN_ROUTER -> NeonBlue
                                         EngineMode.CUSTOM_PROVIDER -> AuroraIndigo
                                     }
+                                    val selectedGeminiRaw = if (state.geminiModelCategory == GeminiModelCategory.LIVE) {
+                                        state.geminiLiveModel
+                                    } else {
+                                        state.geminiStaticModel
+                                    }
+                                    val selectedGeminiBare = GeminiModelCatalog.bareId(selectedGeminiRaw)
+                                    val selectedGeminiName = GeminiModelCatalog.displayNameFor(
+                                        rawId = selectedGeminiRaw,
+                                        category = state.geminiModelCategory,
+                                    )
+                                    val engineTitle = when (mode) {
+                                        EngineMode.GEMINI_LIVE -> selectedGeminiName
+                                        else -> mode.title
+                                    }
                                     val shortDesc = when (mode) {
-                                        EngineMode.GEMINI_LIVE -> "Real-time voice & vision via Gemini"
+                                        EngineMode.GEMINI_LIVE -> "${state.geminiModelCategory.label} · $selectedGeminiBare"
                                         EngineMode.OPEN_ROUTER -> "Works with OpenRouter & Speech-to-Text"
                                         EngineMode.CUSTOM_PROVIDER -> if (state.customProviderConfig.isConfigured) {
                                             state.customProviderConfig.modelId
@@ -264,7 +281,7 @@ fun SettingsScreen(
                                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                                 ) {
                                                     Text(
-                                                        text = mode.title,
+                                                        text = engineTitle,
                                                         style = MaterialTheme.typography.titleMedium,
                                                         fontWeight = FontWeight.Bold,
                                                         color = StarlightWhite,
@@ -419,11 +436,19 @@ fun SettingsScreen(
                                             state.firebaseLiveAvailable -> "No Key"
                                             else -> "Add"
                                         }
+                                        val selectedGeminiName = GeminiModelCatalog.displayNameFor(
+                                            rawId = if (state.geminiModelCategory == GeminiModelCategory.LIVE) {
+                                                state.geminiLiveModel
+                                            } else {
+                                                state.geminiStaticModel
+                                            },
+                                            category = state.geminiModelCategory,
+                                        )
                                         val geminiSubtitle = when {
-                                            state.geminiKeySaved -> "Personal key for Gemini 4 Live"
+                                            state.geminiKeySaved -> "${state.geminiModelCategory.label} · $selectedGeminiName"
                                             isBackendMode -> "Using custom token backend"
                                             state.firebaseLiveAvailable -> "No API Key ready · Tap to add key"
-                                            else -> "Key for Gemini 4 Live"
+                                            else -> "Key for $selectedGeminiName"
                                         }
                                         ProviderRow(
                                             provider = KeyProvider.GEMINI,
@@ -531,13 +556,11 @@ fun SettingsScreen(
                                     testTag = "settings_overlay_row",
                                 )
                                 NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
-                                SystemRow(
-                                    icon = Icons.Rounded.Screenshot,
-                                    title = "Fallback Screen Capture",
-                                    status = if (state.mediaProjectionReady) "Active" else "Enable",
-                                    ready = state.mediaProjectionReady,
-                                    onClick = onToggleMediaProjectionFallback,
-                                    testTag = "settings_mediaprojection_row",
+                                FallbackAndBurstCaptureRow(
+                                    captureReady = state.mediaProjectionReady,
+                                    burstEnabled = state.burstMediaProjectionEnabled,
+                                    onToggleCapture = onToggleMediaProjectionFallback,
+                                    onSetBurstEnabled = onSetBurstMediaProjectionEnabled,
                                 )
                                 NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
                                 SystemRow(
@@ -549,9 +572,14 @@ fun SettingsScreen(
                                     testTag = "settings_notification_access_row",
                                 )
                                 NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
-                                ClipboardPermissionRow(
+                                PermissionToggleRow(
+                                    icon = Icons.Rounded.ContentPaste,
+                                    title = stringResource(R.string.label_clipboard_access),
+                                    subtitle = stringResource(R.string.desc_clipboard_access),
                                     enabled = state.clipboardPermissionEnabled,
                                     onToggle = onSetClipboardEnabled,
+                                    rowTestTag = "settings_clipboard_row",
+                                    switchTestTag = "settings_clipboard_switch",
                                 )
                             }
                         }
@@ -977,23 +1005,31 @@ private fun SystemRow(
 }
 
 @Composable
-private fun ClipboardPermissionRow(
-    enabled: Boolean,
-    onToggle: (Boolean) -> Unit,
+private fun FallbackAndBurstCaptureRow(
+    captureReady: Boolean,
+    burstEnabled: Boolean,
+    onToggleCapture: () -> Unit,
+    onSetBurstEnabled: (Boolean) -> Unit,
 ) {
     val iconTint by animateColorAsState(
-        targetValue = if (enabled) SignalEmerald else StarlightMuted,
+        targetValue = if (captureReady) SignalEmerald else if (burstEnabled) HorizonCyan else SignalAmber,
         animationSpec = tween(200),
-        label = "clipboard_icon_tint",
+        label = "fallback_burst_icon_tint",
     )
+    val subtitle = when {
+        captureReady && burstEnabled -> "Active · Burst mode on"
+        captureReady -> "Active · Tap to stop"
+        burstEnabled -> "Burst ready · Tap to enable"
+        else -> "Tap to enable screen capture"
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .clickable { onToggle(!enabled) }
+            .heightIn(min = 66.dp)
+            .clickable(onClick = onToggleCapture)
             .padding(horizontal = 16.dp, vertical = 10.dp)
-            .testTag("settings_clipboard_row"),
+            .testTag("settings_mediaprojection_row"),
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -1003,7 +1039,7 @@ private fun ClipboardPermissionRow(
                 .background(iconTint.copy(alpha = 0.16f)),
         ) {
             Icon(
-                imageVector = Icons.Rounded.ContentPaste,
+                imageVector = Icons.Rounded.Screenshot,
                 contentDescription = null,
                 tint = iconTint,
                 modifier = Modifier.size(18.dp),
@@ -1012,12 +1048,95 @@ private fun ClipboardPermissionRow(
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = stringResource(R.string.label_clipboard_access),
+                text = "Fallback Screen Capture",
+                style = MaterialTheme.typography.bodyLarge,
+                color = StarlightWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (captureReady) SignalEmerald else StarlightMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+        ) {
+            Text(
+                text = "BURST",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.8.sp,
+                color = if (burstEnabled) SignalEmerald else StarlightMuted,
+            )
+            Switch(
+                checked = burstEnabled,
+                onCheckedChange = onSetBurstEnabled,
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = SignalEmerald,
+                    checkedThumbColor = Obsidian,
+                    uncheckedTrackColor = DeepSpace,
+                    uncheckedBorderColor = BorderSubtle,
+                ),
+                modifier = Modifier.testTag("settings_burst_mediaprojection_switch"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PermissionToggleRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    rowTestTag: String,
+    switchTestTag: String,
+) {
+    val iconTint by animateColorAsState(
+        targetValue = if (enabled) SignalEmerald else StarlightMuted,
+        animationSpec = tween(200),
+        label = "${rowTestTag}_icon_tint",
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .clickable { onToggle(!enabled) }
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag(rowTestTag),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(iconTint.copy(alpha = 0.16f)),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 color = StarlightWhite,
             )
             Text(
-                text = stringResource(R.string.desc_clipboard_access),
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = StarlightMuted,
                 maxLines = 1,
@@ -1034,8 +1153,9 @@ private fun ClipboardPermissionRow(
                 uncheckedTrackColor = DeepSpace,
                 uncheckedBorderColor = BorderSubtle,
             ),
-            modifier = Modifier.testTag("settings_clipboard_switch"),
+            modifier = Modifier.testTag(switchTestTag),
         )
     }
 }
+
 

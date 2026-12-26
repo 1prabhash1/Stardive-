@@ -140,6 +140,13 @@ object GeminiModelCatalog {
     fun defaultsFor(category: GeminiModelCategory): List<GeminiModelOption> =
         if (category == GeminiModelCategory.LIVE) DEFAULT_LIVE_MODELS else DEFAULT_STATIC_MODELS
 
+    fun displayNameFor(rawId: String, category: GeminiModelCategory): String {
+        val bare = bareId(rawId)
+        if (bare.isEmpty()) return if (category == GeminiModelCategory.LIVE) "Gemini 4 Live" else "Gemini 4 Hydrogen"
+        val known = (DEFAULT_LIVE_MODELS + DEFAULT_STATIC_MODELS).firstOrNull { it.bareId == bare }
+        return known?.displayName ?: humanizeModelId(bare)
+    }
+
     /**
      * Fetches models available on [apiKey] from `GET /v1beta/models` and filters
      * them into [category] (Live vs Static text-out).
