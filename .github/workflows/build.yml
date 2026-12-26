@@ -3,8 +3,16 @@ name: Build Android App
 on:
   push:
     branches: [ main, master ]
+    paths-ignore:
+      - '**/*.md'
+      - 'backend/**'
+      - 'public/**'
   pull_request:
     branches: [ main, master ]
+    paths-ignore:
+      - '**/*.md'
+      - 'backend/**'
+      - 'public/**'
   workflow_dispatch:
 
 permissions:
@@ -14,10 +22,14 @@ concurrency:
   group: android-build-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
+
 jobs:
   build:
     name: Test & Build Debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -32,22 +44,27 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK Platform 37 (fallback to latest installed)
+      - name: Ensure Android SDK Platform 37
         run: |
-          sdkmanager --update || true
-          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" || \
-            sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" || true
+          if [ ! -d "$ANDROID_HOME/platforms/android-37" ]; then
+            sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" || \
+              sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          fi
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
-      - name: Prepare debug keystore
+      - name: Prepare debug keystore & .env
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
             else
-              keytool -genkeypair -v \
+              keytool -genkeypair -noprompt \
                 -keystore debug.keystore \
                 -storepass android \
                 -alias androiddebugkey \
@@ -58,34 +75,16 @@ jobs:
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
           fi
-
-      - name: Prepare .env from .env.example
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
           fi
           if [ -n "$GEMINI_API_KEY" ]; then
             printf '\nGEMINI_API_KEY=%s\n' "$GEMINI_API_KEY" >> .env
           fi
+          chmod +x gradlew
 
-      - name: Restore google-services.json from secret if missing
-        env:
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-        run: |
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
-          fi
-
-      - name: Make Gradle wrapper executable
-        run: chmod +x gradlew
-
-      - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
-
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: Test & build Debug APK
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --build-cache --parallel --stacktrace
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -107,6 +106,7 @@ jobs:
   release:
     name: Build Release APK (Signed)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: build
     if: >-
       github.event_name == 'workflow_dispatch' ||
@@ -116,7 +116,6 @@ jobs:
       STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
 
     steps:
       - name: Check signing secrets
@@ -144,18 +143,21 @@ jobs:
         if: steps.check_secrets.outputs.ready == 'true'
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK Platform 37 (fallback to latest installed)
+      - name: Ensure Android SDK Platform 37
         if: steps.check_secrets.outputs.ready == 'true'
         run: |
-          sdkmanager --update || true
-          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" || \
-            sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" || true
+          if [ ! -d "$ANDROID_HOME/platforms/android-37" ]; then
+            sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" || \
+              sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          fi
 
       - name: Set up Gradle
         if: steps.check_secrets.outputs.ready == 'true'
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
 
-      - name: Decode release keystore & configs
+      - name: Prepare release keystore & .env
         if: steps.check_secrets.outputs.ready == 'true'
         run: |
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
@@ -165,17 +167,13 @@ jobs:
           if [ -n "$GEMINI_API_KEY" ]; then
             printf '\nGEMINI_API_KEY=%s\n' "$GEMINI_API_KEY" >> .env
           fi
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
-          fi
+          chmod +x gradlew
 
       - name: Build Release APK
         if: steps.check_secrets.outputs.ready == 'true'
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-        run: |
-          chmod +x gradlew
-          ./gradlew :app:assembleRelease --stacktrace
+        run: ./gradlew :app:assembleRelease --build-cache --parallel --stacktrace
 
       - name: Upload Release APK
         if: steps.check_secrets.outputs.ready == 'true'
