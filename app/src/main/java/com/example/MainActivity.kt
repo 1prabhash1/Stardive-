@@ -24,6 +24,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -68,21 +71,35 @@ class MainActivity : ComponentActivity() {
                     session.refreshEnvironmentState()
                 }
 
+                var pendingBurstConsent by rememberSaveable { mutableStateOf(false) }
+
                 val mediaProjectionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.StartActivityForResult(),
                 ) { result ->
                     val data = result.data
                     if (result.resultCode == Activity.RESULT_OK && data != null) {
+                        if (pendingBurstConsent) {
+                            session.setBurstMediaProjectionEnabled(true)
+                            pendingBurstConsent = false
+                        }
                         MediaProjectionCaptureService.startWithConsent(this@MainActivity, result.resultCode, data)
+                    } else if (pendingBurstConsent) {
+                        pendingBurstConsent = false
+                        session.setBurstMediaProjectionEnabled(false)
                     }
+                }
+
+                val launchMediaProjectionConsent = { forBurst: Boolean ->
+                    pendingBurstConsent = forBurst
+                    val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
                 }
 
                 val toggleMediaProjectionFallback = {
                     if (state.mediaProjectionReady) {
                         session.stopMediaProjectionFallback()
                     } else {
-                        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                        mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                        launchMediaProjectionConsent(false)
                     }
                 }
 
@@ -230,7 +247,13 @@ class MainActivity : ComponentActivity() {
                             onSetClipboardEnabled = { session.setClipboardPermissionEnabled(it) },
                             onOpenOverlaySettings = { openOverlaySettings() },
                             onToggleMediaProjectionFallback = toggleMediaProjectionFallback,
-                            onSetBurstMediaProjectionEnabled = { session.setBurstMediaProjectionEnabled(it) },
+                            onSetBurstMediaProjectionEnabled = { enabled ->
+                                if (enabled && !state.mediaProjectionReady) {
+                                    launchMediaProjectionConsent(true)
+                                } else {
+                                    session.setBurstMediaProjectionEnabled(enabled)
+                                }
+                            },
                             onRequestMicPermission = requestPermissions,
                             onOpenCustomProvider = { navController.navigate(ROUTE_CUSTOM_PROVIDER) },
                         )

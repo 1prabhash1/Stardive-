@@ -106,6 +106,7 @@ class MediaProjectionCaptureService : Service() {
                 mp.registerCallback(object : MediaProjection.Callback() {
                     override fun onStop() {
                         if (projection === mp) {
+                            releaseBurstPipeline()
                             projection = null
                             _activeInstance.value = null
                             _isReady.value = false

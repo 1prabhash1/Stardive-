@@ -1,6 +1,7 @@
 package com.example.core.actionmodels
 
 import com.example.core.protocol.Action
+import com.example.core.protocol.ScrollDirection
 import com.example.core.protocol.SwipeDirection
 import kotlin.math.roundToInt
 
@@ -14,6 +15,7 @@ object ActionLine {
         is Action.TapPoint -> "tap_xy ${fmtCoord(action.x)} ${fmtCoord(action.y)}"
         is Action.Type -> "type \"${escape(action.text)}\""
         Action.Enter -> "enter"
+        is Action.Scroll -> "scroll ${action.direction.wire}"
         is Action.Swipe -> "swipe ${action.direction.wire}"
         is Action.DrawPath -> "draw_path ${action.points.joinToString(";") { "${fmtCoord(it.first)},${fmtCoord(it.second)}" }}"
         Action.Home -> "home"
@@ -43,6 +45,7 @@ object ActionLine {
             "enter" -> if (isNote(arg)) Action.Enter else null
             "home" -> if (isNote(arg)) Action.Home else null
             "back" -> if (isNote(arg)) Action.Back else null
+            "scroll" -> parseScroll(arg)
             "swipe" -> parseSwipe(arg)
             "draw_path", "draw-path", "drawpath" -> parseDrawPath(arg)
             "open" -> parseTextArg(arg)?.takeIf { it.isNotEmpty() }?.let { Action.Open(it) }
@@ -71,6 +74,13 @@ object ActionLine {
         val y = match.groupValues[2].toDoubleOrNull() ?: return null
         if (!isNote(match.groupValues[3])) return null
         return x to y
+    }
+
+    private fun parseScroll(raw: String): Action.Scroll? {
+        val match = Regex("""^(up|down|left|right)(.*)$""", RegexOption.IGNORE_CASE).find(raw.trim())
+            ?: return null
+        if (!isNote(match.groupValues[2])) return null
+        return ScrollDirection.parse(match.groupValues[1])?.let { Action.Scroll(it) }
     }
 
     private fun parseSwipe(raw: String): Action.Swipe? {
@@ -177,7 +187,7 @@ object ActionLine {
  */
 class ActionLineParser {
     private val pending = StringBuilder()
-    private val keywords = listOf("tap", "type", "enter", "swipe", "draw_path", "home", "back", "open", "wait", "confirm", "say", "done")
+    private val keywords = listOf("tap", "type", "enter", "scroll", "swipe", "draw_path", "home", "back", "open", "wait", "confirm", "say", "done")
 
     fun feed(delta: String): List<Action> {
         pending.append(delta)

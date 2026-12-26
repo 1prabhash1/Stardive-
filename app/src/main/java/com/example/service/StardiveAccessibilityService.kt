@@ -28,6 +28,7 @@ import com.example.core.protocol.OverlayPoint
 import com.example.core.protocol.PhoneControl
 import com.example.core.protocol.ScreenElement
 import com.example.core.protocol.ScreenHintBox
+import com.example.core.protocol.ScrollDirection
 import com.example.core.protocol.SwipeDirection
 import com.example.core.safety.ScreenPrivacyGuard
 import kotlinx.coroutines.Dispatchers
@@ -160,6 +161,10 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
                     lastTappedElement = null
                     dispatchTap(action.x.toFloat(), action.y.toFloat())
                 }
+            }
+            is Action.Scroll -> {
+                lastTappedElement = null
+                dispatchScroll(action.direction, decidedFrom)
             }
             is Action.Swipe -> {
                 lastTappedElement = null
@@ -454,6 +459,9 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
                 cls.contains("TextView") -> "StaticText"
                 else -> "Element"
             }
+            val actions = node.actionList
+            val canFwd = node.isScrollable && actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
+            val canBwd = node.isScrollable && actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
             out += ScreenElement(
                 index = out.size + 1,
                 kind = kind,
@@ -471,6 +479,8 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
                 isPassword = isSensitive,
                 packageName = node.packageName?.toString().orEmpty(),
                 isScrollable = node.isScrollable,
+                canScrollForward = canFwd,
+                canScrollBackward = canBwd,
             )
         }
 
@@ -486,6 +496,60 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L))
             .build()
         dispatchGestureSuspend(gesture)
+    }
+
+    private suspend fun dispatchScroll(direction: ScrollDirection, decidedFrom: Observation) {
+        val width = decidedFrom.width.toFloat().coerceAtLeast(320f)
+        val height = decidedFrom.height.toFloat().coerceAtLeast(480f)
+        if (direction == ScrollDirection.UP) {
+            val scrollables = collectScrollableNodes()
+            val backwardCandidates = scrollables.filter { node ->
+                node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
+            }
+            for (node in backwardCandidates) {
+                if (runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) }.getOrDefault(false)) {
+                    return
+                }
+            }
+            // If already at the top of a scrollable container or browser page, NEVER pull top-to-bottom
+            // because Android Pull-to-Refresh triggers an unwanted page reload.
+            if (scrollables.isNotEmpty() || InputTargetResolver.isBrowserPackage(decidedFrom.appPackage)) {
+                return
+            }
+        }
+        dispatchSwipe(direction.toPhysicalSwipeDirection(), width, height)
+    }
+
+    private fun collectScrollableNodes(): List<AccessibilityNodeInfo> {
+        val out = mutableListOf<AccessibilityNodeInfo>()
+        val selfPkg = packageName
+        val activeWindows = runCatching { windows }.getOrNull().orEmpty()
+        for (window in activeWindows) {
+            if (window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+            val root = window.root ?: continue
+            if (root.packageName?.toString() == selfPkg && window.type != AccessibilityWindowInfo.TYPE_APPLICATION) {
+                continue
+            }
+            collectScrollablesRecursive(root, out)
+        }
+        if (out.isEmpty()) {
+            rootInActiveWindow?.let { collectScrollablesRecursive(it, out) }
+        }
+        return out
+    }
+
+    private fun collectScrollablesRecursive(
+        node: AccessibilityNodeInfo?,
+        out: MutableList<AccessibilityNodeInfo>,
+    ) {
+        if (node == null || out.size >= 40) return
+        if (!node.isVisibleToUser) return
+        if (node.isScrollable) {
+            out += node
+        }
+        for (i in 0 until node.childCount) {
+            collectScrollablesRecursive(node.getChild(i), out)
+        }
     }
 
     private suspend fun dispatchSwipe(direction: SwipeDirection, width: Float, height: Float) {

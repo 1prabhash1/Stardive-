@@ -752,7 +752,9 @@ class GeminiLiveSessionRunner(
         private val FOLLOW_UP_ACTION_TOOLS = setOf(
             "tap",
             "type_text",
+            "scroll",
             "swipe",
+            "reload_page",
             "draw_shape",
             "notify_user",
             "reply_notification",

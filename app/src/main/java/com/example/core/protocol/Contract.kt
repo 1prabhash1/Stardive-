@@ -20,6 +20,8 @@ data class ScreenElement(
     val isPassword: Boolean = false,
     val packageName: String = "",
     val isScrollable: Boolean = false,
+    val canScrollForward: Boolean = false,
+    val canScrollBackward: Boolean = false,
 ) {
     val centerX: Double get() = x + width / 2.0
     val centerY: Double get() = y + height / 2.0
@@ -103,6 +105,26 @@ enum class SwipeDirection(val wire: String) {
     }
 }
 
+/** Semantic viewport scroll direction (which direction on the page to reveal more content). */
+enum class ScrollDirection(val wire: String) {
+    DOWN("down"),
+    UP("up"),
+    LEFT("left"),
+    RIGHT("right");
+
+    fun toPhysicalSwipeDirection(): SwipeDirection = when (this) {
+        DOWN -> SwipeDirection.UP
+        UP -> SwipeDirection.DOWN
+        RIGHT -> SwipeDirection.LEFT
+        LEFT -> SwipeDirection.RIGHT
+    }
+
+    companion object {
+        fun parse(raw: String): ScrollDirection? =
+            entries.firstOrNull { it.wire.equals(raw.trim(), ignoreCase = true) }
+    }
+}
+
 /** One step decided by a vision action model. */
 sealed interface Action {
     data class Tap(val element: Int) : Action
@@ -113,6 +135,7 @@ sealed interface Action {
         val replace: Boolean = true,
     ) : Action
     data object Enter : Action
+    data class Scroll(val direction: ScrollDirection) : Action
     data class Swipe(val direction: SwipeDirection) : Action
     data class DrawPath(
         val points: List<Pair<Double, Double>>,
@@ -137,7 +160,8 @@ sealed interface Action {
             is Tap, is TapPoint -> "Tapping"
             is Type -> "Typing"
             Enter -> "Entering"
-            is Swipe -> "Scrolling"
+            is Scroll -> "Scrolling"
+            is Swipe -> "Swiping"
             is DrawPath -> "Drawing"
             Home -> "Going Home"
             Back -> "Going Back"

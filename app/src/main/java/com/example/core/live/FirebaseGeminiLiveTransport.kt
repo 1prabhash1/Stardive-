@@ -478,13 +478,28 @@ class FirebaseGeminiLiveTransport(
                     ),
                     optionalParameters = listOf("element", "replace", "submit"),
                 ),
+                "scroll" to FunctionDeclaration(
+                    name = "scroll",
+                    description = "Scroll the visible page or list in a viewport direction: 'down' moves down the page to see lower content (finger swipes bottom-to-top, never reloads), 'up' moves up to see upper content (won't pull-to-refresh if already at top), 'left'/'right' scrolls horizontally.",
+                    parameters = mapOf(
+                        "direction" to Schema.enumeration(
+                            values = listOf("down", "up", "left", "right"),
+                            description = "Viewport scroll direction",
+                        ),
+                    ),
+                ),
+                "reload_page" to FunctionDeclaration(
+                    name = "reload_page",
+                    description = "Reload/refresh the current webpage or feed. ONLY call this when the user explicitly asks to reload or refresh (or a page failed to load) — NEVER call this to scroll.",
+                    parameters = emptyMap(),
+                ),
                 "swipe" to FunctionDeclaration(
                     name = "swipe",
-                    description = "Swipe the screen in a direction: up, down, left, or right. In Hint mode, shows a directional arrow labeled 'Slide'.",
+                    description = "Raw physical finger swipe (NOT page scroll direction): direction='down' drags top-to-bottom and triggers Pull-to-Refresh RELOAD if at the top of a page! Always use the `scroll` tool to scroll down/up a page.",
                     parameters = mapOf(
                         "direction" to Schema.enumeration(
                             values = listOf("up", "down", "left", "right"),
-                            description = "Swipe direction",
+                            description = "Physical finger swipe direction",
                         ),
                     ),
                 ),

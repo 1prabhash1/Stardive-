@@ -10,6 +10,8 @@ import com.example.core.protocol.ModelEvent
 import com.example.core.protocol.ModelRequest
 import com.example.core.protocol.Observation
 import com.example.core.protocol.PhoneControl
+import com.example.core.protocol.ScrollDirection
+import com.example.core.protocol.ScrollNavigationGuard
 import com.example.core.protocol.SwipeDirection
 import com.example.core.protocol.TapGroundingGuard
 import kotlinx.coroutines.CancellationException
@@ -101,14 +103,14 @@ class AgentLoop(
             LocalCommand.SCROLL_DOWN -> {
                 cancelCurrentQuietly()
                 scope.launch {
-                    runLocalAction(Action.Swipe(SwipeDirection.UP), trimmed)
+                    runLocalAction(Action.Scroll(ScrollDirection.DOWN), trimmed)
                 }
                 return
             }
             LocalCommand.SCROLL_UP -> {
                 cancelCurrentQuietly()
                 scope.launch {
-                    runLocalAction(Action.Swipe(SwipeDirection.DOWN), trimmed)
+                    runLocalAction(Action.Scroll(ScrollDirection.UP), trimmed)
                 }
                 return
             }
@@ -394,6 +396,18 @@ class AgentLoop(
                             repeatedNoChangeCount = 0
                         }
 
+                        if (action is Action.Swipe &&
+                            action.direction == SwipeDirection.DOWN &&
+                            ScrollNavigationGuard.shouldBlockSwipeDownAsAccidentalReload(obsForAction, instruction)
+                        ) {
+                            history += CompletedStep(
+                                action = action,
+                                target = "",
+                                outcome = "blocked: swipe down at top of page triggers Pull-to-Refresh reload. Use scroll down instead.",
+                            )
+                            break
+                        }
+
                         onStatus(AgentStatus.acting(action, instruction))
                         if (action is Action.Wait) {
                             delay((action.seconds * 1000.0).toLong().coerceIn(0L, 5000L))
@@ -411,7 +425,7 @@ class AgentLoop(
                         i++
 
                         // After navigation actions, observe fresh screen before continuing.
-                        if (action is Action.Open || action is Action.Home || action is Action.Back || action is Action.Swipe) {
+                        if (action is Action.Open || action is Action.Home || action is Action.Back || action is Action.Swipe || action is Action.Scroll) {
                             delay(350L)
                             break
                         }
