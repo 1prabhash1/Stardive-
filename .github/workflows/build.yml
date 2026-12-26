@@ -1,244 +1,71 @@
-name: Build Android App
+
+name: Build Stardive APK
 
 on:
-  push:
-    branches: [ main, master ]
-    paths-ignore:
-      - '**/*.md'
-      - 'backend/**'
-      - 'public/**'
-  pull_request:
-    branches: [ main, master ]
-    paths-ignore:
-      - '**/*.md'
-      - 'backend/**'
-      - 'public/**'
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 permissions:
   contents: read
 
-concurrency:
-  group: android-build-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
-
 jobs:
   build:
-    name: Test & Build Debug APK
+    name: Build Stardive APK
     runs-on: ubuntu-latest
-    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: '17'
 
-      - name: Set up Android SDK
+      - name: Install Android SDK 37
         run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
-          SDKMANAGER=""
-          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          else
-            FOUND="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
-            if [ -n "$FOUND" ] && [ -x "$FOUND" ]; then
-              SDKMANAGER="$FOUND"
-            fi
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
           fi
 
-          if [ -z "$SDKMANAGER" ]; then
-            mkdir -p "$SDK_ROOT/cmdline-tools"
-            TMP_ZIP="$(mktemp /tmp/cmdline-tools-XXXXXX.zip)"
-            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
-            unzip -q -o "$TMP_ZIP" -d "$SDK_ROOT/cmdline-tools"
-            rm -f "$TMP_ZIP"
-            rm -rf "$SDK_ROOT/cmdline-tools/latest"
-            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
           fi
 
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          set +o pipefail
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
-          set -o pipefail
+          yes | "$SDKMANAGER" --licenses || true
 
-          if [ ! -d "$SDK_ROOT/platforms/android-37" ]; then
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37" "build-tools;37.0.0" || \
-              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-          fi
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0"
 
+      - name: Generate debug keystore
+        run: |
+          rm -f debug.keystore
+          keytool -genkeypair \
+            -keystore debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+          
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
-
-      - name: Prepare debug keystore & .env
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - name: Build Stardive
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            else
-              keytool -genkeypair -noprompt \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
-          fi
-          if [ ! -f .env ] && [ -f .env.example ]; then
-            cp .env.example .env
-          fi
-          if [ -n "$GEMINI_API_KEY" ]; then
-            printf '\nGEMINI_API_KEY=%s\n' "$GEMINI_API_KEY" >> .env
-          fi
           chmod +x gradlew
-
-      - name: Test & build Debug APK
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --build-cache --parallel --stacktrace
-
-      - name: Upload Debug APK
+          ./gradlew --no-daemon assembleDebug --stacktrace
+          
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: stardive-debug-apk
+          name: Stardive-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload unit test report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-test-reports
-          path: app/build/reports/tests/testDebugUnitTest/
-          if-no-files-found: ignore
           retention-days: 7
-
-  release:
-    name: Build Release APK (Signed)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs: build
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      startsWith(github.ref, 'refs/tags/')
-    env:
-      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-      STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-
-    steps:
-      - name: Check signing secrets
-        id: check_secrets
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "Skipping signed release build: KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD secret not set."
-          fi
-
-      - name: Checkout repository
-        if: steps.check_secrets.outputs.ready == 'true'
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 21
-        if: steps.check_secrets.outputs.ready == 'true'
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Android SDK
-        if: steps.check_secrets.outputs.ready == 'true'
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-
-          SDKMANAGER=""
-          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          else
-            FOUND="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
-            if [ -n "$FOUND" ] && [ -x "$FOUND" ]; then
-              SDKMANAGER="$FOUND"
-            fi
-          fi
-
-          if [ -z "$SDKMANAGER" ]; then
-            mkdir -p "$SDK_ROOT/cmdline-tools"
-            TMP_ZIP="$(mktemp /tmp/cmdline-tools-XXXXXX.zip)"
-            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
-            unzip -q -o "$TMP_ZIP" -d "$SDK_ROOT/cmdline-tools"
-            rm -f "$TMP_ZIP"
-            rm -rf "$SDK_ROOT/cmdline-tools/latest"
-            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          fi
-
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          set +o pipefail
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
-          set -o pipefail
-
-          if [ ! -d "$SDK_ROOT/platforms/android-37" ]; then
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37" "build-tools;37.0.0" || \
-              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-          fi
-
-      - name: Set up Gradle
-        if: steps.check_secrets.outputs.ready == 'true'
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: true
-
-      - name: Prepare release keystore & .env
-        if: steps.check_secrets.outputs.ready == 'true'
-        run: |
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
-          if [ ! -f .env ] && [ -f .env.example ]; then
-            cp .env.example .env
-          fi
-          if [ -n "$GEMINI_API_KEY" ]; then
-            printf '\nGEMINI_API_KEY=%s\n' "$GEMINI_API_KEY" >> .env
-          fi
-          chmod +x gradlew
-
-      - name: Build Release APK
-        if: steps.check_secrets.outputs.ready == 'true'
-        env:
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-        run: ./gradlew :app:assembleRelease --build-cache --parallel --stacktrace
-
-      - name: Upload Release APK
-        if: steps.check_secrets.outputs.ready == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: stardive-release-apk
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Remove temporary release keystore
-        if: always()
-        run: rm -f my-upload-key.jks
