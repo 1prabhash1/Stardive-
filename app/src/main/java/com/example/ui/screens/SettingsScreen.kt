@@ -1,0 +1,1041 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Screenshot
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.core.actionmodels.VoiceChoice
+import com.example.core.live.LiveAuthMode
+import com.example.data.ActionCatalog
+import com.example.data.KeyProvider
+import com.example.ui.EngineMode
+import com.example.ui.SessionUiState
+import com.example.ui.components.NeonGlassBackground
+import com.example.ui.components.NeonGlassCard
+import com.example.ui.components.NeonGlassDivider
+import com.example.ui.components.NeonGlassTopBar
+import com.example.ui.components.NeonGlowBadge
+import com.example.ui.components.NeonSectionHeader
+import com.example.ui.components.NeonSelectedCheckmark
+import com.example.ui.theme.AuroraIndigo
+import com.example.ui.theme.BorderSubtle
+import com.example.ui.theme.DeepSpace
+import com.example.ui.theme.HorizonCyan
+import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.NeonBlue
+import com.example.ui.theme.Obsidian
+import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.SignalCrimson
+import com.example.ui.theme.SignalEmerald
+import com.example.ui.theme.StarGold
+import com.example.ui.theme.StarlightMuted
+import com.example.ui.theme.StarlightWhite
+import com.example.ui.theme.SurfaceElevated
+import kotlinx.coroutines.launch
+
+@Composable
+fun SettingsScreen(
+    state: SessionUiState,
+    catalog: ActionCatalog,
+    onDone: () -> Unit,
+    onSelectEngineMode: (EngineMode) -> Unit,
+    onOpenKeyEditor: (KeyProvider) -> Unit,
+    onOpenActionPicker: () -> Unit,
+    onSelectVoice: (VoiceChoice) -> Unit,
+    onSetSkipCountdowns: (Boolean) -> Unit,
+    onOpenRecentTaps: () -> Unit,
+    onOpenLessons: () -> Unit = {},
+    onOpenAccessibilitySettings: () -> Unit,
+    onOpenNotificationAccessSettings: () -> Unit = {},
+    onSetClipboardEnabled: (Boolean) -> Unit = {},
+    onOpenOverlaySettings: () -> Unit,
+    onToggleMediaProjectionFallback: () -> Unit,
+    onRequestMicPermission: () -> Unit,
+    onOpenCustomProvider: () -> Unit = {},
+) {
+    var showingWarning by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    NeonGlassBackground {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.navigationBars),
+        ) {
+            NeonGlassTopBar(
+                title = stringResource(R.string.action_settings),
+                subtitle = "Engine, keys, permissions & safety",
+                actions = {
+                    TextButton(
+                        onClick = onDone,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_done_button"),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = HorizonCyan,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            stringResource(R.string.action_done),
+                            color = HorizonCyan,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                },
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp),
+                contentPadding = PaddingValues(vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                // Full-width dotless Engine Slider matching width of all other cards
+                item {
+                    val engineModes = EngineMode.entries
+                    val initialEnginePage = engineModes.indexOf(state.engineMode).coerceAtLeast(0)
+                    val enginePagerState = rememberPagerState(
+                        initialPage = initialEnginePage,
+                        pageCount = { engineModes.size },
+                    )
+                    LaunchedEffect(state.engineMode) {
+                        val target = engineModes.indexOf(state.engineMode).coerceAtLeast(0)
+                        if (enginePagerState.currentPage != target) {
+                            enginePagerState.animateScrollToPage(target)
+                        }
+                    }
+
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        NeonSectionHeader(
+                            title = stringResource(R.string.section_live_engine),
+                            accent = HorizonCyan,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 0.dp).padding(bottom = 8.dp),
+                        )
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            // Full-width horizontal engine carousel with 20.dp contentPadding matching all cards
+                            HorizontalPager(
+                                state = enginePagerState,
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                pageSpacing = 12.dp,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { page ->
+                                val mode = engineModes[page]
+                                val selected = state.engineMode == mode
+                                val accent = when (mode) {
+                                        EngineMode.GEMINI_LIVE -> HorizonCyan
+                                        EngineMode.OPEN_ROUTER -> NeonBlue
+                                        EngineMode.CUSTOM_PROVIDER -> AuroraIndigo
+                                    }
+                                    val shortDesc = when (mode) {
+                                        EngineMode.GEMINI_LIVE -> "Real-time voice & vision via Gemini"
+                                        EngineMode.OPEN_ROUTER -> "Works with OpenRouter & Speech-to-Text"
+                                        EngineMode.CUSTOM_PROVIDER -> if (state.customProviderConfig.isConfigured) {
+                                            state.customProviderConfig.modelId
+                                        } else {
+                                            "Self-hosted OpenAI-compatible AI"
+                                        }
+                                    }
+                                    val pillText = when {
+                                        selected && mode == EngineMode.CUSTOM_PROVIDER && !state.customProviderConfig.isConfigured -> "Setup"
+                                        selected -> "Active"
+                                        else -> "Select"
+                                    }
+
+                                    NeonGlassCard(
+                                        cornerRadius = 18.dp,
+                                        accent = if (selected) NeonBlue else accent,
+                                        secondaryAccent = if (selected) HorizonCyan else AuroraIndigo,
+                                        highlighted = selected,
+                                        onClick = {
+                                            onSelectEngineMode(mode)
+                                            if (mode == EngineMode.CUSTOM_PROVIDER && !state.customProviderConfig.isConfigured) {
+                                                onOpenCustomProvider()
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 78.dp)
+                                            .testTag("engine_mode_${mode.wire}"),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 78.dp)
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .align(Alignment.Center),
+                                            ) {
+                                                // Small green checkmark indicator when selected (top-left style)
+                                                if (selected) {
+                                                    NeonSelectedCheckmark(
+                                                        contentDescription = "Active engine",
+                                                        modifier = Modifier.size(22.dp),
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                }
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Bolt,
+                                                    contentDescription = null,
+                                                    tint = if (selected) StarGold else accent,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    Text(
+                                                        text = mode.title,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = StarlightWhite,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = shortDesc,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = StarlightMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(8.dp))
+                                                // Compact dark-blue pill action chip
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(DeepSpace.copy(alpha = 0.85f))
+                                                        .border(
+                                                            1.dp,
+                                                            if (selected) SignalEmerald.copy(alpha = 0.7f) else HorizonCyan.copy(alpha = 0.6f),
+                                                            RoundedCornerShape(999.dp),
+                                                        )
+                                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                ) {
+                                                    Text(
+                                                        text = pillText,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (selected) SignalEmerald else HorizonCyan,
+                                                    )
+                                                    if (!selected) {
+                                                        Icon(
+                                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                            contentDescription = null,
+                                                            tint = HorizonCyan,
+                                                            modifier = Modifier.size(14.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                            // Slim left previous-engine arrow inside the 20.dp gutter
+                            val canGoPrev = enginePagerState.currentPage > 0
+                            if (canGoPrev) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .padding(start = 1.dp)
+                                        .size(width = 18.dp, height = 56.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(DeepSpace.copy(alpha = 0.72f))
+                                        .border(1.dp, NeonBlue.copy(alpha = 0.35f), RoundedCornerShape(9.dp))
+                                        .clickable {
+                                            scope.launch {
+                                                enginePagerState.animateScrollToPage(enginePagerState.currentPage - 1)
+                                            }
+                                        },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                        contentDescription = "Previous engine",
+                                        tint = StarlightWhite.copy(alpha = 0.9f),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+
+                            // Slim right next-engine arrow inside the 20.dp gutter
+                            val canGoNext = enginePagerState.currentPage < engineModes.lastIndex
+                            if (canGoNext) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .padding(end = 1.dp)
+                                        .size(width = 18.dp, height = 56.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(DeepSpace.copy(alpha = 0.72f))
+                                        .border(1.dp, NeonBlue.copy(alpha = 0.35f), RoundedCornerShape(9.dp))
+                                        .clickable {
+                                            scope.launch {
+                                                enginePagerState.animateScrollToPage(enginePagerState.currentPage + 1)
+                                            }
+                                        },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = "Next engine",
+                                        tint = StarlightWhite.copy(alpha = 0.9f),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // API Keys (Engine keys card + small gap + Voice key card)
+                item {
+                    SectionBlock(
+                        title = stringResource(R.string.section_api_keys),
+                        accent = NeonBlue,
+                        footer = stringResource(R.string.keys_stored_notice),
+                        footerIcon = {
+                            Icon(
+                                Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = StarlightMuted,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        },
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            // Engine API keys
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(
+                                    text = "ENGINE",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 1.2.sp,
+                                    color = HorizonCyan.copy(alpha = 0.85f),
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                                NeonGlassCard(
+                                    cornerRadius = 22.dp,
+                                    accent = NeonBlue,
+                                    secondaryAccent = AuroraIndigo,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column {
+                                        val isBackendMode = state.liveAuthMode == LiveAuthMode.BACKEND_RELAY &&
+                                            state.liveBackendUrl.isNotBlank()
+                                        val geminiSavedOrReady = state.geminiKeySaved ||
+                                            isBackendMode ||
+                                            state.firebaseLiveAvailable
+                                        val geminiStatus = when {
+                                            state.geminiKeySaved -> "Saved"
+                                            isBackendMode -> "Backend"
+                                            state.firebaseLiveAvailable -> "No Key"
+                                            else -> "Add"
+                                        }
+                                        val geminiSubtitle = when {
+                                            state.geminiKeySaved -> "Personal key for Gemini 4 Live"
+                                            isBackendMode -> "Using custom token backend"
+                                            state.firebaseLiveAvailable -> "No API Key ready · Tap to add key"
+                                            else -> "Key for Gemini 4 Live"
+                                        }
+                                        ProviderRow(
+                                            provider = KeyProvider.GEMINI,
+                                            saved = geminiSavedOrReady,
+                                            statusText = geminiStatus,
+                                            subtitleOverride = geminiSubtitle,
+                                            onClick = { onOpenKeyEditor(KeyProvider.GEMINI) },
+                                        )
+                                        NeonGlassDivider(modifier = Modifier.padding(start = 66.dp))
+                                        ProviderRow(
+                                            provider = KeyProvider.OPEN_ROUTER,
+                                            saved = state.openRouterSaved,
+                                            onClick = { onOpenKeyEditor(KeyProvider.OPEN_ROUTER) },
+                                        )
+                                        NeonGlassDivider(modifier = Modifier.padding(start = 66.dp))
+                                        // Custom / Self-Hosted AI Provider
+                                        val customConfigured = state.customProviderConfig.isConfigured
+                                        val customTitle = if (customConfigured) {
+                                            state.customProviderConfig.providerName.ifBlank { stringResource(R.string.custom_provider_title) }
+                                        } else {
+                                            stringResource(R.string.custom_provider_title)
+                                        }
+                                        val customSubtitle = if (customConfigured) {
+                                            val badge = if (state.customProviderConfig.unrestrictedMode) " · Unrestricted" else ""
+                                            "${state.customProviderConfig.modelId}$badge"
+                                        } else {
+                                            stringResource(R.string.custom_provider_subtitle)
+                                        }
+                                        CustomProviderEngineRow(
+                                            title = customTitle,
+                                            subtitle = customSubtitle,
+                                            configured = customConfigured,
+                                            onClick = onOpenCustomProvider,
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Voice API key
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(
+                                    text = "VOICE",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 1.2.sp,
+                                    color = AuroraIndigo.copy(alpha = 0.9f),
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                                NeonGlassCard(
+                                    cornerRadius = 22.dp,
+                                    accent = AuroraIndigo,
+                                    secondaryAccent = NeonBlue,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    ProviderRow(
+                                        provider = KeyProvider.SONIOX,
+                                        saved = state.sonioxSaved,
+                                        onClick = { onOpenKeyEditor(KeyProvider.SONIOX) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Permissions & Control
+                item {
+                    SectionBlock(
+                        title = stringResource(R.string.section_system),
+                        accent = SignalEmerald,
+                        footer = "Enable Stardive Voice Control so Stardive can read the screen and perform taps, swipes, and typing.",
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    ) {
+                        NeonGlassCard(
+                            cornerRadius = 20.dp,
+                            accent = SignalEmerald,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column {
+                                SystemRow(
+                                    icon = Icons.Rounded.AccessibilityNew,
+                                    title = "Accessibility Control",
+                                    status = if (state.accessibilityConnected) "Enabled" else "Turn On",
+                                    ready = state.accessibilityConnected,
+                                    onClick = onOpenAccessibilitySettings,
+                                    testTag = "settings_accessibility_row",
+                                )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
+                                SystemRow(
+                                    icon = Icons.Rounded.Mic,
+                                    title = "Microphone",
+                                    status = if (state.micPermissionGranted) "Allowed" else "Allow",
+                                    ready = state.micPermissionGranted,
+                                    onClick = onRequestMicPermission,
+                                    testTag = "settings_mic_row",
+                                )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
+                                SystemRow(
+                                    icon = Icons.Rounded.Layers,
+                                    title = "Floating Stop Button",
+                                    status = if (state.overlayPermissionGranted) "Enabled" else "Optional",
+                                    ready = state.overlayPermissionGranted,
+                                    onClick = onOpenOverlaySettings,
+                                    testTag = "settings_overlay_row",
+                                )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
+                                SystemRow(
+                                    icon = Icons.Rounded.Screenshot,
+                                    title = "Fallback Screen Capture",
+                                    status = if (state.mediaProjectionReady) "Active" else "Enable",
+                                    ready = state.mediaProjectionReady,
+                                    onClick = onToggleMediaProjectionFallback,
+                                    testTag = "settings_mediaprojection_row",
+                                )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
+                                SystemRow(
+                                    icon = Icons.Rounded.NotificationsActive,
+                                    title = stringResource(R.string.label_notification_access),
+                                    status = if (state.notificationAccessEnabled) "Enabled" else "Turn On",
+                                    ready = state.notificationAccessEnabled,
+                                    onClick = onOpenNotificationAccessSettings,
+                                    testTag = "settings_notification_access_row",
+                                )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
+                                ClipboardPermissionRow(
+                                    enabled = state.clipboardPermissionEnabled,
+                                    onToggle = onSetClipboardEnabled,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Safety
+                item {
+                    SectionBlock(
+                        title = stringResource(R.string.section_safety),
+                        accent = SignalAmber,
+                        footer = if (state.skipActionCountdowns) {
+                            stringResource(R.string.countdown_off_hint)
+                        } else {
+                            stringResource(R.string.countdown_on_hint)
+                        },
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    ) {
+                        NeonGlassCard(
+                            cornerRadius = 20.dp,
+                            accent = if (state.skipActionCountdowns) SignalAmber else HorizonCyan,
+                            highlighted = state.skipActionCountdowns,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 60.dp)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.label_skip_countdowns),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = StarlightWhite,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(
+                                    checked = state.skipActionCountdowns,
+                                    onCheckedChange = { skip ->
+                                        if (skip) showingWarning = true else onSetSkipCountdowns(false)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedTrackColor = SignalAmber,
+                                        checkedThumbColor = Obsidian,
+                                        uncheckedTrackColor = DeepSpace,
+                                        uncheckedBorderColor = BorderSubtle,
+                                    ),
+                                    modifier = Modifier.testTag("skip_countdowns_switch"),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Diagnostics
+                item {
+                    SectionBlock(
+                        title = stringResource(R.string.section_diagnostics),
+                        accent = HorizonCyan,
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    ) {
+                        NeonGlassCard(
+                            cornerRadius = 20.dp,
+                            accent = HorizonCyan,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 58.dp)
+                                        .clickable { onOpenLessons() }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                        .testTag("settings_lessons_row"),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Lightbulb,
+                                        contentDescription = null,
+                                        tint = HorizonCyan,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = stringResource(R.string.label_learned_lessons),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = StarlightWhite,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (state.learnedLessonsCount > 0) {
+                                        NeonGlowBadge(
+                                            text = "${state.learnedLessonsCount}",
+                                            accent = HorizonCyan,
+                                            modifier = Modifier.padding(end = 6.dp),
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = StarlightMuted,
+                                    )
+                                }
+                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 58.dp)
+                                        .clickable { onOpenRecentTaps() }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                        .testTag("recent_taps_row"),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.History,
+                                        contentDescription = null,
+                                        tint = NeonBlue,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = stringResource(R.string.label_recent_taps),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = StarlightWhite,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (state.recentTaps.isNotEmpty()) {
+                                        NeonGlowBadge(
+                                            text = "${state.recentTaps.size}",
+                                            accent = NeonBlue,
+                                            modifier = Modifier.padding(end = 6.dp),
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = StarlightMuted,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                item { Spacer(Modifier.height(10.dp)) }
+            }
+        }
+    }
+
+    if (showingWarning) {
+        AlertDialog(
+            onDismissRequest = { showingWarning = false },
+            containerColor = SurfaceElevated,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text(stringResource(R.string.skip_warning_title), color = StarlightWhite) },
+            text = { Text(stringResource(R.string.skip_warning_body), color = StarlightMuted) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showingWarning = false
+                        onSetSkipCountdowns(true)
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.skip_warning_confirm),
+                        color = SignalCrimson,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showingWarning = false }) {
+                    Text(stringResource(R.string.action_cancel), color = StarlightWhite)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SectionBlock(
+    title: String,
+    accent: Color = HorizonCyan,
+    footer: String? = null,
+    footerIcon: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        NeonSectionHeader(
+            title = title,
+            accent = accent,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        content()
+        if (footer != null) {
+            Spacer(Modifier.height(7.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) {
+                footerIcon?.invoke()
+                Text(
+                    text = footer,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StarlightMuted,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderRow(
+    provider: KeyProvider,
+    saved: Boolean,
+    statusText: String? = null,
+    subtitleOverride: String? = null,
+    onClick: () -> Unit,
+) {
+    val badgeColor = when (provider) {
+        KeyProvider.GEMINI -> SignalEmerald
+        KeyProvider.OPEN_ROUTER -> HorizonCyan
+        KeyProvider.SONIOX -> AuroraIndigo
+    }
+    val icon = when (provider) {
+        KeyProvider.GEMINI -> Icons.Rounded.AutoAwesome
+        KeyProvider.OPEN_ROUTER -> Icons.AutoMirrored.Rounded.AltRoute
+        KeyProvider.SONIOX -> Icons.Rounded.GraphicEq
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 68.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("provider_row_${provider.name.lowercase()}"),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(badgeColor.copy(alpha = 0.28f), badgeColor.copy(alpha = 0.12f)),
+                    ),
+                )
+                .border(1.dp, badgeColor.copy(alpha = 0.45f), RoundedCornerShape(11.dp)),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = badgeColor,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(provider.displayName, style = MaterialTheme.typography.titleMedium, color = StarlightWhite)
+            Text(
+                text = subtitleOverride ?: provider.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = StarlightMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (saved) {
+            NeonGlowBadge(text = statusText ?: "Saved", accent = SignalEmerald)
+        } else {
+            Text(statusText ?: "Add", style = MaterialTheme.typography.labelLarge, color = HorizonCyan)
+        }
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = StarlightMuted,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun CustomProviderEngineRow(
+    title: String,
+    subtitle: String,
+    configured: Boolean,
+    onClick: () -> Unit,
+) {
+    val badgeColor = if (configured) SignalEmerald else AuroraIndigo
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 68.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("settings_custom_provider_row"),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(badgeColor.copy(alpha = 0.28f), badgeColor.copy(alpha = 0.12f)),
+                    ),
+                )
+                .border(1.dp, badgeColor.copy(alpha = 0.45f), RoundedCornerShape(11.dp)),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Public,
+                contentDescription = null,
+                tint = badgeColor,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = StarlightWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = StarlightMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (configured) {
+            NeonGlowBadge(text = "Saved", accent = SignalEmerald)
+        } else {
+            Text("Setup", style = MaterialTheme.typography.labelLarge, color = HorizonCyan)
+        }
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = StarlightMuted,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun SystemRow(
+    icon: ImageVector,
+    title: String,
+    status: String,
+    ready: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    highlighted: Boolean = false,
+) {
+    val rowBg by animateColorAsState(
+        targetValue = if (highlighted) HorizonCyan.copy(alpha = 0.12f) else Color.Transparent,
+        animationSpec = tween(200),
+        label = "system_row_bg",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (ready) SignalEmerald else if (highlighted) HorizonCyan else SignalAmber,
+        animationSpec = tween(200),
+        label = "system_icon_tint",
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .heightIn(min = 58.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag(testTag),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(iconTint.copy(alpha = 0.16f)),
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
+            color = StarlightWhite,
+            modifier = Modifier.weight(1f),
+        )
+        if (highlighted) {
+            NeonSelectedCheckmark(contentDescription = "Active")
+            Spacer(Modifier.width(6.dp))
+        } else if (status.isNotBlank()) {
+            Text(
+                status,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (ready) SignalEmerald else HorizonCyan,
+            )
+            Spacer(Modifier.width(4.dp))
+        }
+        Icon(
+            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = StarlightMuted,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun ClipboardPermissionRow(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    val iconTint by animateColorAsState(
+        targetValue = if (enabled) SignalEmerald else StarlightMuted,
+        animationSpec = tween(200),
+        label = "clipboard_icon_tint",
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .clickable { onToggle(!enabled) }
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("settings_clipboard_row"),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(iconTint.copy(alpha = 0.16f)),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ContentPaste,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.label_clipboard_access),
+                style = MaterialTheme.typography.bodyLarge,
+                color = StarlightWhite,
+            )
+            Text(
+                text = stringResource(R.string.desc_clipboard_access),
+                style = MaterialTheme.typography.bodySmall,
+                color = StarlightMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = enabled,
+            onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = SignalEmerald,
+                checkedThumbColor = Obsidian,
+                uncheckedTrackColor = DeepSpace,
+                uncheckedBorderColor = BorderSubtle,
+            ),
+            modifier = Modifier.testTag("settings_clipboard_switch"),
+        )
+    }
+}
+

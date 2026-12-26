@@ -1,0 +1,393 @@
+package com.example.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.core.actionmodels.ActionChoice
+import com.example.core.actionmodels.OpenRouterSpeechModel
+import com.example.core.actionmodels.VoiceChoice
+import com.example.data.ActionCatalog
+import com.example.ui.theme.AuroraIndigo
+import com.example.ui.theme.BorderSubtle
+import com.example.ui.theme.HorizonCyan
+import com.example.ui.theme.NeonBlue
+import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.SignalEmerald
+import com.example.ui.theme.StarlightMuted
+import com.example.ui.theme.StarlightWhite
+import com.example.ui.theme.SurfaceElevated
+
+@Composable
+fun LevelBar(
+    level: Float,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val animatedLevel by animateFloatAsState(
+        targetValue = if (active) level.coerceIn(0f, 1f) else 0f,
+        animationSpec = tween(durationMillis = 90),
+        label = "mic_level",
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.08f))
+            .border(0.5.dp, HorizonCyan.copy(alpha = if (active) 0.55f else 0.22f), CircleShape),
+    ) {
+        val fraction = if (active) maxOf(0.05f, animatedLevel) else 0.0f
+        if (fraction > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(
+                        Brush.horizontalGradient(listOf(NeonBlue, HorizonCyan, SignalEmerald)),
+                    ),
+            )
+        }
+    }
+}
+
+@Composable
+fun ModelPickersCard(
+    actionChoice: ActionChoice,
+    voiceChoice: VoiceChoice,
+    catalog: ActionCatalog,
+    enabled: Boolean,
+    isRunning: Boolean,
+    onOpenActionPicker: () -> Unit,
+    onSelectVoice: (VoiceChoice) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val actionTitle = when (actionChoice) {
+        ActionChoice.Automatic -> "Automatic"
+        is ActionChoice.Model -> catalog.model(actionChoice.id).name
+    }
+    var showVoiceMenu by remember { mutableStateOf(false) }
+
+    Column(modifier = modifier) {
+        NeonGlassCard(
+            cornerRadius = 22.dp,
+            accent = HorizonCyan,
+            secondaryAccent = AuroraIndigo,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 58.dp)
+                    .clickable(enabled = enabled) { onOpenActionPicker() }
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("action_model_row"),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(HorizonCyan.copy(alpha = 0.16f))
+                        .border(1.dp, HorizonCyan.copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.TouchApp,
+                        contentDescription = null,
+                        tint = if (enabled) HorizonCyan else StarlightMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "Actions",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = StarlightWhite,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = actionTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (enabled) HorizonCyan else StarlightMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = 4.dp),
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Choose action model",
+                    tint = StarlightMuted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            NeonGlassDivider(modifier = Modifier.padding(start = 62.dp, end = 16.dp))
+
+            Box {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp)
+                        .clickable(enabled = enabled) { showVoiceMenu = true }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("voice_model_row"),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AuroraIndigo.copy(alpha = 0.18f))
+                            .border(1.dp, AuroraIndigo.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = if (enabled) AuroraIndigo else StarlightMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "Voice input",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = StarlightWhite,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = voiceChoice.title,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (enabled) AuroraIndigo else StarlightMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Choose voice input",
+                        tint = StarlightMuted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = showVoiceMenu,
+                    onDismissRequest = { showVoiceMenu = false },
+                    containerColor = SurfaceElevated,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.border(1.dp, BorderSubtle, RoundedCornerShape(16.dp)),
+                ) {
+                    val primaries = listOf(VoiceChoice.Automatic, VoiceChoice.Soniox, VoiceChoice.AndroidSpeech)
+                    primaries.forEach { choice ->
+                        VoiceMenuItem(
+                            label = choice.title,
+                            selected = choice == voiceChoice,
+                            onClick = {
+                                onSelectVoice(choice)
+                                showVoiceMenu = false
+                            },
+                        )
+                    }
+                    HorizontalDivider(color = HorizonCyan.copy(alpha = 0.18f), modifier = Modifier.padding(vertical = 4.dp))
+                    Text(
+                        text = "OPENROUTER · LIVE (ALPHA)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StarlightMuted,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                    OpenRouterSpeechModel.entries.filter { it.isLive }.forEach { model ->
+                        val choice = VoiceChoice.OpenRouter(model)
+                        VoiceMenuItem(
+                            label = choice.title,
+                            selected = choice == voiceChoice,
+                            onClick = {
+                                onSelectVoice(choice)
+                                showVoiceMenu = false
+                            },
+                        )
+                    }
+                    HorizontalDivider(color = HorizonCyan.copy(alpha = 0.18f), modifier = Modifier.padding(vertical = 4.dp))
+                    Text(
+                        text = "OPENROUTER · AFTER A PAUSE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StarlightMuted,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                    OpenRouterSpeechModel.entries.filter { !it.isLive }.forEach { model ->
+                        val choice = VoiceChoice.OpenRouter(model)
+                        VoiceMenuItem(
+                            label = choice.title,
+                            selected = choice == voiceChoice,
+                            onClick = {
+                                onSelectVoice(choice)
+                                showVoiceMenu = false
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        val hint = if (isRunning) {
+            "Stop the session to change models."
+        } else {
+            when (voiceChoice) {
+                VoiceChoice.Automatic -> "Automatic uses Soniox when a key is available, otherwise Android Speech."
+                VoiceChoice.AndroidSpeech -> "Android Speech uses on-device recognition when available."
+                VoiceChoice.Soniox -> "Live streaming transcription with your Soniox key."
+                is VoiceChoice.OpenRouter -> if (voiceChoice.model.isLive) {
+                    "Live audio goes to OpenRouter. Requires Realtime alpha access and bills while connected."
+                } else {
+                    "OpenRouter transcribes each command after you pause. Use Stop for an immediate halt."
+                }
+            }
+        }
+        Text(
+            text = hint,
+            style = MaterialTheme.typography.bodyMedium,
+            color = StarlightMuted,
+            modifier = Modifier.padding(horizontal = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun VoiceMenuItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = label,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) HorizonCyan else StarlightWhite,
+            )
+        },
+        trailingIcon = if (selected) {
+            {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Selected",
+                    tint = HorizonCyan,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else null,
+        onClick = onClick,
+    )
+}
+
+@Composable
+fun StatusChip(
+    label: String,
+    ready: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dotColor by animateColorAsState(
+        targetValue = if (ready) SignalEmerald else SignalAmber,
+        animationSpec = tween(220),
+        label = "chip_dot",
+    )
+    val accentColor by animateColorAsState(
+        targetValue = if (ready) HorizonCyan else SignalAmber,
+        animationSpec = tween(220),
+        label = "chip_accent",
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        label = "chip_scale",
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .scale(scale)
+            .heightIn(min = 40.dp)
+            .neonGlassSurface(
+                cornerRadius = 999.dp,
+                accent = accentColor,
+                highlighted = !ready,
+                glowEnabled = false,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(color = accentColor.copy(alpha = 0.30f)),
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = StarlightWhite,
+            maxLines = 1,
+        )
+    }
+}
