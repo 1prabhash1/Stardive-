@@ -714,6 +714,23 @@ class FirebaseGeminiLiveTransport(
                     description = "Enter Rest mode: close active audio, mic, and screen capture while keeping lightweight trigger watchers active.",
                     parameters = emptyMap(),
                 ),
+                "request_form_data" to FunctionDeclaration(
+                    name = "request_form_data",
+                    description = "ONLY call AFTER read_screen confirms a form textbox (`hasFormTextbox=true`) is actually visible on the current screen. Never call this on landing/button pages before a textbox appears.",
+                    parameters = mapOf(
+                        "title" to Schema.string(description = "Short name of the form or multi-step task, e.g. Registration Form"),
+                        "missing_fields" to Schema.array(
+                            items = Schema.string(description = "Missing visible textbox/field label"),
+                            description = "List of missing visible textbox/field labels on the current screen to ask the user for now",
+                        ),
+                        "completed_fields" to Schema.array(
+                            items = Schema.string(description = "Already filled field label"),
+                            description = "Optional list of fields already filled",
+                        ),
+                        "question" to Schema.string(description = "Short, friendly spoken question asking for the visible missing textboxes"),
+                    ),
+                    optionalParameters = listOf("title", "completed_fields"),
+                ),
             )
             return if (allowedNames.isEmpty()) {
                 all.map { it.second }

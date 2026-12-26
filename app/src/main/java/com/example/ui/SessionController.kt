@@ -226,7 +226,8 @@ class SessionController(application: Application) : AndroidViewModel(application
             micPermissionGranted = hasMicPermission(),
             overlayPermissionGranted = Settings.canDrawOverlays(appContext),
             mediaProjectionReady = MediaProjectionCaptureService.isReady.value,
-            burstMediaProjectionEnabled = MediaProjectionCaptureService.isBurstModeEnabled(appContext),
+            burstMediaProjectionEnabled = MediaProjectionCaptureService.isReady.value &&
+                MediaProjectionCaptureService.isBurstModeEnabled(appContext),
             exactAlarmPermitted = AlarmPlanner.canScheduleExactAlarms(appContext),
             phonePermissionGranted = hasPhonePermission(),
             notificationsGranted = hasNotificationPermission(),
@@ -292,9 +293,24 @@ class SessionController(application: Application) : AndroidViewModel(application
                 _uiState.update { it.copy(accessibilityConnected = service != null) }
             }
         }
+        if (!MediaProjectionCaptureService.isReady.value && MediaProjectionCaptureService.isBurstModeEnabled(appContext)) {
+            MediaProjectionCaptureService.setBurstModeEnabled(appContext, false)
+        }
         viewModelScope.launch {
+            var previousReady = MediaProjectionCaptureService.isReady.value
             MediaProjectionCaptureService.isReady.collect { ready ->
-                _uiState.update { it.copy(mediaProjectionReady = ready) }
+                if (!ready && previousReady) {
+                    MediaProjectionCaptureService.setBurstModeEnabled(appContext, false)
+                    _uiState.update { it.copy(mediaProjectionReady = false, burstMediaProjectionEnabled = false) }
+                } else {
+                    _uiState.update { it.copy(mediaProjectionReady = ready) }
+                }
+                previousReady = ready
+            }
+        }
+        viewModelScope.launch {
+            MediaProjectionCaptureService.burstModeEnabled.collect { burst ->
+                _uiState.update { it.copy(burstMediaProjectionEnabled = burst) }
             }
         }
         viewModelScope.launch {
@@ -756,7 +772,9 @@ class SessionController(application: Application) : AndroidViewModel(application
     }
 
     fun stopMediaProjectionFallback() {
+        MediaProjectionCaptureService.setBurstModeEnabled(appContext, false)
         MediaProjectionCaptureService.stop(appContext)
+        _uiState.update { it.copy(burstMediaProjectionEnabled = false) }
     }
 
     fun markExternalAiHelpful() {

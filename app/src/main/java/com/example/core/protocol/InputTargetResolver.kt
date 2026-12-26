@@ -106,6 +106,15 @@ object InputTargetResolver {
         return MESSAGING_TOKENS.any { id.contains(it) || lbl.contains(it) }
     }
 
+    fun isFormInputElement(element: ScreenElement): Boolean {
+        if (element.isKeypadOrKeyboard) return false
+        if (isAddressBar(element.identifier, element.label, element.packageName)) return false
+        return element.isEditable || element.kind in setOf("TextField", "EditText", "Password")
+    }
+
+    fun hasVisibleFormTextbox(obs: Observation): Boolean =
+        obs.elements.any { isFormInputElement(it) }
+
     fun defaultHintAction(element: ScreenElement): String = when {
         element.isEditable -> "Type"
         element.isCheckable -> "Toggle"

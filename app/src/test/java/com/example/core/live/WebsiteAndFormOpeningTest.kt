@@ -184,6 +184,96 @@ class WebsiteAndFormOpeningTest {
         )
     }
 
+    @Test
+    fun `request_form_data blocks asking until a real non-address-bar textbox appears on screen`() = runTest {
+        val phone = RecordingPhoneControl()
+        val landingWithUrlBar = Observation(
+            jpegBytes = null,
+            width = 1080.0,
+            height = 2400.0,
+            elements = listOf(
+                ScreenElement(
+                    index = 1,
+                    kind = "TextField",
+                    label = "Search or type URL",
+                    identifier = "url_bar",
+                    x = 120.0,
+                    y = 80.0,
+                    width = 700.0,
+                    height = 90.0,
+                    isEditable = true,
+                    packageName = "com.android.chrome",
+                ),
+                ScreenElement(
+                    index = 2,
+                    kind = "Button",
+                    label = "New Registration",
+                    identifier = "reg_btn",
+                    x = 200.0,
+                    y = 600.0,
+                    width = 400.0,
+                    height = 100.0,
+                    isClickable = true,
+                    packageName = "com.android.chrome",
+                ),
+            ),
+            appPackage = "com.android.chrome",
+        )
+        val formWithTextbox = Observation(
+            jpegBytes = null,
+            width = 1080.0,
+            height = 2400.0,
+            elements = listOf(
+                ScreenElement(
+                    index = 1,
+                    kind = "TextField",
+                    label = "Candidate Name",
+                    identifier = "candidate_name",
+                    x = 100.0,
+                    y = 500.0,
+                    width = 800.0,
+                    height = 100.0,
+                    isEditable = true,
+                    packageName = "com.android.chrome",
+                ),
+            ),
+            appPackage = "com.android.chrome",
+        )
+
+        val args = JSONObject()
+            .put("title", "JEE Main Registration")
+            .put("missing_fields", org.json.JSONArray(listOf("Candidate Name")))
+            .put("question", "What is your full name?")
+
+        val deniedOnLanding = LivePhoneTools.execute(
+            call = LiveFunctionCall("f1", "request_form_data", args),
+            phone = phone,
+            requireConfirmation = false,
+            lastObservation = landingWithUrlBar,
+            onStatus = {},
+            onTapRecorded = {},
+            onImageCaptured = {},
+            onObservationUpdated = {},
+            onConfirmRisk = { true },
+        )
+        assertEquals("no_textbox_on_screen", deniedOnLanding.getString("status"))
+        assertFalse(deniedOnLanding.getBoolean("hasFormTextbox"))
+
+        val allowedOnForm = LivePhoneTools.execute(
+            call = LiveFunctionCall("f2", "request_form_data", args),
+            phone = phone,
+            requireConfirmation = false,
+            lastObservation = formWithTextbox,
+            onStatus = {},
+            onTapRecorded = {},
+            onImageCaptured = {},
+            onObservationUpdated = {},
+            onConfirmRisk = { true },
+        )
+        assertEquals("awaiting_user_input", allowedOnForm.getString("status"))
+        assertTrue(allowedOnForm.getBoolean("hasFormTextbox"))
+    }
+
     private fun launcherObservation() = Observation(
         jpegBytes = null,
         width = 1080.0,

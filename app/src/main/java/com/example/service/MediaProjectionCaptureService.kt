@@ -61,6 +61,7 @@ class MediaProjectionCaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                clearBurstMode(this)
                 releaseProjection()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -87,6 +88,7 @@ class MediaProjectionCaptureService : Service() {
                 }
 
                 if (resultCode != Activity.RESULT_OK || dataIntent == null) {
+                    clearBurstMode(this)
                     releaseProjection()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -96,6 +98,7 @@ class MediaProjectionCaptureService : Service() {
                 val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 val mp = runCatching { manager.getMediaProjection(resultCode, dataIntent) }.getOrNull()
                 if (mp == null) {
+                    clearBurstMode(this)
                     releaseProjection()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -106,6 +109,7 @@ class MediaProjectionCaptureService : Service() {
                 mp.registerCallback(object : MediaProjection.Callback() {
                     override fun onStop() {
                         if (projection === mp) {
+                            clearBurstMode(this@MediaProjectionCaptureService)
                             releaseBurstPipeline()
                             projection = null
                             _activeInstance.value = null
@@ -138,12 +142,16 @@ class MediaProjectionCaptureService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        clearBurstMode(this)
         releaseProjection()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
     }
 
     override fun onDestroy() {
+        if (projection != null || _activeInstance.value === this) {
+            clearBurstMode(this)
+        }
         releaseProjection()
         super.onDestroy()
     }
@@ -402,7 +410,16 @@ class MediaProjectionCaptureService : Service() {
             ContextCompat.startForegroundService(context, intent)
         }
 
+        private fun clearBurstMode(context: Context) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_BURST_MODE, false)
+                .apply()
+            _burstModeEnabled.value = false
+        }
+
         fun stop(context: Context) {
+            clearBurstMode(context)
             val intent = Intent(context, MediaProjectionCaptureService::class.java).setAction(ACTION_STOP)
             runCatching { context.startService(intent) }
         }
