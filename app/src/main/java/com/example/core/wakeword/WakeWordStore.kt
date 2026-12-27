@@ -8,13 +8,39 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
+/**
+ * Selects how Stardive wakes up:
+ * - [NO_MIC_TRIGGERS]: Stardive never opens the microphone in the background.
+ *   Waking relies on "Hey Google" (Google's system DSP), Quick Settings tile,
+ *   pinned home-screen shortcut, or the phone's Digital Assistant button.
+ * - [OFFLINE_MIC]: Low-power on-device foreground silence-gated listener matching
+ *   the user's custom phrase templates locally.
+ */
+enum class WakeTriggerMode(val wire: String) {
+    NO_MIC_TRIGGERS("no_mic_triggers"),
+    OFFLINE_MIC("offline_mic");
+
+    companion object {
+        fun fromWire(raw: String?): WakeTriggerMode =
+            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) }
+                ?: OFFLINE_MIC
+    }
+}
+
 data class WakeWordConfig(
     val enabled: Boolean = false,
-    val phrase: String = "Hey Stardive",
+    val phrase: String = WakeWordStore.DEFAULT_PHRASE,
+    val customPhrases: List<String> = WakeWordStore.DEFAULT_PHRASES,
     val sensitivity: Float = 0.6f,
     val templates: List<WakeWordTemplate> = emptyList(),
+    val triggerMode: WakeTriggerMode = WakeTriggerMode.OFFLINE_MIC,
+    val autoStartOnExternalWake: Boolean = true,
 ) {
     val isReady: Boolean get() = templates.isNotEmpty() && phrase.isNotBlank()
+
+    /** True only when Stardive is allowed to run the background offline microphone listener. */
+    val usesBackgroundMic: Boolean
+        get() = triggerMode == WakeTriggerMode.OFFLINE_MIC && enabled && isReady
 }
 
 /**
@@ -26,9 +52,23 @@ object WakeWordStore {
     private const val PREFS_NAME = "stardive_wakeword"
     private const val KEY_ENABLED = "enabled"
     private const val KEY_PHRASE = "phrase"
+    private const val KEY_CUSTOM_PHRASES = "custom_phrases"
     private const val KEY_SENSITIVITY = "sensitivity"
     private const val KEY_TEMPLATES = "templates"
+    private const val KEY_TRIGGER_MODE = "trigger_mode"
+    private const val KEY_AUTO_START_EXTERNAL = "auto_start_external"
     const val MAX_TEMPLATES = 5
+    const val MAX_CUSTOM_PHRASES = 12
+    const val MAX_PHRASE_LENGTH = 40
+    const val DEFAULT_PHRASE = "Hey Stardive"
+    val DEFAULT_PHRASES = listOf(
+        "Hey Stardive",
+        "Hey Jarvis",
+        "OK Stardive",
+        "Hey Nova",
+        "Wake up",
+        "Computer",
+    )
 
     private val _state = MutableStateFlow(WakeWordConfig())
     val state: StateFlow<WakeWordConfig> = _state.asStateFlow()
@@ -39,12 +79,24 @@ object WakeWordStore {
     fun load(context: Context): WakeWordConfig {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val templates = readTemplates(prefs.getString(KEY_TEMPLATES, null))
+        val mode = WakeTriggerMode.fromWire(prefs.getString(KEY_TRIGGER_MODE, null))
+        val phrase = prefs.getString(KEY_PHRASE, DEFAULT_PHRASE)
+            ?.trim()
+            ?.take(MAX_PHRASE_LENGTH)
+            ?.ifBlank { DEFAULT_PHRASE }
+            ?: DEFAULT_PHRASE
+        val savedPhrases = readPhrases(prefs.getString(KEY_CUSTOM_PHRASES, null))
+        val mergedPhrases = ensureContains(savedPhrases.ifEmpty { DEFAULT_PHRASES }, phrase)
         val cfg = WakeWordConfig(
-            enabled = prefs.getBoolean(KEY_ENABLED, false) && templates.isNotEmpty(),
-            phrase = prefs.getString(KEY_PHRASE, "Hey Stardive")?.trim()?.ifBlank { "Hey Stardive" }
-                ?: "Hey Stardive",
+            enabled = mode == WakeTriggerMode.OFFLINE_MIC &&
+                prefs.getBoolean(KEY_ENABLED, false) &&
+                templates.isNotEmpty(),
+            phrase = phrase,
+            customPhrases = mergedPhrases,
             sensitivity = prefs.getFloat(KEY_SENSITIVITY, 0.6f).coerceIn(0f, 1f),
             templates = templates,
+            triggerMode = mode,
+            autoStartOnExternalWake = prefs.getBoolean(KEY_AUTO_START_EXTERNAL, true),
         )
         loadedFromDisk = true
         _state.value = cfg
@@ -55,16 +107,83 @@ object WakeWordStore {
         return if (loadedFromDisk) _state.value else load(context)
     }
 
+    fun setTriggerMode(context: Context, mode: WakeTriggerMode): WakeWordConfig {
+        val cur = current(context)
+        val next = when (mode) {
+            WakeTriggerMode.NO_MIC_TRIGGERS -> cur.copy(
+                triggerMode = WakeTriggerMode.NO_MIC_TRIGGERS,
+                enabled = false,
+            )
+            WakeTriggerMode.OFFLINE_MIC -> cur.copy(
+                triggerMode = WakeTriggerMode.OFFLINE_MIC,
+            )
+        }
+        save(context, next)
+        return next
+    }
+
+    fun setAutoStartOnExternalWake(context: Context, autoStart: Boolean): WakeWordConfig {
+        val next = current(context).copy(autoStartOnExternalWake = autoStart)
+        save(context, next)
+        return next
+    }
+
     fun setEnabled(context: Context, enabled: Boolean): WakeWordConfig {
         val cur = current(context)
-        val next = cur.copy(enabled = enabled && cur.isReady)
+        val next = if (cur.triggerMode == WakeTriggerMode.NO_MIC_TRIGGERS) {
+            cur.copy(enabled = false)
+        } else {
+            cur.copy(enabled = enabled && cur.isReady)
+        }
         save(context, next)
         return next
     }
 
     fun setPhrase(context: Context, phrase: String): WakeWordConfig {
-        val clean = phrase.trim().take(40).ifBlank { "Hey Stardive" }
-        val next = current(context).copy(phrase = clean)
+        val clean = normalizePhrase(phrase) ?: DEFAULT_PHRASE
+        val cur = current(context)
+        val canonical = cur.customPhrases.firstOrNull { it.equals(clean, ignoreCase = true) } ?: clean
+        val next = cur.copy(
+            phrase = canonical,
+            customPhrases = ensureContains(cur.customPhrases, canonical),
+        )
+        save(context, next)
+        return next
+    }
+
+    /**
+     * Adds a user-defined custom wake word to the saved list and selects it as active.
+     */
+    fun addCustomPhrase(context: Context, phrase: String): WakeWordConfig {
+        val clean = normalizePhrase(phrase) ?: return current(context)
+        val cur = current(context)
+        val canonical = cur.customPhrases.firstOrNull { it.equals(clean, ignoreCase = true) } ?: clean
+        val updatedList = ensureContains(cur.customPhrases, canonical)
+        val next = cur.copy(
+            phrase = canonical,
+            customPhrases = updatedList,
+        )
+        save(context, next)
+        return next
+    }
+
+    /**
+     * Removes a saved wake word. Never leaves the list empty; if the active phrase
+     * is removed, selects the first remaining phrase.
+     */
+    fun removeCustomPhrase(context: Context, phrase: String): WakeWordConfig {
+        val cur = current(context)
+        val remaining = cur.customPhrases.filterNot { it.equals(phrase.trim(), ignoreCase = true) }
+        val finalList = remaining.ifEmpty { listOf(DEFAULT_PHRASE) }
+        val nextActive = if (cur.phrase.equals(phrase.trim(), ignoreCase = true)) {
+            finalList.first()
+        } else {
+            cur.phrase
+        }
+        val next = cur.copy(
+            phrase = nextActive,
+            customPhrases = finalList,
+        )
         save(context, next)
         return next
     }
@@ -105,11 +224,51 @@ object WakeWordStore {
         prefs.edit()
             .putBoolean(KEY_ENABLED, cfg.enabled)
             .putString(KEY_PHRASE, cfg.phrase)
+            .putString(KEY_CUSTOM_PHRASES, writePhrases(cfg.customPhrases))
             .putFloat(KEY_SENSITIVITY, cfg.sensitivity)
             .putString(KEY_TEMPLATES, writeTemplates(cfg.templates))
+            .putString(KEY_TRIGGER_MODE, cfg.triggerMode.wire)
+            .putBoolean(KEY_AUTO_START_EXTERNAL, cfg.autoStartOnExternalWake)
             .apply()
         loadedFromDisk = true
         _state.value = cfg
+    }
+
+    private fun normalizePhrase(raw: String): String? =
+        raw.trim().replace(Regex("\\s+"), " ").take(MAX_PHRASE_LENGTH).ifBlank { null }
+
+    private fun ensureContains(existing: List<String>, phrase: String): List<String> {
+        val deduped = existing
+            .mapNotNull { normalizePhrase(it) }
+            .distinctBy { it.lowercase() }
+        val alreadyPresent = deduped.any { it.equals(phrase, ignoreCase = true) }
+        val combined = if (alreadyPresent) deduped else deduped + phrase
+        return if (combined.size <= MAX_CUSTOM_PHRASES) {
+            combined
+        } else {
+            // Keep the newly requested phrase and trim the oldest non-active entry
+            (combined.filterNot { it.equals(phrase, ignoreCase = true) }
+                .takeLast(MAX_CUSTOM_PHRASES - 1) + phrase)
+        }
+    }
+
+    private fun writePhrases(phrases: List<String>): String {
+        val arr = JSONArray()
+        for (p in phrases) arr.put(p)
+        return arr.toString()
+    }
+
+    private fun readPhrases(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList<String> {
+                for (i in 0 until arr.length()) {
+                    val item = normalizePhrase(arr.optString(i, "")) ?: continue
+                    if (none { it.equals(item, ignoreCase = true) }) add(item)
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun writeTemplates(templates: List<WakeWordTemplate>): String {

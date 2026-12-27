@@ -81,7 +81,7 @@ class WakeWordService : Service() {
             }
             else -> {
                 val cfg = WakeWordStore.load(applicationContext)
-                if (!cfg.enabled || !cfg.isReady || !hasMicPermission()) {
+                if (!cfg.usesBackgroundMic || !hasMicPermission()) {
                     stopListening()
                     stopForegroundCompat()
                     stopSelf()
@@ -164,7 +164,7 @@ class WakeWordService : Service() {
                 record.startRecording()
                 while (isActive) {
                     val cfg = WakeWordStore.current(applicationContext)
-                    if (!cfg.enabled || !cfg.isReady) break
+                    if (!cfg.usesBackgroundMic) break
 
                     val read = record.read(chunk, 0, chunk.size)
                     if (read <= 0) {

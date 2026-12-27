@@ -70,4 +70,8 @@
     <string name="wake_word_channel_description">Low-power on-device listener waiting for your custom activation phrase without internet.</string>
     <string name="wake_word_screen_title">Custom Wake Word</string>
     <string name="label_custom_wake_word">Custom wake word</string>
+    <string name="wake_tile_label">Wake Stardive</string>
+    <string name="wake_tile_subtitle">Zero-mic trigger</string>
+    <string name="wake_shortcut_short_label">Wake Stardive</string>
+    <string name="wake_shortcut_long_label">Wake Stardive (No Background Mic)</string>
 </resources>

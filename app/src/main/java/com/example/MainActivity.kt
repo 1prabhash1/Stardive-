@@ -34,6 +34,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.core.firebase.configureAppCheck
+import com.example.core.wakeword.ZeroMicWakeHelper
 import com.example.data.KeyProvider
 import com.example.service.MediaProjectionCaptureService
 import com.example.service.WakeWordService
@@ -61,8 +62,11 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        if (intent?.action == WakeWordService.ACTION_WAKE_WORD_TRIGGERED) {
-            session.activateFromWakeWordIntent()
+        when {
+            intent?.action == WakeWordService.ACTION_WAKE_WORD_TRIGGERED ->
+                session.activateFromWakeWordIntent()
+            ZeroMicWakeHelper.isZeroMicWakeIntent(intent) ->
+                session.activateFromZeroMicWake()
         }
 
         setContent {
@@ -360,8 +364,12 @@ class MainActivity : ComponentActivity() {
                     composable(ROUTE_WAKE_WORD) {
                         WakeWordScreen(
                             onBack = { navController.popBackStack() },
+                            onSetTriggerMode = { session.setWakeTriggerMode(it) },
+                            onSetAutoStartOnExternalWake = { session.setAutoStartOnExternalWake(it) },
                             onSetEnabled = { session.setWakeWordEnabled(it) },
                             onSetPhrase = { session.setWakeWordPhrase(it) },
+                            onAddCustomPhrase = { session.addCustomWakePhrase(it) },
+                            onRemoveCustomPhrase = { session.removeCustomWakePhrase(it) },
                             onSetSensitivity = { session.setWakeWordSensitivity(it) },
                         )
                     }
@@ -373,8 +381,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == WakeWordService.ACTION_WAKE_WORD_TRIGGERED) {
-            session.activateFromWakeWordIntent()
+        when {
+            intent.action == WakeWordService.ACTION_WAKE_WORD_TRIGGERED ->
+                session.activateFromWakeWordIntent()
+            ZeroMicWakeHelper.isZeroMicWakeIntent(intent) ->
+                session.activateFromZeroMicWake()
         }
     }
 

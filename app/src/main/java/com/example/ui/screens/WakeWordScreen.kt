@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.core.wakeword.MelFeatureExtractor
+import com.example.core.wakeword.WakeTriggerMode
 import com.example.core.wakeword.WakeWordClassifier
 import com.example.core.wakeword.WakeWordConfig
 import com.example.core.wakeword.WakeWordMatch
@@ -107,8 +108,12 @@ import kotlin.math.roundToInt
 @Composable
 fun WakeWordScreen(
     onBack: () -> Unit,
+    onSetTriggerMode: (WakeTriggerMode) -> Unit,
+    onSetAutoStartOnExternalWake: (Boolean) -> Unit,
     onSetEnabled: (Boolean) -> Unit,
     onSetPhrase: (String) -> Unit,
+    onAddCustomPhrase: (String) -> Unit,
+    onRemoveCustomPhrase: (String) -> Unit,
     onSetSensitivity: (Float) -> Unit,
 ) {
     val context = LocalContext.current
@@ -249,9 +254,14 @@ fun WakeWordScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.navigationBars),
         ) {
+            val isZeroMic = config.triggerMode == WakeTriggerMode.NO_MIC_TRIGGERS
             NeonGlassTopBar(
                 title = stringResource(R.string.wake_word_screen_title),
-                subtitle = "On-device · No internet required",
+                subtitle = if (isZeroMic) {
+                    "Zero background mic · Hey Google & triggers"
+                } else {
+                    "On-device · No internet required"
+                },
                 onBack = onBack,
                 backTestTag = "wake_word_back_button",
             )
@@ -264,6 +274,60 @@ fun WakeWordScreen(
                     .widthIn(max = 600.dp)
                     .fillMaxWidth(),
             ) {
+                item {
+                    WakeModeSelectorCard(
+                        selectedMode = config.triggerMode,
+                        onSelectMode = { mode ->
+                            if (mode == WakeTriggerMode.NO_MIC_TRIGGERS) {
+                                WakeWordService.stop(context)
+                            }
+                            onSetTriggerMode(mode)
+                        },
+                    )
+                }
+
+                item {
+                    CustomWakeWordsPickerCard(
+                        activePhrase = config.phrase,
+                        customPhrases = config.customPhrases,
+                        onSelectPhrase = { word ->
+                            val changed = !word.equals(config.phrase, ignoreCase = true)
+                            phraseDraft = word
+                            onSetPhrase(word)
+                            if (changed && !isZeroMic && config.templates.isNotEmpty()) {
+                                trainerMessage = "Phrase switched to \"$word\". Re-record samples for best accuracy."
+                                trainerIsError = false
+                            }
+                        },
+                        onAddPhrase = { word ->
+                            val changed = !word.equals(config.phrase, ignoreCase = true)
+                            phraseDraft = word
+                            onAddCustomPhrase(word)
+                            if (changed && !isZeroMic && config.templates.isNotEmpty()) {
+                                trainerMessage = "Added \"$word\". Re-record samples below to match it."
+                                trainerIsError = false
+                            }
+                        },
+                        onRemovePhrase = { word ->
+                            onRemoveCustomPhrase(word)
+                        },
+                        helperNote = if (isZeroMic) {
+                            "Your chosen wake word updates the Android shortcut label used for quick launch & Hey Google."
+                        } else {
+                            "Tap a preset or add your own custom words, then record 3 short voice clips below."
+                        },
+                    )
+                }
+
+                if (isZeroMic) {
+                    item {
+                        ZeroMicWakeSection(
+                            activePhrase = config.phrase,
+                            autoStartOnExternalWake = config.autoStartOnExternalWake,
+                            onSetAutoStartOnExternalWake = onSetAutoStartOnExternalWake,
+                        )
+                    }
+                } else {
                 // Master enable card
                 item {
                     val accent = if (config.enabled && serviceListening) SignalEmerald else HorizonCyan
@@ -390,51 +454,6 @@ fun WakeWordScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = StarlightMuted,
                             )
-                        }
-                    }
-                }
-
-                // Custom Phrase
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        NeonSectionHeader(title = "Activation Phrase", accent = HorizonCyan)
-                        NeonGlassCard(cornerRadius = 20.dp, accent = HorizonCyan) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(16.dp),
-                            ) {
-                                OutlinedTextField(
-                                    value = phraseDraft,
-                                    onValueChange = { phraseDraft = it.take(40) },
-                                    label = { Text("Custom wake phrase") },
-                                    placeholder = { Text("e.g. Hey Stardive") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = neonTextFieldColors(),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("wake_word_phrase_input"),
-                                )
-                                Row(
-                                    horizontalArrangement = Arrangement.End,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    TextButton(
-                                        onClick = {
-                                            val clean = phraseDraft.trim().ifBlank { "Hey Stardive" }
-                                            phraseDraft = clean
-                                            onSetPhrase(clean)
-                                            trainerMessage = "Phrase updated to \"$clean\"."
-                                            trainerIsError = false
-                                        },
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("wake_word_save_phrase_button"),
-                                    ) {
-                                        Text("Save phrase", color = HorizonCyan)
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -697,6 +716,7 @@ fun WakeWordScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }

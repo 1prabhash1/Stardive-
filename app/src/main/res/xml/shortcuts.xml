@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Long-press app icon shortcut: wakes Stardive with zero background mic -->
+    <shortcut
+        android:shortcutId="wake_stardive"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/wake_shortcut_short_label"
+        android:shortcutLongLabel="@string/wake_shortcut_long_label">
+        <intent
+            android:action="com.example.action.ZERO_MIC_WAKE"
+            android:targetPackage="com.aistudio.stardive.kxzpmr"
+            android:targetClass="com.example.MainActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+
+    <!-- App Actions capability: lets "Hey Google" trigger Stardive via Google's hardware DSP -->
+    <capability android:name="actions.intent.OPEN_APP_FEATURE">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aistudio.stardive.kxzpmr"
+            android:targetClass="com.example.MainActivity">
+            <url-template android:value="stardive://wake" />
+        </intent>
+    </capability>
+</shortcuts>

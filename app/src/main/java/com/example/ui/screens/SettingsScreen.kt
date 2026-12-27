@@ -78,6 +78,7 @@ import com.example.core.live.LiveAuthMode
 import com.example.core.protocol.ApiAssistantOption
 import com.example.core.protocol.AssistantFeature
 import com.example.data.ActionCatalog
+import com.example.core.wakeword.WakeTriggerMode
 import com.example.data.KeyProvider
 import com.example.ui.EngineMode
 import com.example.ui.SessionUiState
@@ -589,13 +590,16 @@ fun SettingsScreen(
                                     icon = Icons.Rounded.RecordVoiceOver,
                                     title = stringResource(R.string.label_custom_wake_word),
                                     status = when {
+                                        state.wakeTriggerMode == WakeTriggerMode.NO_MIC_TRIGGERS ->
+                                            "Zero-mic · Hey Google"
                                         state.wakeWordEnabled && state.wakeWordListening ->
                                             "\"${state.wakeWordPhrase}\""
                                         state.wakeWordEnabled -> "Starting…"
                                         state.wakeWordReady -> "Off"
                                         else -> "Set up"
                                     },
-                                    ready = state.wakeWordEnabled && state.wakeWordListening,
+                                    ready = state.wakeTriggerMode == WakeTriggerMode.NO_MIC_TRIGGERS ||
+                                        (state.wakeWordEnabled && state.wakeWordListening),
                                     onClick = onOpenWakeWord,
                                     testTag = "settings_wake_word_row",
                                 )

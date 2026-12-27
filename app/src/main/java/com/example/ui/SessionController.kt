@@ -73,7 +73,9 @@ import com.example.data.CustomProviderStore
 import com.example.data.CustomProviderTestResult
 import com.example.data.FetchedModelOption
 import com.example.data.FetchedModelsStore
+import com.example.core.wakeword.WakeTriggerMode
 import com.example.core.wakeword.WakeWordStore
+import com.example.core.wakeword.ZeroMicWakeHelper
 import com.example.data.KeyProvider
 import com.example.data.SecretStore
 import com.example.service.MediaProjectionCaptureService
@@ -173,6 +175,8 @@ data class SessionUiState(
     val wakeWordPhrase: String = "Hey Stardive",
     val wakeWordReady: Boolean = false,
     val wakeWordListening: Boolean = false,
+    val wakeTriggerMode: WakeTriggerMode = WakeTriggerMode.OFFLINE_MIC,
+    val autoStartOnExternalWake: Boolean = true,
 ) {
     val isRunning: Boolean get() = lifecycle == SessionLifecycle.RUNNING
     val isStarting: Boolean get() = lifecycle == SessionLifecycle.STARTING
@@ -264,6 +268,8 @@ class SessionController(application: Application) : AndroidViewModel(application
             wakeWordPhrase = WakeWordStore.current(appContext).phrase,
             wakeWordReady = WakeWordStore.current(appContext).isReady,
             wakeWordListening = WakeWordService.isListening.value,
+            wakeTriggerMode = WakeWordStore.current(appContext).triggerMode,
+            autoStartOnExternalWake = WakeWordStore.current(appContext).autoStartOnExternalWake,
         )
     )
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
@@ -399,6 +405,8 @@ class SessionController(application: Application) : AndroidViewModel(application
                         wakeWordEnabled = cfg.enabled,
                         wakeWordPhrase = cfg.phrase,
                         wakeWordReady = cfg.isReady,
+                        wakeTriggerMode = cfg.triggerMode,
+                        autoStartOnExternalWake = cfg.autoStartOnExternalWake,
                     )
                 }
             }
@@ -409,7 +417,8 @@ class SessionController(application: Application) : AndroidViewModel(application
             }
         }
         val initialWake = WakeWordStore.current(appContext)
-        if (initialWake.enabled && initialWake.isReady && hasMicPermission()) {
+        ZeroMicWakeHelper.syncDynamicWakeShortcut(appContext, initialWake.phrase)
+        if (initialWake.usesBackgroundMic && hasMicPermission()) {
             WakeWordService.start(appContext)
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -542,9 +551,22 @@ class SessionController(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(externalAssistantSettings = updated) }
     }
 
+    fun setWakeTriggerMode(mode: WakeTriggerMode) {
+        val updated = WakeWordStore.setTriggerMode(appContext, mode)
+        if (updated.usesBackgroundMic && _uiState.value.canConfigure && hasMicPermission()) {
+            WakeWordService.start(appContext)
+        } else {
+            WakeWordService.stop(appContext)
+        }
+    }
+
+    fun setAutoStartOnExternalWake(autoStart: Boolean) {
+        WakeWordStore.setAutoStartOnExternalWake(appContext, autoStart)
+    }
+
     fun setWakeWordEnabled(enabled: Boolean) {
         val updated = WakeWordStore.setEnabled(appContext, enabled)
-        if (updated.enabled && updated.isReady && _uiState.value.canConfigure && hasMicPermission()) {
+        if (updated.usesBackgroundMic && _uiState.value.canConfigure && hasMicPermission()) {
             WakeWordService.start(appContext)
         } else {
             WakeWordService.stop(appContext)
@@ -552,7 +574,18 @@ class SessionController(application: Application) : AndroidViewModel(application
     }
 
     fun setWakeWordPhrase(phrase: String) {
-        WakeWordStore.setPhrase(appContext, phrase)
+        val updated = WakeWordStore.setPhrase(appContext, phrase)
+        ZeroMicWakeHelper.syncDynamicWakeShortcut(appContext, updated.phrase)
+    }
+
+    fun addCustomWakePhrase(phrase: String) {
+        val updated = WakeWordStore.addCustomPhrase(appContext, phrase)
+        ZeroMicWakeHelper.syncDynamicWakeShortcut(appContext, updated.phrase)
+    }
+
+    fun removeCustomWakePhrase(phrase: String) {
+        val updated = WakeWordStore.removeCustomPhrase(appContext, phrase)
+        ZeroMicWakeHelper.syncDynamicWakeShortcut(appContext, updated.phrase)
     }
 
     fun setWakeWordSensitivity(sensitivity: Float) {
@@ -561,6 +594,13 @@ class SessionController(application: Application) : AndroidViewModel(application
 
     fun activateFromWakeWordIntent() {
         if (_uiState.value.canConfigure) {
+            viewModelScope.launch { startSession() }
+        }
+    }
+
+    fun activateFromZeroMicWake() {
+        val cfg = WakeWordStore.current(appContext)
+        if (cfg.autoStartOnExternalWake && _uiState.value.canConfigure) {
             viewModelScope.launch { startSession() }
         }
     }
@@ -1725,7 +1765,7 @@ class SessionController(application: Application) : AndroidViewModel(application
             )
         }
         val wakeCfg = WakeWordStore.current(appContext)
-        if (wakeCfg.enabled && wakeCfg.isReady && hasMicPermission()) {
+        if (wakeCfg.usesBackgroundMic && hasMicPermission()) {
             WakeWordService.start(appContext)
         }
     }

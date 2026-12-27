@@ -1,5 +1,7 @@
 package com.example.core.wakeword
 
+import android.content.Intent
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +26,8 @@ class WakeWordEngineTest {
     @Before
     fun setUp() {
         WakeWordStore.clearTemplates(context)
+        WakeWordStore.setTriggerMode(context, WakeTriggerMode.OFFLINE_MIC)
+        WakeWordStore.setAutoStartOnExternalWake(context, true)
         WakeWordStore.setPhrase(context, "Hey Stardive")
         WakeWordStore.setSensitivity(context, 0.6f)
     }
@@ -103,5 +107,70 @@ class WakeWordEngineTest {
         val afterRemove = WakeWordStore.load(context)
         assertFalse(afterRemove.enabled)
         assertTrue(afterRemove.templates.isEmpty())
+    }
+
+    @Test
+    fun `Zero-Mic Mode disables background microphone and blocks enable`() {
+        val tpl = WakeWordClassifier.enrollSample("s1", synthChirp(400.0, 1500.0, 0.55))!!
+        WakeWordStore.addTemplate(context, tpl)
+        val listening = WakeWordStore.setEnabled(context, true)
+        assertTrue(listening.usesBackgroundMic)
+
+        val zeroMic = WakeWordStore.setTriggerMode(context, WakeTriggerMode.NO_MIC_TRIGGERS)
+        assertEquals(WakeTriggerMode.NO_MIC_TRIGGERS, zeroMic.triggerMode)
+        assertFalse(zeroMic.enabled)
+        assertFalse(zeroMic.usesBackgroundMic)
+
+        val attemptEnable = WakeWordStore.setEnabled(context, true)
+        assertFalse("Background mic must remain disabled in Zero-Mic Mode", attemptEnable.enabled)
+        assertFalse(attemptEnable.usesBackgroundMic)
+
+        WakeWordStore.setAutoStartOnExternalWake(context, false)
+        val reloaded = WakeWordStore.load(context)
+        assertEquals(WakeTriggerMode.NO_MIC_TRIGGERS, reloaded.triggerMode)
+        assertFalse(reloaded.autoStartOnExternalWake)
+        assertFalse(reloaded.usesBackgroundMic)
+    }
+
+    @Test
+    fun `ZeroMicWakeHelper recognizes Hey Google deep link, tile, shortcut, and assist intents`() {
+        assertTrue(ZeroMicWakeHelper.isZeroMicWakeIntent(Intent(ZeroMicWakeHelper.ACTION_ZERO_MIC_WAKE)))
+        assertTrue(ZeroMicWakeHelper.isZeroMicWakeIntent(Intent(Intent.ACTION_ASSIST)))
+        assertTrue(
+            ZeroMicWakeHelper.isZeroMicWakeIntent(
+                Intent(Intent.ACTION_VIEW, Uri.parse("stardive://wake")),
+            ),
+        )
+        assertFalse(ZeroMicWakeHelper.isZeroMicWakeIntent(Intent(Intent.ACTION_MAIN)))
+        assertFalse(
+            ZeroMicWakeHelper.isZeroMicWakeIntent(
+                Intent(Intent.ACTION_VIEW, Uri.parse("stardive://other")),
+            ),
+        )
+        assertFalse(ZeroMicWakeHelper.isZeroMicWakeIntent(null))
+    }
+
+    @Test
+    fun `WakeWordStore manages selectable custom wake words list with dedupe and fallback`() {
+        val loaded = WakeWordStore.load(context)
+        assertTrue(loaded.customPhrases.contains(WakeWordStore.DEFAULT_PHRASE))
+        assertTrue(loaded.customPhrases.size >= 4)
+
+        val added = WakeWordStore.addCustomPhrase(context, "  Hey   Buddy  ")
+        assertEquals("Hey Buddy", added.phrase)
+        assertTrue(added.customPhrases.contains("Hey Buddy"))
+
+        val beforeCount = added.customPhrases.size
+        val deduped = WakeWordStore.addCustomPhrase(context, "hey buddy")
+        assertEquals(beforeCount, deduped.customPhrases.size)
+
+        val afterReload = WakeWordStore.load(context)
+        assertEquals("Hey Buddy", afterReload.phrase)
+        assertTrue(afterReload.customPhrases.contains("Hey Buddy"))
+
+        val afterRemove = WakeWordStore.removeCustomPhrase(context, "Hey Buddy")
+        assertFalse(afterRemove.customPhrases.contains("Hey Buddy"))
+        assertTrue(afterRemove.phrase.isNotBlank())
+        assertTrue(afterRemove.customPhrases.isNotEmpty())
     }
 }
