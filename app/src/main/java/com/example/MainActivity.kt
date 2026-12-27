@@ -36,6 +36,7 @@ import androidx.navigation.navArgument
 import com.example.core.firebase.configureAppCheck
 import com.example.data.KeyProvider
 import com.example.service.MediaProjectionCaptureService
+import com.example.service.WakeWordService
 import com.example.service.tasks.TaskNotificationHelper
 import com.example.ui.SessionController
 import com.example.ui.screens.ActionModelPickerScreen
@@ -47,6 +48,7 @@ import com.example.ui.screens.ProviderPickerScreen
 import com.example.ui.screens.RecentTapsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TasksScreen
+import com.example.ui.screens.WakeWordScreen
 import com.example.ui.theme.StardiveTheme
 
 class MainActivity : ComponentActivity() {
@@ -59,6 +61,9 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
+        if (intent?.action == WakeWordService.ACTION_WAKE_WORD_TRIGGERED) {
+            session.activateFromWakeWordIntent()
+        }
 
         setContent {
             StardiveTheme {
@@ -250,6 +255,7 @@ class MainActivity : ComponentActivity() {
                             onToggleMediaProjectionFallback = toggleMediaProjectionFallback,
                             onRequestMicPermission = requestPermissions,
                             onOpenCustomProvider = { navController.navigate(ROUTE_CUSTOM_PROVIDER) },
+                            onOpenWakeWord = { navController.navigate(ROUTE_WAKE_WORD) },
                             onSelectAppAssistant = { session.setPreferredAppAssistant(it) },
                             onSetSpecificationEnabled = { session.setSpecificationEnabled(it) },
                             onSetAssistantFeatureNotNeeded = { feature, notNeeded ->
@@ -350,6 +356,15 @@ class MainActivity : ComponentActivity() {
                             onBack = { navController.popBackStack() },
                         )
                     }
+
+                    composable(ROUTE_WAKE_WORD) {
+                        WakeWordScreen(
+                            onBack = { navController.popBackStack() },
+                            onSetEnabled = { session.setWakeWordEnabled(it) },
+                            onSetPhrase = { session.setWakeWordPhrase(it) },
+                            onSetSensitivity = { session.setWakeWordSensitivity(it) },
+                        )
+                    }
                 }
             }
         }
@@ -358,6 +373,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.action == WakeWordService.ACTION_WAKE_WORD_TRIGGERED) {
+            session.activateFromWakeWordIntent()
+        }
     }
 
     override fun onResume() {
@@ -406,5 +424,6 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_RECENT_TAPS = "recent_taps"
         const val ROUTE_LEARNING = "learning"
         const val ROUTE_CUSTOM_PROVIDER = "custom_provider"
+        const val ROUTE_WAKE_WORD = "wake_word"
     }
 }

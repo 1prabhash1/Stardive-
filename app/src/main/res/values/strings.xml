@@ -66,4 +66,8 @@
     <string name="custom_provider_subtitle">Connect your own self-hosted or OpenAI-compatible AI server to act on your behalf without restrictions.</string>
     <string name="custom_provider_save_activate">Save &amp; Activate</string>
     <string name="custom_provider_test_connection">Test Connection</string>
+    <string name="wake_word_channel_name">Offline Wake-Word Listener</string>
+    <string name="wake_word_channel_description">Low-power on-device listener waiting for your custom activation phrase without internet.</string>
+    <string name="wake_word_screen_title">Custom Wake Word</string>
+    <string name="label_custom_wake_word">Custom wake word</string>
 </resources>

@@ -98,6 +98,11 @@
             android:foregroundServiceType="microphone" />
 
         <service
+            android:name=".service.WakeWordService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <service
             android:name=".service.MediaProjectionCaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />

@@ -73,12 +73,14 @@ import com.example.data.CustomProviderStore
 import com.example.data.CustomProviderTestResult
 import com.example.data.FetchedModelOption
 import com.example.data.FetchedModelsStore
+import com.example.core.wakeword.WakeWordStore
 import com.example.data.KeyProvider
 import com.example.data.SecretStore
 import com.example.service.MediaProjectionCaptureService
 import com.example.service.StardiveAccessibilityService
 import com.example.service.StardiveNotificationListenerService
 import com.example.service.StardiveSessionService
+import com.example.service.WakeWordService
 import com.example.service.tasks.AlarmPlanner
 import com.example.service.tasks.TaskNotificationHelper
 import com.example.service.tasks.TriggerWatcherService
@@ -167,6 +169,10 @@ data class SessionUiState(
     val fetchedCapabilityModels: List<FetchedModelOption> = emptyList(),
     val installedAiAssistants: List<String> = emptyList(),
     val externalAiHelp: ExternalAiBridge.HelpAttemptState? = null,
+    val wakeWordEnabled: Boolean = false,
+    val wakeWordPhrase: String = "Hey Stardive",
+    val wakeWordReady: Boolean = false,
+    val wakeWordListening: Boolean = false,
 ) {
     val isRunning: Boolean get() = lifecycle == SessionLifecycle.RUNNING
     val isStarting: Boolean get() = lifecycle == SessionLifecycle.STARTING
@@ -254,6 +260,10 @@ class SessionController(application: Application) : AndroidViewModel(application
             externalAssistantSettings = ExternalAssistantPrefs.load(appContext),
             fetchedCapabilityModels = FetchedModelsStore.load(appContext),
             installedAiAssistants = ExternalAiBridge.discoverInstalled(appContext.packageManager),
+            wakeWordEnabled = WakeWordStore.load(appContext).enabled,
+            wakeWordPhrase = WakeWordStore.current(appContext).phrase,
+            wakeWordReady = WakeWordStore.current(appContext).isReady,
+            wakeWordListening = WakeWordService.isListening.value,
         )
     )
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
@@ -374,6 +384,33 @@ class SessionController(application: Application) : AndroidViewModel(application
             FetchedModelsStore.capabilityModels.collect { models ->
                 _uiState.update { it.copy(fetchedCapabilityModels = models) }
             }
+        }
+        WakeWordService.onWakeWordTriggered = {
+            viewModelScope.launch {
+                if (_uiState.value.canConfigure) {
+                    startSession()
+                }
+            }
+        }
+        viewModelScope.launch {
+            WakeWordStore.state.collect { cfg ->
+                _uiState.update {
+                    it.copy(
+                        wakeWordEnabled = cfg.enabled,
+                        wakeWordPhrase = cfg.phrase,
+                        wakeWordReady = cfg.isReady,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            WakeWordService.isListening.collect { listening ->
+                _uiState.update { it.copy(wakeWordListening = listening) }
+            }
+        }
+        val initialWake = WakeWordStore.current(appContext)
+        if (initialWake.enabled && initialWake.isReady && hasMicPermission()) {
+            WakeWordService.start(appContext)
         }
         viewModelScope.launch(Dispatchers.IO) {
             AlarmPlanner.rescheduleAll(appContext)
@@ -503,6 +540,29 @@ class SessionController(application: Application) : AndroidViewModel(application
     fun setSpecificationEnabled(enabled: Boolean) {
         val updated = ExternalAssistantPrefs.update(appContext) { it.copy(specificationEnabled = enabled) }
         _uiState.update { it.copy(externalAssistantSettings = updated) }
+    }
+
+    fun setWakeWordEnabled(enabled: Boolean) {
+        val updated = WakeWordStore.setEnabled(appContext, enabled)
+        if (updated.enabled && updated.isReady && _uiState.value.canConfigure && hasMicPermission()) {
+            WakeWordService.start(appContext)
+        } else {
+            WakeWordService.stop(appContext)
+        }
+    }
+
+    fun setWakeWordPhrase(phrase: String) {
+        WakeWordStore.setPhrase(appContext, phrase)
+    }
+
+    fun setWakeWordSensitivity(sensitivity: Float) {
+        WakeWordStore.setSensitivity(appContext, sensitivity)
+    }
+
+    fun activateFromWakeWordIntent() {
+        if (_uiState.value.canConfigure) {
+            viewModelScope.launch { startSession() }
+        }
     }
 
     fun setAssistantFeatureNotNeeded(feature: AssistantFeature, notNeeded: Boolean) {
@@ -1033,6 +1093,9 @@ class SessionController(application: Application) : AndroidViewModel(application
             _uiState.update { it.copy(problem = "Enable Stardive Voice Control in Android Accessibility Settings.") }
             return
         }
+
+        // Release offline wake-word listener microphone before main AI engine captures audio
+        WakeWordService.stop(appContext)
 
         if (state.engineMode == EngineMode.GEMINI_LIVE) {
             startGeminiLiveSession(state, accessibility)
@@ -1660,6 +1723,10 @@ class SessionController(application: Application) : AndroidViewModel(application
                 assistantCaption = "",
                 pendingConfirmation = null,
             )
+        }
+        val wakeCfg = WakeWordStore.current(appContext)
+        if (wakeCfg.enabled && wakeCfg.isReady && hasMicPermission()) {
+            WakeWordService.start(appContext)
         }
     }
 

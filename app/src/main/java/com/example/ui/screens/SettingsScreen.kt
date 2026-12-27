@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -122,6 +123,7 @@ fun SettingsScreen(
     onToggleMediaProjectionFallback: () -> Unit,
     onRequestMicPermission: () -> Unit,
     onOpenCustomProvider: () -> Unit = {},
+    onOpenWakeWord: () -> Unit = {},
     onSelectAppAssistant: (String) -> Unit = {},
     onSetSpecificationEnabled: (Boolean) -> Unit = {},
     onSetAssistantFeatureNotNeeded: (AssistantFeature, Boolean) -> Unit = { _, _ -> },
@@ -581,6 +583,21 @@ fun SettingsScreen(
                                     onToggle = onSetClipboardEnabled,
                                     rowTestTag = "settings_clipboard_row",
                                     switchTestTag = "settings_clipboard_switch",
+                                )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
+                                SystemRow(
+                                    icon = Icons.Rounded.RecordVoiceOver,
+                                    title = stringResource(R.string.label_custom_wake_word),
+                                    status = when {
+                                        state.wakeWordEnabled && state.wakeWordListening ->
+                                            "\"${state.wakeWordPhrase}\""
+                                        state.wakeWordEnabled -> "Starting…"
+                                        state.wakeWordReady -> "Off"
+                                        else -> "Set up"
+                                    },
+                                    ready = state.wakeWordEnabled && state.wakeWordListening,
+                                    onClick = onOpenWakeWord,
+                                    testTag = "settings_wake_word_row",
                                 )
                             }
                         }
