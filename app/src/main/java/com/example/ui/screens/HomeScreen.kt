@@ -141,6 +141,7 @@ fun HomeScreen(
     onDiscardDraft: (MessageDraftEntity) -> Unit = {},
     onExternalAiHelpful: () -> Unit = {},
     onTryNextExternalAi: () -> Unit = {},
+    onSelectExternalAi: (String) -> Unit = {},
     onOpenCustomProvider: () -> Unit = {},
 ) {
     var typedCommand by remember { mutableStateOf("") }
@@ -504,12 +505,13 @@ fun HomeScreen(
                 }
 
                 val activeHelp = state.externalAiHelp
-                if (activeHelp != null && activeHelp.nextAgentLabel.isNotBlank()) {
+                if (activeHelp != null && (activeHelp.availableOptions.isNotEmpty() || activeHelp.nextAgentLabel.isNotBlank())) {
                     item {
                         ExternalAiFeedbackCard(
                             help = activeHelp,
                             onHelpful = onExternalAiHelpful,
                             onTryNext = onTryNextExternalAi,
+                            onSelectAgent = onSelectExternalAi,
                         )
                     }
                 }
@@ -980,11 +982,14 @@ private fun ExternalAiFeedbackCard(
     help: ExternalAiBridge.HelpAttemptState,
     onHelpful: () -> Unit,
     onTryNext: () -> Unit,
+    onSelectAgent: (String) -> Unit,
 ) {
+    val isChooser = help.choosingOnly || help.lastAgent.isBlank()
     NeonGlassCard(
         cornerRadius = 20.dp,
         accent = HorizonCyan,
         highlighted = true,
+        glowEnabled = false,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("external_ai_feedback_card"),
@@ -1004,11 +1009,15 @@ private fun ExternalAiFeedbackCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = stringResource(R.string.ai_feedback_title, help.lastAgent),
+                    text = if (isChooser) {
+                        stringResource(R.string.ai_chooser_title)
+                    } else {
+                        stringResource(R.string.ai_feedback_title, help.lastAgent)
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     color = StarlightWhite,
                 )
-                if (help.lastUsedWeb) {
+                if (!isChooser && help.lastUsedWeb) {
                     NeonGlowBadge(text = "Web AI", accent = SignalAmber)
                 }
             }
@@ -1028,44 +1037,105 @@ private fun ExternalAiFeedbackCard(
                 )
             }
             Text(
-                text = stringResource(R.string.ai_feedback_prompt),
+                text = if (isChooser) {
+                    stringResource(R.string.ai_chooser_prompt)
+                } else {
+                    stringResource(R.string.ai_feedback_prompt)
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = StarlightMuted,
             )
+
+            val untriedOptions = remember(help.availableOptions) {
+                help.availableOptions.filter { !it.alreadyTried }
+            }
+            if (untriedOptions.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    untriedOptions.forEach { option ->
+                        Surface(
+                            onClick = { onSelectAgent(option.displayName) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (option.isInstalled) {
+                                HorizonCyan.copy(alpha = 0.16f)
+                            } else {
+                                DeepSpace.copy(alpha = 0.72f)
+                            },
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (option.isInstalled) HorizonCyan.copy(alpha = 0.65f) else NeonBlue.copy(alpha = 0.4f),
+                            ),
+                            modifier = Modifier
+                                .testTag("external_ai_option_${option.displayName.lowercase()}"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            ) {
+                                Text(
+                                    text = option.displayName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = StarlightWhite,
+                                )
+                                Text(
+                                    text = if (option.isInstalled) "App" else "Web",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (option.isInstalled) HorizonCyan else StarlightMuted,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 NeonGlassOutlinedButton(
                     onClick = onHelpful,
-                    accent = SignalEmerald,
+                    accent = if (isChooser) StarlightMuted else SignalEmerald,
                     modifier = Modifier.testTag("external_ai_good_button"),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ThumbUp,
-                        contentDescription = null,
-                        tint = SignalEmerald,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
+                    if (!isChooser) {
+                        Icon(
+                            imageVector = Icons.Rounded.ThumbUp,
+                            contentDescription = null,
+                            tint = SignalEmerald,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Text(
-                        text = stringResource(R.string.action_ai_good),
-                        color = SignalEmerald,
+                        text = if (isChooser) {
+                            stringResource(R.string.action_ai_dismiss)
+                        } else {
+                            stringResource(R.string.action_ai_good)
+                        },
+                        color = if (isChooser) StarlightMuted else SignalEmerald,
                     )
                 }
-                Button(
-                    onClick = onTryNext,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = HorizonCyan,
-                        contentColor = Obsidian,
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.testTag("external_ai_try_next_button"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_ai_try_next, help.nextAgentLabel),
-                        fontWeight = FontWeight.Bold,
-                    )
+                if (!isChooser && help.nextAgentLabel.isNotBlank()) {
+                    Button(
+                        onClick = onTryNext,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HorizonCyan,
+                            contentColor = Obsidian,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("external_ai_try_next_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_ai_try_next, help.nextAgentLabel),
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
         }

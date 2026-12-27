@@ -236,6 +236,10 @@ interface PhoneControl {
             perform(tap, decidedFrom)
         }
     }
+    suspend fun captureBurstImages(count: Int = 3, intervalMs: Long = 160L): List<ByteArray> {
+        val shot = observe(includeImage = true).jpegBytes
+        return if (shot != null && shot.isNotEmpty()) listOf(shot) else emptyList()
+    }
     fun installedAiAgents(): List<String> = emptyList()
 }
 

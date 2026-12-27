@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.util.Log
 import com.example.core.protocol.Observation
 import com.example.core.protocol.PhoneControl
+import com.example.core.protocol.ScreenLoadingDetector
 import com.example.core.safety.ScreenPrivacyGuard
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -20,6 +21,7 @@ import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -33,6 +35,7 @@ import org.json.JSONObject
 class WorkCompletionVerifier(
     private val backend: VerifierBackend = FirebaseWorkVerifierBackend(),
     private val modelCascade: List<ModelAttempt> = DEFAULT_MODEL_CASCADE,
+    private val loadingPollDelayMs: Long = 900L,
 ) {
     data class ModelAttempt(
         val modelName: String,
@@ -95,7 +98,7 @@ class WorkCompletionVerifier(
             )
         }
 
-        val safeObs = if (allowSensitiveApproved) {
+        var safeObs = if (allowSensitiveApproved) {
             rawObservation
         } else {
             ScreenPrivacyGuard.sanitizeObservation(rawObservation, allowSensitiveApproved = false)
@@ -103,6 +106,45 @@ class WorkCompletionVerifier(
         val privacyReason = safeObs.privacyBlockedReason
         if (privacyReason != null && !allowSensitiveApproved) {
             return Outcome.Skipped("Privacy guard skipped screenshot check: $privacyReason")
+        }
+
+        // If the page is currently showing "Please wait / We are fetching...", wait briefly
+        // and capture the fresh burst photo once results finish loading.
+        if (ScreenLoadingDetector.isLoadingOrFetching(safeObs) != null) {
+            var checks = 0
+            while (checks < 6) {
+                delay(loadingPollDelayMs.coerceAtLeast(1L))
+                checks++
+                val polledRaw = runCatching {
+                    if (allowSensitiveApproved) {
+                        phone.observeApprovedSensitive(includeImage = false)
+                    } else {
+                        phone.observe(includeImage = false)
+                    }
+                }.getOrNull() ?: break
+                val polledSafe = if (allowSensitiveApproved) {
+                    polledRaw
+                } else {
+                    ScreenPrivacyGuard.sanitizeObservation(polledRaw, allowSensitiveApproved = false)
+                }
+                if (polledSafe.privacyBlockedReason != null && !allowSensitiveApproved) {
+                    return Outcome.Skipped("Privacy guard skipped screenshot check: ${polledSafe.privacyBlockedReason}")
+                }
+                if (ScreenLoadingDetector.isLoadingOrFetching(polledSafe) == null ||
+                    ScreenLoadingDetector.hasMeaningfulChange(safeObs, polledSafe)
+                ) {
+                    val burstJpeg = if (!allowSensitiveApproved) {
+                        runCatching { phone.captureBurstImages(count = 2, intervalMs = 140L).lastOrNull() }.getOrNull()
+                    } else null
+                    val freshImg = burstJpeg ?: runCatching {
+                        if (allowSensitiveApproved) phone.observeApprovedSensitive(includeImage = true).jpegBytes
+                        else phone.observe(includeImage = true).jpegBytes
+                    }.getOrNull()
+                    safeObs = if (freshImg != null) polledSafe.copy(jpegBytes = freshImg) else polledSafe
+                    break
+                }
+                safeObs = polledSafe
+            }
         }
 
         val jpegBytes = safeObs.jpegBytes

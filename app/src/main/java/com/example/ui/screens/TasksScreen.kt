@@ -49,8 +49,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -85,6 +83,7 @@ import com.example.ui.components.NeonGlassOutlinedButton
 import com.example.ui.components.NeonGlassTopBar
 import com.example.ui.components.NeonGlowBadge
 import com.example.ui.components.NeonSegmentedToggle
+import com.example.ui.components.StardiveSliderSwitch
 import com.example.ui.components.neonGlassSurface
 import com.example.ui.theme.AuroraIndigo
 import com.example.ui.theme.DeepSpace
@@ -650,13 +649,11 @@ private fun TaskItemCard(
                         color = StarlightMuted,
                         modifier = Modifier.weight(1f),
                     )
-                    Switch(
+                    StardiveSliderSwitch(
                         checked = groupsAllowed,
                         onCheckedChange = { checked -> onSetAllowGroups(task.id, checked) },
-                        colors = SwitchDefaults.colors(
-                            checkedTrackColor = HorizonCyan,
-                            checkedThumbColor = Obsidian,
-                        ),
+                        checkedAccent = HorizonCyan,
+                        contentDescription = "Allow group chats",
                         modifier = Modifier.testTag("allow_groups_switch_${task.id}"),
                     )
                 }

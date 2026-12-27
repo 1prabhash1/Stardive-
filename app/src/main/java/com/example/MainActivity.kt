@@ -42,7 +42,7 @@ import com.example.ui.screens.ActionModelPickerScreen
 import com.example.ui.screens.CustomProviderScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.KeyEditorScreen
-import com.example.ui.screens.LessonsScreen
+import com.example.ui.screens.LearningScreen
 import com.example.ui.screens.ProviderPickerScreen
 import com.example.ui.screens.RecentTapsScreen
 import com.example.ui.screens.SettingsScreen
@@ -204,6 +204,7 @@ class MainActivity : ComponentActivity() {
                             onDiscardDraft = { draft -> session.discardDraft(draft) },
                             onExternalAiHelpful = { session.markExternalAiHelpful() },
                             onTryNextExternalAi = { session.tryNextExternalAi() },
+                            onSelectExternalAi = { agentName -> session.selectExternalAi(agentName) },
                             onOpenCustomProvider = { navController.navigate(ROUTE_CUSTOM_PROVIDER) },
                         )
                     }
@@ -241,21 +242,22 @@ class MainActivity : ComponentActivity() {
                             onSelectVoice = { session.setVoiceChoice(it) },
                             onSetSkipCountdowns = { session.setSkipActionCountdowns(it) },
                             onOpenRecentTaps = { navController.navigate(ROUTE_RECENT_TAPS) },
-                            onOpenLessons = { navController.navigate(ROUTE_LESSONS) },
+                            onOpenLearning = { navController.navigate(ROUTE_LEARNING) },
                             onOpenAccessibilitySettings = { openAccessibilitySettings() },
                             onOpenNotificationAccessSettings = { openNotificationListenerSettings() },
                             onSetClipboardEnabled = { session.setClipboardPermissionEnabled(it) },
                             onOpenOverlaySettings = { openOverlaySettings() },
                             onToggleMediaProjectionFallback = toggleMediaProjectionFallback,
-                            onSetBurstMediaProjectionEnabled = { enabled ->
-                                if (enabled && !state.mediaProjectionReady) {
-                                    launchMediaProjectionConsent(true)
-                                } else {
-                                    session.setBurstMediaProjectionEnabled(enabled)
-                                }
-                            },
                             onRequestMicPermission = requestPermissions,
                             onOpenCustomProvider = { navController.navigate(ROUTE_CUSTOM_PROVIDER) },
+                            onSelectAppAssistant = { session.setPreferredAppAssistant(it) },
+                            onSetSpecificationEnabled = { session.setSpecificationEnabled(it) },
+                            onSetAssistantFeatureNotNeeded = { feature, notNeeded ->
+                                session.setAssistantFeatureNotNeeded(feature, notNeeded)
+                            },
+                            onSetAssistantFeatureModelOverride = { feature, model ->
+                                session.setAssistantFeatureModelOverride(feature, model)
+                            },
                         )
                     }
 
@@ -291,6 +293,9 @@ class MainActivity : ComponentActivity() {
                             onSelectGeminiModelCategory = { session.setGeminiModelCategory(it) },
                             onSelectGeminiLiveModel = { session.setGeminiLiveModel(it) },
                             onSelectGeminiStaticModel = { session.setGeminiStaticModel(it) },
+                            catalog = session.catalog,
+                            currentActionChoice = state.actionChoice,
+                            onSelectActionChoice = { session.setActionChoice(it) },
                         )
                     }
 
@@ -320,11 +325,13 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    composable(ROUTE_LESSONS) {
-                        LessonsScreen(
+                    composable(ROUTE_LEARNING) {
+                        LearningScreen(
+                            snapshot = state.neuralLearning,
                             lessons = lessons,
                             onDeleteLesson = { id -> session.deleteLesson(id) },
-                            onClearAll = { session.clearAllLessons() },
+                            onClearAllLessons = { session.clearAllLessons() },
+                            onResetNeuralWeights = { session.resetNeuralLearning() },
                             onBack = { navController.popBackStack() },
                         )
                     }
@@ -397,7 +404,7 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_ACTION_MODELS = "action_models"
         const val ROUTE_PROVIDERS = "providers"
         const val ROUTE_RECENT_TAPS = "recent_taps"
-        const val ROUTE_LESSONS = "lessons"
+        const val ROUTE_LEARNING = "learning"
         const val ROUTE_CUSTOM_PROVIDER = "custom_provider"
     }
 }

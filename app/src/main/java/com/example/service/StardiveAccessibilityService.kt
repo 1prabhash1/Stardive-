@@ -77,6 +77,38 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
     override suspend fun observeApprovedSensitive(includeImage: Boolean): Observation =
         observeInternal(includeImage = includeImage, allowSensitiveBypass = true)
 
+    override suspend fun captureBurstImages(count: Int, intervalMs: Long): List<ByteArray> {
+        val safeCheck = observeInternal(includeImage = false, allowSensitiveBypass = false)
+        if (safeCheck.privacyBlockedReason != null) return emptyList()
+
+        val clampedCount = count.coerceIn(1, 5)
+        val clampedInterval = intervalMs.coerceAtLeast(80L)
+        if (MediaProjectionCaptureService.isReady.value) {
+            val mpFrames = MediaProjectionCaptureService.captureBurstJpegs(
+                count = clampedCount,
+                intervalMs = clampedInterval,
+            ).filter { it.isNotEmpty() }
+            if (mpFrames.isNotEmpty()) {
+                return mpFrames
+            }
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        val frames = ArrayList<ByteArray>(clampedCount)
+        for (i in 0 until clampedCount) {
+            val privacyCheck = observeInternal(includeImage = false, allowSensitiveBypass = false)
+            if (privacyCheck.privacyBlockedReason != null) break
+            val frame = captureScreenshotJpeg()
+            if (frame != null && frame.isNotEmpty()) {
+                frames.add(frame)
+            }
+            if (i < clampedCount - 1) {
+                kotlinx.coroutines.delay(clampedInterval)
+            }
+        }
+        return frames
+    }
+
     private suspend fun observeInternal(
         includeImage: Boolean,
         allowSensitiveBypass: Boolean,

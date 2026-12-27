@@ -22,6 +22,13 @@ object ExternalAiBridge {
         val webUrl: String,
     )
 
+    data class AgentOption(
+        val displayName: String,
+        val targetLabel: String,
+        val isInstalled: Boolean,
+        val alreadyTried: Boolean,
+    )
+
     data class HelpAttemptState(
         val question: String,
         val sourceUrl: String? = null,
@@ -31,6 +38,8 @@ object ExternalAiBridge {
         val triedAgents: List<String> = emptyList(),
         val nextAgentLabel: String = "",
         val nextAgentIsWeb: Boolean = false,
+        val choosingOnly: Boolean = false,
+        val availableOptions: List<AgentOption> = emptyList(),
     )
 
     val knownAgents: List<AgentSpec> = listOf(
@@ -126,6 +135,13 @@ object ExternalAiBridge {
             installed = installed,
             excluded = mergedTried.toSet(),
         )
+        val ytContext = sourceUrl?.contains("youtube", ignoreCase = true) == true ||
+            sourceUrl?.contains("youtu.be", ignoreCase = true) == true
+        val options = availableAgentOptions(
+            installed = installed,
+            excluded = mergedTried.toSet(),
+            prioritizeYouTubeFriendly = ytContext,
+        )
         val state = HelpAttemptState(
             question = question.trim(),
             sourceUrl = normalizeWebsiteUrl(sourceUrl),
@@ -135,6 +151,39 @@ object ExternalAiBridge {
             triedAgents = mergedTried,
             nextAgentLabel = nextName,
             nextAgentIsWeb = nextIsWeb,
+            choosingOnly = false,
+            availableOptions = options,
+        )
+        _activeHelpSession.value = state
+        return state
+    }
+
+    @Synchronized
+    fun presentChooser(
+        question: String,
+        sourceUrl: String?,
+        installed: List<String>,
+        prioritizeYouTubeFriendly: Boolean = true,
+        usedScreenshot: Boolean = false,
+        priorTried: List<String> = emptyList(),
+    ): HelpAttemptState {
+        val options = availableAgentOptions(
+            installed = installed,
+            excluded = priorTried.toSet(),
+            prioritizeYouTubeFriendly = prioritizeYouTubeFriendly,
+        )
+        val firstChoice = options.firstOrNull { !it.alreadyTried } ?: options.firstOrNull()
+        val state = HelpAttemptState(
+            question = question.trim(),
+            sourceUrl = normalizeWebsiteUrl(sourceUrl),
+            lastAgent = "",
+            lastUsedWeb = false,
+            usedScreenshot = usedScreenshot,
+            triedAgents = priorTried,
+            nextAgentLabel = firstChoice?.targetLabel ?: "Gemini Web",
+            nextAgentIsWeb = firstChoice?.isInstalled != true,
+            choosingOnly = true,
+            availableOptions = options,
         )
         _activeHelpSession.value = state
         return state
@@ -215,6 +264,80 @@ object ExternalAiBridge {
             spec.webName.lowercase() !in excludedExact
         }
         return (nextWeb?.webName ?: "ChatGPT Web") to true
+    }
+
+    fun availableAgentOptions(
+        installed: List<String>,
+        excluded: Set<String> = emptySet(),
+        prioritizeYouTubeFriendly: Boolean = false,
+    ): List<AgentOption> {
+        val excludedBaseNames = excluded
+            .map { normalizeAgentBase(it) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val excludedExact = excluded
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+        val preferredOrder = if (prioritizeYouTubeFriendly) {
+            listOf("Gemini", "Perplexity", "Claude", "ChatGPT", "Copilot", "Grok")
+        } else {
+            knownAgents.map { it.displayName }
+        }
+        val orderedSpecs = preferredOrder.mapNotNull { name ->
+            knownAgents.firstOrNull { it.displayName.equals(name, ignoreCase = true) }
+        }
+        val options = orderedSpecs.map { spec ->
+            val isNativeInstalled = installed.any { it.equals(spec.displayName, ignoreCase = true) }
+            val tried = spec.displayName.lowercase() in excludedExact ||
+                spec.webName.lowercase() in excludedExact ||
+                normalizeAgentBase(spec.displayName) in excludedBaseNames
+            AgentOption(
+                displayName = spec.displayName,
+                targetLabel = if (isNativeInstalled) spec.displayName else spec.webName,
+                isInstalled = isNativeInstalled,
+                alreadyTried = tried,
+            )
+        }
+        return options.sortedWith(compareBy<AgentOption> { it.alreadyTried }.thenByDescending { it.isInstalled })
+    }
+
+    fun isYouTubeContext(
+        obs: Observation?,
+        url: String? = null,
+        question: String = "",
+        userUtterance: String = "",
+    ): Boolean {
+        val pkg = obs?.appPackage.orEmpty().lowercase()
+        if (pkg.contains("youtube")) return true
+        val lowerUrl = url.orEmpty().lowercase()
+        if ("youtube.com" in lowerUrl || "youtu.be" in lowerUrl) return true
+        val combined = "$question $userUtterance".lowercase()
+        if ("youtube" in combined || Regex("""\byt\b""").containsMatchIn(combined)) return true
+        if ("video" in combined && ("summariz" in combined || "summaris" in combined)) return true
+        return false
+    }
+
+    fun didUserNameSpecificAgent(userUtterance: String): Boolean {
+        val lower = userUtterance.trim().lowercase()
+        if (lower.isEmpty()) return false
+        return knownAgents.any { spec ->
+            spec.displayName.lowercase() in lower || spec.aliases.any { it in lower }
+        }
+    }
+
+    fun extractYouTubeVideoTitle(obs: Observation?): String? {
+        if (obs == null || !obs.appPackage.lowercase().contains("youtube")) return null
+        return obs.elements
+            .asSequence()
+            .filter { !it.isClickable && !it.isEditable && it.kind in setOf("StaticText", "Element") }
+            .map { it.label.trim() }
+            .firstOrNull { lbl ->
+                lbl.length in 12..140 &&
+                    !lbl.contains("views", ignoreCase = true) &&
+                    !lbl.matches(Regex("""^\d+:\d+(?::\d+)?$"""))
+            }
     }
 
     private fun normalizeAgentBase(name: String): String =

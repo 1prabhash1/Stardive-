@@ -1,0 +1,585 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ImageSearch
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.core.protocol.AssistantFeature
+import com.example.core.protocol.ExternalAssistantPrefs
+import com.example.core.protocol.ExternalAssistantSettings
+import com.example.data.FetchedModelOption
+import com.example.ui.theme.AuroraIndigo
+import com.example.ui.theme.BorderSubtle
+import com.example.ui.theme.DeepSpace
+import com.example.ui.theme.HorizonCyan
+import com.example.ui.theme.NeonBlue
+import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.SignalEmerald
+import com.example.ui.theme.StarlightMuted
+import com.example.ui.theme.StarlightWhite
+
+private sealed interface SpecChipItem {
+    val key: String
+    val label: String
+    val badge: String?
+
+    data object NotNeeded : SpecChipItem {
+        override val key: String = "spec_not_needed"
+        override val label: String = "Not needed"
+        override val badge: String? = null
+    }
+
+    data class WorkingModel(val model: FetchedModelOption) : SpecChipItem {
+        override val key: String = "model_${model.id}"
+        override val label: String = model.displayName
+        override val badge: String = model.provider
+    }
+}
+
+/**
+ * Separate **Model Specification** card (Capabilities & Routing).
+ * Displays ONLY verified working models checked during Gemini or OpenRouter key setup,
+ * with a master Specification toggle, model search bar, per-capability "Not needed"
+ * option, horizontal sliding chip rows, and the currently selected option moved to first.
+ */
+@Composable
+fun ModelSpecificationCard(
+    settings: ExternalAssistantSettings,
+    fetchedModels: List<FetchedModelOption>,
+    onSetSpecificationEnabled: (Boolean) -> Unit,
+    onSetFeatureNotNeeded: (AssistantFeature, Boolean) -> Unit,
+    onSetFeatureModelOverride: (AssistantFeature, String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val enabled = settings.specificationEnabled
+
+    NeonGlassCard(
+        cornerRadius = 22.dp,
+        accent = HorizonCyan,
+        secondaryAccent = NeonBlue,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column {
+            // Master Specification Toggle Row
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 66.dp)
+                    .clickable { onSetSpecificationEnabled(!enabled) }
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .testTag("specification_master_row"),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (enabled) HorizonCyan.copy(alpha = 0.16f)
+                            else StarlightMuted.copy(alpha = 0.12f),
+                        ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = if (enabled) HorizonCyan else StarlightMuted,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Model Specification",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = StarlightWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (enabled) {
+                            "Pick a verified working model per capability, or mark Not needed"
+                        } else {
+                            "Off — uses default model for all capabilities"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StarlightMuted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                StardiveSliderSwitch(
+                    checked = enabled,
+                    onCheckedChange = onSetSpecificationEnabled,
+                    checkedAccent = HorizonCyan,
+                    modifier = Modifier.testTag("specification_master_switch"),
+                )
+            }
+
+            AnimatedVisibility(
+                visible = enabled,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    NeonGlassDivider(modifier = Modifier.padding(horizontal = 16.dp))
+
+                    // Search bar for fetched models
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search working models…") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = StarlightMuted,
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.testTag("specification_model_search_clear"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear search",
+                                        tint = StarlightMuted,
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = neonTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("specification_model_search_input"),
+                    )
+
+                    if (fetchedModels.isEmpty()) {
+                        Text(
+                            text = "No working models verified yet. Open Gemini or OpenRouter key setup and tap models to check them.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SignalAmber,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                        )
+                    }
+
+                    AssistantFeature.entries.forEachIndexed { idx, feature ->
+                        if (idx > 0) {
+                            NeonGlassDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
+                        val cfg = settings.configFor(feature)
+                        val (icon, accent) = featureVisuals(feature)
+                        CapabilitySpecificationRow(
+                            feature = feature,
+                            icon = icon,
+                            accent = accent,
+                            featureEnabled = cfg.enabled,
+                            selectedModelId = cfg.modelOverride,
+                            workingModels = fetchedModels,
+                            searchQuery = searchQuery,
+                            onSelectNotNeeded = { onSetFeatureNotNeeded(feature, true) },
+                            onSelectModel = { modelId -> onSetFeatureModelOverride(feature, modelId) },
+                        )
+                    }
+                    Spacer(Modifier.heightIn(min = 6.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CapabilitySpecificationRow(
+    feature: AssistantFeature,
+    icon: ImageVector,
+    accent: Color,
+    featureEnabled: Boolean,
+    selectedModelId: String?,
+    workingModels: List<FetchedModelOption>,
+    searchQuery: String,
+    onSelectNotNeeded: () -> Unit,
+    onSelectModel: (String) -> Unit,
+) {
+    val selectedWorking = remember(selectedModelId, workingModels) {
+        if (selectedModelId.isNullOrBlank()) null
+        else workingModels.firstOrNull { it.id == selectedModelId }
+    }
+
+    val isNotNeeded = !featureEnabled
+
+    val orderedItems = remember(workingModels, searchQuery, isNotNeeded, selectedWorking) {
+        val q = searchQuery.trim().lowercase()
+        val matchingModels = if (q.isEmpty()) {
+            workingModels
+        } else {
+            workingModels.filter {
+                it.displayName.lowercase().contains(q) ||
+                    it.id.lowercase().contains(q) ||
+                    it.provider.lowercase().contains(q)
+            }
+        }
+        val includeNotNeeded = q.isEmpty() || "not needed".contains(q)
+
+        val candidates = buildList<SpecChipItem> {
+            matchingModels.forEach { add(SpecChipItem.WorkingModel(it)) }
+            if (includeNotNeeded) add(SpecChipItem.NotNeeded)
+        }
+
+        // Move the currently selected option to index 0 whenever present.
+        val selectedKey = when {
+            isNotNeeded -> SpecChipItem.NotNeeded.key
+            selectedWorking != null -> "model_${selectedWorking.id}"
+            else -> null
+        }
+        if (selectedKey == null) {
+            candidates
+        } else {
+            val selectedItem = candidates.firstOrNull { it.key == selectedKey }
+            if (selectedItem != null) {
+                listOf(selectedItem) + candidates.filterNot { it.key == selectedKey }
+            } else {
+                candidates
+            }
+        }
+    }
+
+    val selectedKey = when {
+        isNotNeeded -> SpecChipItem.NotNeeded.key
+        selectedWorking != null -> "model_${selectedWorking.id}"
+        else -> null
+    }
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedKey) {
+        if (selectedKey != null) {
+            listState.scrollToItem(0)
+        }
+    }
+
+    val subtitleText = when {
+        isNotNeeded -> "Not needed"
+        selectedWorking != null -> "${selectedWorking.displayName} · ${selectedWorking.provider}"
+        workingModels.isNotEmpty() -> "Select a working model"
+        else -> "No working models verified"
+    }
+    val subtitleColor = when {
+        isNotNeeded -> SignalAmber
+        selectedWorking != null -> accent
+        else -> StarlightMuted
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp)
+            .testTag("spec_feature_row_${feature.wire}"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background((if (isNotNeeded) StarlightMuted else accent).copy(alpha = 0.16f)),
+            ) {
+                Icon(
+                    imageVector = if (isNotNeeded) Icons.Rounded.Block else icon,
+                    contentDescription = null,
+                    tint = if (isNotNeeded) StarlightMuted else accent,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = feature.label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = StarlightWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        if (orderedItems.isEmpty()) {
+            Text(
+                text = "No matching working models.",
+                style = MaterialTheme.typography.bodySmall,
+                color = StarlightMuted,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        } else {
+            LazyRow(
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("spec_feature_chips_${feature.wire}"),
+            ) {
+                items(orderedItems, key = { it.key }) { item ->
+                    val isSelected = item.key == selectedKey
+                    val chipAccent = when (item) {
+                        SpecChipItem.NotNeeded -> SignalAmber
+                        is SpecChipItem.WorkingModel -> accent
+                    }
+                    val badgeColor = when (item) {
+                        is SpecChipItem.WorkingModel ->
+                            if (item.model.provider.startsWith("Gemini", ignoreCase = true)) HorizonCyan else SignalEmerald
+                        SpecChipItem.NotNeeded -> StarlightMuted
+                    }
+                    SelectorPillChip(
+                        label = item.label,
+                        badge = item.badge,
+                        selected = isSelected,
+                        badgeColor = badgeColor,
+                        accent = chipAccent,
+                        leadingVerified = item is SpecChipItem.WorkingModel,
+                        onClick = {
+                            when (item) {
+                                SpecChipItem.NotNeeded -> onSelectNotNeeded()
+                                is SpecChipItem.WorkingModel -> onSelectModel(item.model.id)
+                            }
+                        },
+                        testTag = "feature_model_${feature.wire}_${item.key.replace('/', '_').replace('.', '_')}",
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Separate **External AI Fallback** card.
+ * Controls the preferred installed/web AI app fallback when API calls fail or aren't configured.
+ */
+@Composable
+fun ExternalAssistantFallbackCard(
+    settings: ExternalAssistantSettings,
+    installedAppAgents: List<String>,
+    onSelectAppAssistant: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    NeonGlassCard(
+        cornerRadius = 22.dp,
+        accent = NeonBlue,
+        secondaryAccent = AuroraIndigo,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column {
+            // Other App Assistant (Fallback) selector
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PhoneAndroid,
+                        contentDescription = null,
+                        tint = AuroraIndigo,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "OTHER APP ASSISTANT (FALLBACK)",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        color = AuroraIndigo,
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    ExternalAssistantPrefs.appAssistantChoices.forEach { choice ->
+                        val selected = settings.preferredAppAssistant.equals(choice, ignoreCase = true)
+                        val isAuto = choice.equals("auto", ignoreCase = true)
+                        val isInstalled = !isAuto && installedAppAgents.any { it.equals(choice, ignoreCase = true) }
+                        val label = if (isAuto) "Auto Installed" else choice
+                        val badge = when {
+                            isAuto -> if (installedAppAgents.isNotEmpty()) "${installedAppAgents.size} Apps" else "Web"
+                            isInstalled -> "App"
+                            else -> "Web"
+                        }
+                        SelectorPillChip(
+                            label = label,
+                            badge = badge,
+                            selected = selected,
+                            badgeColor = if (isInstalled || (isAuto && installedAppAgents.isNotEmpty())) SignalEmerald else StarlightMuted,
+                            accent = AuroraIndigo,
+                            onClick = { onSelectAppAssistant(choice) },
+                            testTag = "app_assistant_chip_${choice.lowercase()}",
+                        )
+                    }
+                }
+                Text(
+                    text = "Used when API fails or isn’t configured.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StarlightMuted,
+                )
+            }
+        }
+    }
+}
+
+private fun featureVisuals(feature: AssistantFeature): Pair<ImageVector, Color> = when (feature) {
+    AssistantFeature.SUMMARIZE -> Icons.Rounded.Description to HorizonCyan
+    AssistantFeature.ANALYZE -> Icons.Rounded.ImageSearch to NeonBlue
+    AssistantFeature.CODING -> Icons.Rounded.Code to SignalEmerald
+    AssistantFeature.REASONING -> Icons.Rounded.Psychology to AuroraIndigo
+    AssistantFeature.LANGUAGE -> Icons.Rounded.Translate to HorizonCyan
+    AssistantFeature.IMAGE -> Icons.Rounded.PhotoCamera to SignalAmber
+    AssistantFeature.RESEARCH -> Icons.Rounded.TravelExplore to NeonBlue
+    AssistantFeature.OTHER -> Icons.AutoMirrored.Rounded.HelpOutline to AuroraIndigo
+}
+
+@Composable
+private fun SelectorPillChip(
+    label: String,
+    badge: String?,
+    selected: Boolean,
+    badgeColor: Color,
+    accent: Color,
+    onClick: () -> Unit,
+    testTag: String,
+    leadingVerified: Boolean = false,
+) {
+    val borderColor = if (selected) accent else BorderSubtle
+    val bgColor = if (selected) accent.copy(alpha = 0.16f) else DeepSpace.copy(alpha = 0.72f)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bgColor)
+            .border(
+                if (selected) 1.5.dp else 1.dp,
+                borderColor.copy(alpha = if (selected) 0.9f else 0.45f),
+                RoundedCornerShape(14.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag(testTag),
+    ) {
+        if (leadingVerified) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = "Verified working",
+                tint = SignalEmerald,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) StarlightWhite else StarlightMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (badge != null) {
+            Text(
+                text = badge,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = badgeColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(badgeColor.copy(alpha = 0.14f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+    }
+}

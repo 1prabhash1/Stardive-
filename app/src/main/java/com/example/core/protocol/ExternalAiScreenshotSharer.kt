@@ -213,6 +213,127 @@ object ExternalAiScreenshotSharer {
         )
     }
 
+    /**
+     * Opens the specific alternate assistant chosen by the user from the open selector
+     * (installed native app when available, or Chrome Web AI fallback with prompt + URL).
+     */
+    suspend fun openWithChosenAgent(context: Context, agentName: String): ShareOutcome {
+        val state = ExternalAiBridge.activeHelpSession.value
+            ?: return ShareOutcome(
+                launched = false,
+                agentName = agentName,
+                message = "No active request to send to $agentName.",
+            )
+        if (state.usedScreenshot) {
+            return shareCurrentScreenForHelp(
+                context = context,
+                plainQuestion = state.question,
+                preferredAgent = agentName,
+                explicitUrl = state.sourceUrl,
+                tryNext = false,
+                excludedAgents = emptySet(),
+            )
+        }
+        val installed = ExternalAiBridge.discoverInstalled(context.packageManager)
+        val (resolvedName, isWebFallback) = ExternalAiBridge.resolveTargetAgent(
+            preferredRaw = agentName,
+            installed = installed,
+            excluded = emptySet(),
+        )
+        val fullPrompt = ExternalAiBridge.composeHelpPrompt(state.question, state.sourceUrl)
+        if (isWebFallback) {
+            return openWebAiFallback(
+                context = context,
+                agentName = resolvedName,
+                prompt = fullPrompt,
+                sourceUrl = state.sourceUrl,
+                usedScreenshot = false,
+                installed = installed,
+                priorTried = state.triedAgents,
+                baseQuestion = state.question,
+            )
+        }
+
+        val targetPackage = ExternalAiBridge.knownAgents.firstOrNull {
+            it.displayName.equals(resolvedName, ignoreCase = true)
+        }?.packageNames?.firstOrNull { pkg ->
+            runCatching { context.packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
+        } ?: return openWebAiFallback(
+            context = context,
+            agentName = resolvedName,
+            prompt = fullPrompt,
+            sourceUrl = state.sourceUrl,
+            usedScreenshot = false,
+            installed = installed,
+            priorTried = state.triedAgents,
+            baseQuestion = state.question,
+        )
+
+        if (ClipboardAccess.isEnabled(context)) {
+            runCatching {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("Stardive AI Prompt", fullPrompt))
+            }
+        }
+
+        val textShareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, fullPrompt)
+            setPackage(targetPackage)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val launchIntent = if (textShareIntent.resolveActivity(context.packageManager) != null) {
+            textShareIntent
+        } else {
+            context.packageManager.getLaunchIntentForPackage(targetPackage)
+                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ?: return openWebAiFallback(
+                    context = context,
+                    agentName = resolvedName,
+                    prompt = fullPrompt,
+                    sourceUrl = state.sourceUrl,
+                    usedScreenshot = false,
+                    installed = installed,
+                    priorTried = state.triedAgents,
+                    baseQuestion = state.question,
+                )
+        }
+
+        return runCatching {
+            context.startActivity(launchIntent)
+            val updatedState = ExternalAiBridge.recordAttempt(
+                question = state.question,
+                sourceUrl = state.sourceUrl,
+                agentName = resolvedName,
+                usedWeb = false,
+                usedScreenshot = false,
+                installed = installed,
+                priorTried = state.triedAgents,
+            )
+            ShareOutcome(
+                launched = true,
+                agentName = resolvedName,
+                message = "Opened $resolvedName${if (state.sourceUrl != null) " with URL ${state.sourceUrl}" else ""}.",
+                sourceUrl = updatedState.sourceUrl,
+                usedWebFallback = false,
+                triedAgents = updatedState.triedAgents,
+                nextAgentLabel = updatedState.nextAgentLabel,
+                nextAgentIsWeb = updatedState.nextAgentIsWeb,
+            )
+        }.getOrElse {
+            openWebAiFallback(
+                context = context,
+                agentName = resolvedName,
+                prompt = fullPrompt,
+                sourceUrl = state.sourceUrl,
+                usedScreenshot = false,
+                installed = installed,
+                priorTried = state.triedAgents,
+                baseQuestion = state.question,
+            )
+        }
+    }
+
     fun openWebAiFallback(
         context: Context,
         agentName: String,

@@ -416,11 +416,21 @@ class FirebaseGeminiLiveTransport(
             val all = listOf(
                 "read_screen" to FunctionDeclaration(
                     name = "read_screen",
-                    description = "Read the visible Android UI elements and current interactionMode (act or hint), optionally attaching a fresh screen snapshot.",
+                    description = "Read the visible Android UI elements and current interactionMode (act or hint), optionally attaching a fresh screen snapshot. Automatically waits briefly if the website says please wait/fetching unless wait_if_loading=false.",
                     parameters = mapOf(
                         "include_image" to Schema.boolean(description = "Whether to also send a compressed screenshot"),
+                        "wait_if_loading" to Schema.boolean(description = "Wait continuously if website says please wait / fetching / loading (default true)"),
                     ),
-                    optionalParameters = listOf("include_image"),
+                    optionalParameters = listOf("include_image", "wait_if_loading"),
+                ),
+                "watch_screen" to FunctionDeclaration(
+                    name = "watch_screen",
+                    description = "Wait a few seconds and watch the screen continuously when a website or app says 'please wait', 'we are fetching', 'searching', or 'loading'. Automatically captures and sends burst photos the moment the screen changes so you can analyze real results without switching websites.",
+                    parameters = mapOf(
+                        "duration_seconds" to Schema.integer(description = "How many seconds to watch continuously (2 to 15, default 8)"),
+                        "reason" to Schema.string(description = "What loading/fetching state or screen update you are watching for"),
+                    ),
+                    optionalParameters = listOf("duration_seconds", "reason"),
                 ),
                 "highlight" to FunctionDeclaration(
                     name = "highlight",
@@ -570,6 +580,15 @@ class FirebaseGeminiLiveTransport(
                         "title" to Schema.string(description = "Short notification title"),
                         "body" to Schema.string(description = "Notification message body"),
                     ),
+                ),
+                "choose_other_ai" to FunctionDeclaration(
+                    name = "choose_other_ai",
+                    description = "Show an open selector of alternate AI assistants (Gemini, Perplexity, Claude, ChatGPT, Copilot, Grok — native apps and Chrome Web AI) so the user can pick which assistant to send a YouTube video, webpage URL, or question to instead of auto-redirecting to ChatGPT.",
+                    parameters = mapOf(
+                        "question" to Schema.string(description = "Clear question or summary request for the chosen assistant"),
+                        "url" to Schema.string(description = "Optional YouTube or webpage URL (auto-detected if omitted)"),
+                    ),
+                    optionalParameters = listOf("url"),
                 ),
                 "ask_other_ai" to FunctionDeclaration(
                     name = "ask_other_ai",

@@ -260,4 +260,153 @@ class ExternalAiUrlAndFallbackTest {
         assertEquals(Intent.ACTION_SEND, shareIntent.action)
         assertTrue(shareIntent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().contains("Website URL: https://docs.kotlinlang.org/docs/home.html"))
     }
+
+    @Test
+    fun `ask_other_ai in YouTube context opens assistant chooser instead of redirecting to ChatGPT`() = runBlocking {
+        val youtubeObs = Observation(
+            jpegBytes = null,
+            width = 1080.0,
+            height = 2400.0,
+            elements = listOf(
+                ScreenElement(1, "StaticText", "Kotlin Coroutines Deep Dive Tutorial", "video_title", 40.0, 720.0, 960.0, 90.0),
+                ScreenElement(2, "Button", "...more", "expand_desc", 900.0, 820.0, 140.0, 60.0, isClickable = true),
+            ),
+            appPackage = "com.google.android.youtube",
+        )
+        val launchedApps = mutableListOf<String>()
+        val phone = object : PhoneControl {
+            override fun installedAiAgents(): List<String> = listOf("ChatGPT", "Gemini", "Perplexity")
+            override suspend fun openAppWithFallback(name: String, decidedFrom: Observation, query: String, forceWeb: Boolean): OpenAppOutcome {
+                launchedApps += name
+                return OpenAppOutcome(openedName = name, usedWebFallback = forceWeb)
+            }
+            override suspend fun observe(includeImage: Boolean): Observation = youtubeObs
+            override suspend fun perform(action: Action, decidedFrom: Observation) = Unit
+        }
+
+        val result = LivePhoneTools.execute(
+            call = LiveFunctionCall("yt1", "ask_other_ai", JSONObject().put("question", "Summarize this YouTube video")),
+            phone = phone,
+            requireConfirmation = false,
+            lastObservation = youtubeObs,
+            onStatus = {},
+            onTapRecorded = {},
+            onImageCaptured = {},
+            onObservationUpdated = {},
+            onConfirmRisk = { true },
+            rawUserUtterance = "summarize this yt video",
+        )
+
+        assertTrue("Expected no auto redirect to ChatGPT: $launchedApps", launchedApps.isEmpty())
+        assertEquals("awaiting_assistant_choice", result.getString("status"))
+        val options = result.getJSONArray("options")
+        assertTrue(options.length() >= 4)
+        val activeHelp = ExternalAiBridge.activeHelpSession.value
+        assertTrue(activeHelp != null && activeHelp.choosingOnly)
+        assertTrue(activeHelp!!.question.contains("Kotlin Coroutines Deep Dive Tutorial"))
+    }
+
+    @Test
+    fun `choose_other_ai returns prioritized YouTube friendly options for open user selection`() = runBlocking {
+        val ytChromeObs = Observation(
+            jpegBytes = null,
+            width = 1080.0,
+            height = 2400.0,
+            elements = listOf(
+                ScreenElement(
+                    index = 1,
+                    kind = "EditText",
+                    label = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    identifier = "com.android.chrome:id/url_bar",
+                    x = 120.0,
+                    y = 90.0,
+                    width = 760.0,
+                    height = 100.0,
+                    isEditable = true,
+                    packageName = "com.android.chrome",
+                ),
+            ),
+            appPackage = "com.android.chrome",
+        )
+        val phone = object : PhoneControl {
+            override fun installedAiAgents(): List<String> = listOf("Gemini", "Perplexity", "ChatGPT")
+            override suspend fun observe(includeImage: Boolean): Observation = ytChromeObs
+            override suspend fun perform(action: Action, decidedFrom: Observation) = Unit
+        }
+
+        val res = LivePhoneTools.execute(
+            call = LiveFunctionCall("c1", "choose_other_ai", JSONObject().put("question", "Summarize this video")),
+            phone = phone,
+            requireConfirmation = false,
+            lastObservation = ytChromeObs,
+            onStatus = {},
+            onTapRecorded = {},
+            onImageCaptured = {},
+            onObservationUpdated = {},
+            onConfirmRisk = { true },
+        )
+
+        assertEquals("awaiting_assistant_choice", res.getString("status"))
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", res.getString("sourceUrl"))
+        val opts = res.getJSONArray("options")
+        val firstDisplay = opts.getJSONObject(0).getString("displayName")
+        assertEquals("Gemini", firstDisplay)
+        val allNames = (0 until opts.length()).map { opts.getJSONObject(it).getString("displayName") }
+        assertTrue(allNames.containsAll(listOf("Gemini", "Perplexity", "Claude", "ChatGPT", "Copilot", "Grok")))
+    }
+
+    @Test
+    fun `explicit assistant name in YouTube context opens that assistant directly`() = runBlocking {
+        val youtubeObs = Observation(
+            jpegBytes = null,
+            width = 1080.0,
+            height = 2400.0,
+            elements = listOf(
+                ScreenElement(1, "StaticText", "Android Compose Layouts", "video_title", 40.0, 720.0, 900.0, 80.0),
+            ),
+            appPackage = "com.google.android.youtube",
+        )
+        val aiObs = Observation(
+            jpegBytes = null,
+            width = 1080.0,
+            height = 2400.0,
+            elements = listOf(
+                ScreenElement(1, "EditText", "Ask", "prompt_input", 100.0, 2000.0, 700.0, 120.0, isEditable = true, isFocused = true),
+            ),
+            appPackage = "ai.perplexity.app.android",
+        )
+        var currentObs = youtubeObs
+        val phone = object : PhoneControl {
+            override fun installedAiAgents(): List<String> = listOf("ChatGPT", "Perplexity")
+            override suspend fun openAppWithFallback(name: String, decidedFrom: Observation, query: String, forceWeb: Boolean): OpenAppOutcome {
+                currentObs = aiObs
+                return OpenAppOutcome(openedName = name, usedWebFallback = forceWeb)
+            }
+            override suspend fun observe(includeImage: Boolean): Observation = currentObs
+            override suspend fun perform(action: Action, decidedFrom: Observation) = Unit
+            override suspend fun submitActiveInput(expectedText: String): Boolean = true
+        }
+
+        val res = LivePhoneTools.execute(
+            call = LiveFunctionCall(
+                id = "yt2",
+                name = "ask_other_ai",
+                args = JSONObject()
+                    .put("question", "Summarize this video")
+                    .put("preferred_agent", "Perplexity"),
+            ),
+            phone = phone,
+            requireConfirmation = false,
+            lastObservation = youtubeObs,
+            onStatus = {},
+            onTapRecorded = {},
+            onImageCaptured = {},
+            onObservationUpdated = {},
+            onConfirmRisk = { true },
+            rawUserUtterance = "Ask Perplexity to summarize this YouTube video",
+        )
+
+        assertEquals("Perplexity", res.getString("agentUsed"))
+        assertTrue(res.getJSONArray("alternateOptions").length() >= 1)
+    }
 }

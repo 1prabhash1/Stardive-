@@ -1,6 +1,7 @@
 package com.example.core.agentloop
 
 import com.example.core.live.WorkCompletionVerifier
+import com.example.core.neural.StepLearningEngine
 import com.example.core.protocol.Action
 import com.example.core.protocol.ActionModel
 import com.example.core.protocol.AgentPhase
@@ -10,6 +11,7 @@ import com.example.core.protocol.ModelEvent
 import com.example.core.protocol.ModelRequest
 import com.example.core.protocol.Observation
 import com.example.core.protocol.PhoneControl
+import com.example.core.protocol.ScreenLoadingDetector
 import com.example.core.protocol.ScrollDirection
 import com.example.core.protocol.ScrollNavigationGuard
 import com.example.core.protocol.SwipeDirection
@@ -45,6 +47,7 @@ class AgentLoop(
     private val onEnterRest: (() -> Unit)? = null,
     private val onConfirmRisk: (suspend (String) -> Boolean)? = null,
     private val workVerifier: (suspend (work: String) -> WorkCompletionVerifier.Outcome)? = null,
+    private val stepLearner: StepLearningEngine? = null,
 ) {
     private var currentTask: Job? = null
     private var lastInstruction: String? = null
@@ -151,15 +154,32 @@ class AgentLoop(
 
     private suspend fun runLocalAction(action: Action, detail: String) {
         onStatus(AgentStatus.acting(action, detail))
+        var obs: Observation? = null
         try {
-            val obs = phone.observe(includeImage = false)
+            obs = phone.observe(includeImage = false)
             phone.perform(action, obs)
+            recordNeuralAction(
+                action = action,
+                obs = obs,
+                command = detail,
+                succeeded = true,
+                screenChanged = true,
+                errorDetected = false,
+            )
             onStatus(AgentStatus.done(action.statusLabel))
             delay(config.outcomePauseMs)
             if (currentTask?.isActive != true) onStatus(AgentStatus.Listening)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
+            recordNeuralAction(
+                action = action,
+                obs = obs,
+                command = detail,
+                succeeded = false,
+                screenChanged = false,
+                errorDetected = true,
+            )
             onStatus(AgentStatus.failed("Phone Error", describeError(e)))
             delay(config.outcomePauseMs)
             if (currentTask?.isActive != true) onStatus(AgentStatus.Listening)
@@ -182,7 +202,34 @@ class AgentLoop(
             try {
                 while (modelCalls < config.maxModelCalls && actionsTaken < config.maxActions) {
                     onStatus(AgentStatus.thinking(instruction))
-                    val observation = phone.observe(includeImage = true)
+                    var observation = phone.observe(includeImage = true)
+                    val loadingHint = ScreenLoadingDetector.isLoadingOrFetching(observation)
+                    if (loadingHint != null && observation.privacyBlockedReason == null) {
+                        var elapsed = 0L
+                        var latest = observation
+                        while (elapsed < 8_000L) {
+                            onStatus(AgentStatus(AgentPhase.THINKING, "Waiting for website…", loadingHint.take(40)))
+                            delay(750L)
+                            elapsed += 750L
+                            val polled = phone.observe(includeImage = false)
+                            latest = polled
+                            if (ScreenLoadingDetector.isLoadingOrFetching(polled) == null ||
+                                ScreenLoadingDetector.hasMeaningfulChange(observation, polled)
+                            ) {
+                                val burst = phone.captureBurstImages(count = 3, intervalMs = 160L)
+                                val burstBytes = burst.lastOrNull()
+                                observation = if (burstBytes != null) {
+                                    phone.observe(includeImage = false).copy(jpegBytes = burstBytes)
+                                } else {
+                                    phone.observe(includeImage = true)
+                                }
+                                break
+                            }
+                        }
+                        if (ScreenLoadingDetector.isLoadingOrFetching(latest) != null && observation === latest) {
+                            observation = phone.observe(includeImage = true)
+                        }
+                    }
                     modelCalls++
 
                     val planned = mutableListOf<Action>()
@@ -326,6 +373,15 @@ class AgentLoop(
                                 userUtterance = instruction,
                             )
                             if (grounding is TapGroundingGuard.ValidationResult.Blocked) {
+                                recordNeuralAction(
+                                    action = action,
+                                    obs = obsForAction,
+                                    command = instruction,
+                                    succeeded = false,
+                                    screenChanged = false,
+                                    errorDetected = true,
+                                    repeatedFailures = repeatedNoChangeCount + 1,
+                                )
                                 onStatus(AgentStatus.failed("Target not found", grounding.reason))
                                 onUtterance("Stardive: ${grounding.reason}")
                                 finished = true
@@ -357,15 +413,36 @@ class AgentLoop(
 
                             if (tapGroup.size > 1) {
                                 onStatus(AgentStatus.acting(action, instruction))
-                                phone.performTaps(tapGroup, obsForAction)
-                                tapGroup.forEach { tap ->
-                                    recordTap(tap, obsForAction)
-                                    history += CompletedStep(
-                                        action = tap,
-                                        target = describeTarget(tap, obsForAction),
-                                        outcome = "ok",
+                                try {
+                                    phone.performTaps(tapGroup, obsForAction)
+                                    tapGroup.forEach { tap ->
+                                        recordTap(tap, obsForAction)
+                                        recordNeuralAction(
+                                            action = tap,
+                                            obs = obsForAction,
+                                            command = instruction,
+                                            succeeded = true,
+                                            screenChanged = true,
+                                            errorDetected = false,
+                                        )
+                                        history += CompletedStep(
+                                            action = tap,
+                                            target = describeTarget(tap, obsForAction),
+                                            outcome = "ok",
+                                        )
+                                        actionsTaken++
+                                    }
+                                } catch (e: Exception) {
+                                    if (e is CancellationException) throw e
+                                    recordNeuralAction(
+                                        action = action,
+                                        obs = obsForAction,
+                                        command = instruction,
+                                        succeeded = false,
+                                        screenChanged = false,
+                                        errorDetected = true,
                                     )
-                                    actionsTaken++
+                                    throw e
                                 }
                                 i = j
                                 continue
@@ -384,6 +461,15 @@ class AgentLoop(
                             ) {
                                 repeatedNoChangeCount++
                                 if (repeatedNoChangeCount >= 2) {
+                                    recordNeuralAction(
+                                        action = action,
+                                        obs = obsForAction,
+                                        command = instruction,
+                                        succeeded = false,
+                                        screenChanged = false,
+                                        errorDetected = true,
+                                        repeatedFailures = repeatedNoChangeCount,
+                                    )
                                     onStatus(AgentStatus.failed("Stopped", "Screen didn't change after repeated taps."))
                                     finished = true
                                     break
@@ -400,6 +486,14 @@ class AgentLoop(
                             action.direction == SwipeDirection.DOWN &&
                             ScrollNavigationGuard.shouldBlockSwipeDownAsAccidentalReload(obsForAction, instruction)
                         ) {
+                            recordNeuralAction(
+                                action = action,
+                                obs = obsForAction,
+                                command = instruction,
+                                succeeded = false,
+                                screenChanged = false,
+                                errorDetected = true,
+                            )
                             history += CompletedStep(
                                 action = action,
                                 target = "",
@@ -412,7 +506,29 @@ class AgentLoop(
                         if (action is Action.Wait) {
                             delay((action.seconds * 1000.0).toLong().coerceIn(0L, 5000L))
                         } else {
-                            phone.perform(action, obsForAction)
+                            try {
+                                phone.perform(action, obsForAction)
+                                recordNeuralAction(
+                                    action = action,
+                                    obs = obsForAction,
+                                    command = instruction,
+                                    succeeded = true,
+                                    screenChanged = repeatedNoChangeCount == 0,
+                                    errorDetected = false,
+                                )
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                recordNeuralAction(
+                                    action = action,
+                                    obs = obsForAction,
+                                    command = instruction,
+                                    succeeded = false,
+                                    screenChanged = false,
+                                    errorDetected = true,
+                                    repeatedFailures = repeatedNoChangeCount + 1,
+                                )
+                                throw e
+                            }
                         }
 
                         if (action.isTap) recordTap(action, obsForAction)
@@ -469,6 +585,49 @@ class AgentLoop(
     private fun describeTarget(action: Action, obs: Observation): String {
         val el = obs.targetOf(action) ?: return ""
         return el.label.ifEmpty { el.identifier }.take(40)
+    }
+
+    private fun recordNeuralAction(
+        action: Action,
+        obs: Observation?,
+        command: String,
+        succeeded: Boolean,
+        screenChanged: Boolean,
+        errorDetected: Boolean,
+        repeatedFailures: Int = 0,
+    ) {
+        val learner = stepLearner ?: return
+        if (!action.touchesPhone || action is Action.Wait) return
+        val toolName = when (action) {
+            is Action.Tap, is Action.TapPoint -> "tap"
+            is Action.Type, Action.Enter -> "type_text"
+            is Action.Scroll -> "scroll"
+            is Action.Swipe -> "swipe"
+            is Action.Open -> "open_app"
+            Action.Back -> "back"
+            Action.Home -> "home"
+            is Action.DrawPath -> "draw_shape"
+            else -> return
+        }
+        val targetKey = when (action) {
+            is Action.Tap, is Action.TapPoint -> obs?.let { describeTarget(action, it) }.orEmpty().ifBlank { "tap" }
+            is Action.Type -> action.text.take(24)
+            is Action.Open -> action.app
+            is Action.Scroll -> action.direction.wire
+            is Action.Swipe -> action.direction.wire
+            else -> toolName
+        }
+        learner.learnFromStep(
+            toolName = toolName,
+            targetKey = targetKey,
+            beforeObs = obs,
+            afterObs = null,
+            command = command,
+            succeeded = succeeded,
+            screenChanged = screenChanged,
+            errorDetected = errorDetected,
+            repeatedFailures = repeatedFailures,
+        )
     }
 
     private fun describeError(error: Throwable): String {

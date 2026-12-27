@@ -60,10 +60,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.actionmodels.ActionChoice
 import com.example.core.live.GEMINI_4_LIVE_MODEL
 import com.example.core.live.GeminiModelCategory
 import com.example.core.live.LiveAuthMode
 import com.example.core.live.WorkCompletionVerifier
+import com.example.data.ActionCatalog
 import com.example.data.KeyProvider
 import com.example.ui.components.GeminiModelSelectorCard
 import com.example.ui.components.NeonGlassBackground
@@ -73,6 +75,7 @@ import com.example.ui.components.NeonGlassOutlinedButton
 import com.example.ui.components.NeonGlassTopBar
 import com.example.ui.components.NeonPrimaryButton
 import com.example.ui.components.NeonSectionHeader
+import com.example.ui.components.OpenRouterModelSelectorCard
 import com.example.ui.components.neonTextFieldColors
 import com.example.ui.theme.HorizonCyan
 import com.example.ui.theme.NeonBlue
@@ -105,6 +108,9 @@ fun KeyEditorScreen(
     onSelectGeminiModelCategory: (GeminiModelCategory) -> Unit = {},
     onSelectGeminiLiveModel: (String) -> Unit = {},
     onSelectGeminiStaticModel: (String) -> Unit = {},
+    catalog: ActionCatalog? = null,
+    currentActionChoice: ActionChoice = ActionChoice.Automatic,
+    onSelectActionChoice: (ActionChoice) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -281,6 +287,21 @@ fun KeyEditorScreen(
                                 onSelectGeminiLiveModel(option.id)
                             } else {
                                 onSelectGeminiStaticModel(option.id)
+                            }
+                        },
+                    )
+                } else if (provider == KeyProvider.OPEN_ROUTER && catalog != null) {
+                    OpenRouterModelSelectorCard(
+                        catalog = catalog,
+                        currentChoice = currentActionChoice,
+                        onSelectChoice = onSelectActionChoice,
+                        readActiveApiKey = {
+                            if (editing && !cleanedInput.isNullOrBlank()) {
+                                cleanedInput
+                            } else if (saved) {
+                                readExistingKey()
+                            } else {
+                                cleanedInput
                             }
                         },
                     )

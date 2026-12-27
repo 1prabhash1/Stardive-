@@ -200,6 +200,15 @@ class ScreenProgressGuard {
             return diag
         }
 
+        val loadingIndicator = ScreenLoadingDetector.isLoadingOrFetching(observation)
+        if (loadingIndicator != null) {
+            // Website/app is actively loading or fetching results — do NOT declare stuck/loop or
+            // recommend switching websites; let the continuous watcher wait and analyze burst photos.
+            lastUnresolvedDiagnosis = null
+            autoNudgeSentForCurrentIssue = false
+            return null
+        }
+
         val entry = StepEntry(toolName, targetKey, screenSignature, actionSucceeded)
         val sameActionRecent = history.takeLast(3).count {
             it.toolName == toolName &&

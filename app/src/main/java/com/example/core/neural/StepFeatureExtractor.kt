@@ -1,0 +1,101 @@
+package com.example.core.neural
+
+import com.example.core.protocol.ExternalAiBridge
+import com.example.core.protocol.InputTargetResolver
+import com.example.core.protocol.Observation
+import com.example.core.protocol.ScreenProgressGuard
+import com.example.core.protocol.ScrollNavigationGuard
+import kotlin.math.abs
+
+/**
+ * Extracts a fixed-width normalized [FloatArray] feature vector ([INPUT_DIM] = 20)
+ * from the active screen [Observation], tool/action type, target label, and command context.
+ */
+object StepFeatureExtractor {
+
+    const val INPUT_DIM = 20
+
+    fun normalizeActionCategory(toolOrActionName: String): String {
+        val raw = toolOrActionName.trim().lowercase()
+        return when {
+            raw == "tap" || raw == "tap_point" || raw.startsWith("tapping") -> "tap"
+            raw == "type_text" || raw == "type" || raw == "enter" || raw.startsWith("typing") -> "type_text"
+            raw == "scroll" || raw.startsWith("scroll") -> "scroll"
+            raw == "open_app" || raw.startsWith("opening") -> "open_app"
+            raw == "open_url" -> "open_url"
+            raw == "swipe" || raw.startsWith("swip") -> "swipe"
+            raw == "reload_page" || raw == "reload" -> "reload"
+            raw == "back" || raw == "home" || raw.contains("going back") || raw.contains("going home") -> "navigation"
+            raw == "ask_other_ai" || raw == "choose_other_ai" || raw == "ask_other_ai_screenshot" -> "external_ai"
+            raw == "draw_shape" || raw == "draw_path" || raw == "clear_drawings" -> "draw"
+            else -> "other"
+        }
+    }
+
+    fun extractFeatures(
+        toolName: String,
+        targetKey: String,
+        observation: Observation?,
+        userCommand: String = "",
+        repeatedFailures: Int = 0,
+    ): FloatArray {
+        val features = FloatArray(INPUT_DIM)
+        val cat = normalizeActionCategory(toolName)
+
+        features[0] = if (cat == "tap") 1f else 0f
+        features[1] = if (cat == "type_text") 1f else 0f
+        features[2] = if (cat == "scroll") 1f else 0f
+        features[3] = if (cat == "open_app") 1f else 0f
+        features[4] = if (cat == "open_url") 1f else 0f
+        features[5] = if (cat == "swipe" || cat == "reload") 1f else 0f
+        features[6] = if (cat == "navigation" || cat == "external_ai") 1f else 0f
+        features[7] = if (cat == "draw" || cat == "other") 1f else 0f
+
+        features[8] = ((observation?.elements?.size ?: 0) / 60f).coerceIn(0f, 1f)
+        features[9] = if (observation != null && InputTargetResolver.hasVisibleFormTextbox(observation)) 1f else 0f
+        features[10] = if (observation?.keyboardVisible == true) 1f else 0f
+        features[11] = if (observation != null && ScrollNavigationGuard.isAtTopOfPage(observation)) 1f else 0f
+        features[12] = if (observation != null && InputTargetResolver.isBrowserPackage(observation.appPackage)) 1f else 0f
+        features[13] = if (observation != null && ScreenProgressGuard.isMediaApp(observation, "$toolName $userCommand")) 1f else 0f
+        features[14] = if (ExternalAiBridge.isYouTubeContext(observation, question = targetKey, userUtterance = userCommand)) 1f else 0f
+        features[15] = computeTargetMatchScore(observation, targetKey)
+        features[16] = (repeatedFailures.coerceAtLeast(0) / 4f).coerceIn(0f, 1f)
+
+        val pkg = observation?.appPackage.orEmpty().trim().lowercase()
+        val normTarget = targetKey.trim().lowercase().take(32)
+        features[17] = hashToUnit("$pkg|$cat")
+        features[18] = hashToUnit("$cat|$normTarget")
+        features[19] = hashToUnit("$pkg|$cat|$normTarget")
+
+        return features
+    }
+
+    private fun computeTargetMatchScore(observation: Observation?, targetKey: String): Float {
+        if (observation == null) return 0f
+        val clean = targetKey.trim().lowercase()
+        if (clean.isEmpty() || clean == "point" || clean == "focus") return 0f
+        var best = 0f
+        for (el in observation.elements) {
+            if (!el.isClickable && !el.isEditable && !el.isScrollable) continue
+            val lbl = el.label.trim().lowercase()
+            val id = el.identifier.trim().lowercase()
+            when {
+                lbl == clean || id == clean -> return 1f
+                lbl.contains(clean) || (clean.length >= 3 && clean in id) -> {
+                    if (best < 0.75f) best = 0.75f
+                }
+            }
+        }
+        return best
+    }
+
+    private fun hashToUnit(key: String): Float {
+        var h = 2166136261L
+        for (ch in key) {
+            h = h xor ch.code.toLong()
+            h *= 16777619L
+        }
+        val unsigned = (h and 0x7FFFFFFFL).toDouble()
+        return (abs(unsigned % 10_000.0) / 10_000.0).toFloat().coerceIn(0f, 1f)
+    }
+}

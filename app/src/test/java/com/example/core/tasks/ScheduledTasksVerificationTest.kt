@@ -21,6 +21,7 @@ import com.example.service.tasks.AlarmPlanner
 import com.example.service.tasks.BootRescheduleReceiver
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -65,6 +66,7 @@ class ScheduledTasksVerificationTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         repo = ScheduledTaskRepository.forContext(context)
+        TaskExecutionCoordinator.liveListeningAiExecutor = null
         runBlocking {
             repo.getAllTasks().forEach { repo.deleteTask(it.id) }
         }
@@ -718,13 +720,18 @@ class ScheduledTasksVerificationTest {
             override fun sendAudioChunk(pcm16Bytes: ByteArray, sampleRate: Int): Boolean = true
             override fun sendAudioStreamEnd(): Boolean = true
             override fun sendScreenImage(jpegBytes: ByteArray): Boolean = true
+            val sentToolResponses = java.util.Collections.synchronizedList(mutableListOf<String>())
             override fun sendText(text: String): Boolean {
                 sentTexts += text
                 return true
             }
-            override fun sendToolResponse(callId: String, name: String, payload: JSONObject): Boolean = true
+            override fun sendToolResponse(callId: String, name: String, payload: JSONObject): Boolean {
+                sentToolResponses += name
+                return true
+            }
             override fun close() = Unit
         }
+        val runnerScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
         val runner = GeminiLiveSessionRunner(
             client = transport,
             audioPlayer = LiveAudioPlayer(),
@@ -733,7 +740,7 @@ class ScheduledTasksVerificationTest {
                     Observation(null, 1080.0, 2400.0, emptyList())
                 override suspend fun perform(action: Action, decidedFrom: Observation) = Unit
             },
-            scope = this,
+            scope = runnerScope,
             requireConfirmation = false,
             onStatus = {},
             onInputTranscript = { _, _ -> },
@@ -753,19 +760,32 @@ class ScheduledTasksVerificationTest {
 
         // AI calls ONLY open_app and finishes turn -> guard must NOT complete yet; must send CONTINUE REMAINING STEPS
         eventsFlow.emit(LiveServerEvent.ToolCall(listOf(LiveFunctionCall("t1", "open_app", JSONObject().put("app", "Chrome")))))
-        delay(900L)
+        kotlinx.coroutines.withTimeout(5_000L) {
+            while (transport.sentToolResponses.isEmpty()) delay(20L)
+        }
+        delay(60L)
+        eventsFlow.emit(LiveServerEvent.OutputText("I opened Chrome."))
         eventsFlow.emit(LiveServerEvent.TurnComplete)
-        delay(120L)
+        kotlinx.coroutines.withTimeout(5_000L) {
+            while (sentTexts.none { it.startsWith("CONTINUE REMAINING STEPS:") }) delay(20L)
+        }
         assertNull("Should not finish after only open_app on compound task", completedTools.get())
-        assertTrue(sentTexts.any { it.startsWith("CONTINUE REMAINING STEPS:") })
+        assertTrue("Expected CONTINUE REMAINING STEPS in $sentTexts", sentTexts.any { it.startsWith("CONTINUE REMAINING STEPS:") })
 
         // Now AI completes follow-up tap to Downloads and finishes turn -> completes cleanly
         eventsFlow.emit(LiveServerEvent.ToolCall(listOf(LiveFunctionCall("t2", "tap", JSONObject().put("x", 500).put("y", 500)))))
-        delay(900L)
+        kotlinx.coroutines.withTimeout(5_000L) {
+            while (transport.sentToolResponses.size < 2) delay(20L)
+        }
+        delay(60L)
+        eventsFlow.emit(LiveServerEvent.OutputText("Tapped Downloads."))
         eventsFlow.emit(LiveServerEvent.TurnComplete)
-        delay(120L)
+        kotlinx.coroutines.withTimeout(5_000L) {
+            while (completedTools.get() == null) delay(20L)
+        }
         assertNotNull(completedTools.get())
         assertTrue(completedTools.get()!!.containsAll(listOf("open_app", "tap")))
         runner.stop()
+        runnerScope.cancel()
     }
 }

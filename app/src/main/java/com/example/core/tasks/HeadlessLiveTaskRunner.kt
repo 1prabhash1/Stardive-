@@ -7,6 +7,7 @@ import com.example.core.actionmodels.ChatCompletionsActionModel
 import com.example.core.actionmodels.FallbackActionModel
 import com.example.core.agentloop.AgentLoop
 import com.example.core.agentloop.AgentLoopConfig
+import com.example.core.live.AndroidExternalAssistantApiRunner
 import com.example.core.live.CustomProviderSessionRunner
 import com.example.core.live.DirectGeminiKeyTokenProvider
 import com.example.core.live.FirebaseGeminiLiveTransport
@@ -22,6 +23,7 @@ import com.example.core.live.LiveSetupConfig
 import com.example.core.live.LiveTransport
 import com.example.core.protocol.ActionModel
 import com.example.core.protocol.AgentPhase
+import com.example.core.protocol.ExternalAssistantPrefs
 import com.example.core.protocol.InteractionMode
 import com.example.data.ActionCatalog
 import com.example.data.CustomProviderStore
@@ -186,6 +188,8 @@ class AndroidHeadlessAiRunner(
             onNotifyUser = { title, body ->
                 TaskNotificationHelper.postCustomReminder(context, task.id, title, body)
             },
+            externalAssistantSettingsProvider = { ExternalAssistantPrefs.current(context) },
+            onAskApiAssistant = AndroidExternalAssistantApiRunner(context)::ask,
         )
 
         return try {
@@ -316,6 +320,8 @@ class AndroidHeadlessAiRunner(
             onNotifyUser = { title, body ->
                 TaskNotificationHelper.postCustomReminder(context, task.id, title, body)
             },
+            externalAssistantSettingsProvider = { ExternalAssistantPrefs.current(context) },
+            onAskApiAssistant = AndroidExternalAssistantApiRunner(context)::ask,
         )
         return try {
             val prompt = buildString {

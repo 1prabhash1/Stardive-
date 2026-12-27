@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +58,7 @@ import com.example.core.live.GeminiModelCatalog
 import com.example.core.live.GeminiModelCategory
 import com.example.core.live.GeminiModelCheckResult
 import com.example.core.live.GeminiModelOption
+import com.example.data.FetchedModelsStore
 import com.example.ui.theme.AuroraIndigo
 import com.example.ui.theme.DeepSpace
 import com.example.ui.theme.HorizonCyan
@@ -84,17 +87,24 @@ fun GeminiModelSelectorCard(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     var expandedLive by remember { mutableStateOf(false) }
     var expandedStatic by remember { mutableStateOf(false) }
-    var fetchedLive by remember { mutableStateOf<List<GeminiModelOption>>(emptyList()) }
-    var fetchedStatic by remember { mutableStateOf<List<GeminiModelOption>>(emptyList()) }
+    var fetchedLive by remember { mutableStateOf(FetchedModelsStore.getGeminiModels(context, GeminiModelCategory.LIVE)) }
+    var fetchedStatic by remember { mutableStateOf(FetchedModelsStore.getGeminiModels(context, GeminiModelCategory.STATIC)) }
     var fetchingCategory by remember { mutableStateOf<GeminiModelCategory?>(null) }
     var fetchError by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
 
     var checkingModelId by remember { mutableStateOf<String?>(null) }
-    val checkResults = remember { mutableStateMapOf<String, GeminiModelCheckResult>() }
+    val checkResults = remember {
+        mutableStateMapOf<String, GeminiModelCheckResult>().apply {
+            FetchedModelsStore.getWorkingIds(context, "Gemini").forEach { id ->
+                put(id, GeminiModelCheckResult(ok = true, message = "Working"))
+            }
+        }
+    }
 
     // Clear search when switching between Live and Static tabs.
     LaunchedEffect(selectedCategory) {
@@ -145,6 +155,9 @@ fun GeminiModelSelectorCard(
             val res = GeminiModelCatalog.fetchModels(key, category)
             fetchingCategory = null
             res.onSuccess { list ->
+                if (list.isNotEmpty()) {
+                    FetchedModelsStore.saveGeminiModels(context, category, list)
+                }
                 if (category == GeminiModelCategory.LIVE) {
                     fetchedLive = list
                     expandedLive = true
@@ -179,6 +192,19 @@ fun GeminiModelSelectorCard(
                 checkingModelId = null
             }
             checkResults[option.bareId] = result
+            val providerLabel = if (option.category == GeminiModelCategory.LIVE) "Gemini Live" else "Gemini"
+            if (result.ok) {
+                FetchedModelsStore.recordWorkingModel(
+                    context,
+                    com.example.data.FetchedModelOption(
+                        id = option.bareId,
+                        displayName = option.displayName,
+                        provider = providerLabel,
+                    ),
+                )
+            } else {
+                FetchedModelsStore.removeWorkingModel(context, providerLabel, option.bareId)
+            }
         }
     }
 
@@ -320,15 +346,18 @@ fun GeminiModelSelectorCard(
                             color = accent,
                         )
                         if (isExpanded) {
-                            Spacer(Modifier.width(12.dp))
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Refresh models",
-                                tint = StarlightMuted,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable { triggerFetch(selectedCategory) },
-                            )
+                            Spacer(Modifier.width(4.dp))
+                            IconButton(
+                                onClick = { triggerFetch(selectedCategory) },
+                                modifier = Modifier.testTag("gemini_models_refresh_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Refresh models",
+                                    tint = StarlightMuted,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }

@@ -18,6 +18,7 @@ import com.example.core.actionmodels.VoiceChoice
 import com.example.core.agentloop.AgentLoop
 import com.example.core.agentloop.AgentLoopConfig
 import com.example.core.agentloop.LocalCommand
+import com.example.core.live.AndroidExternalAssistantApiRunner
 import com.example.core.live.CustomProviderSessionRunner
 import com.example.core.live.DirectGeminiKeyTokenProvider
 import com.example.core.live.FirebaseGeminiLiveTransport
@@ -33,13 +34,20 @@ import com.example.core.live.LivePhoneTools
 import com.example.core.live.LiveSetupConfig
 import com.example.core.live.LiveTransport
 import com.example.core.live.WorkCompletionVerifier
+import com.example.core.neural.NeuralLearningSnapshot
+import com.example.core.neural.StepLearningEngine
 import com.google.firebase.FirebaseApp
 import com.example.core.protocol.ActionModel
 import com.example.core.protocol.AgentPhase
 import com.example.core.protocol.AgentStatus
+import com.example.core.protocol.ApiAssistantOption
+import com.example.core.protocol.AssistantFeature
 import com.example.core.protocol.ClipboardAccess
 import com.example.core.protocol.ExternalAiBridge
 import com.example.core.protocol.ExternalAiScreenshotSharer
+import com.example.core.protocol.ExternalAssistantPrefs
+import com.example.core.protocol.ExternalAssistantSettings
+import com.example.core.protocol.FeatureRouteMode
 import com.example.core.protocol.InteractionMode
 import com.example.core.protocol.ScreenDrawingShape
 import com.example.core.protocol.SpeechEvent
@@ -63,6 +71,8 @@ import com.example.data.CustomProviderConfig
 import com.example.data.CustomProviderModelsResult
 import com.example.data.CustomProviderStore
 import com.example.data.CustomProviderTestResult
+import com.example.data.FetchedModelOption
+import com.example.data.FetchedModelsStore
 import com.example.data.KeyProvider
 import com.example.data.SecretStore
 import com.example.service.MediaProjectionCaptureService
@@ -152,6 +162,10 @@ data class SessionUiState(
     val clipboardPermissionEnabled: Boolean = true,
     val monitoredAppNames: List<String> = emptyList(),
     val learnedLessonsCount: Int = 0,
+    val neuralLearning: NeuralLearningSnapshot = NeuralLearningSnapshot(),
+    val externalAssistantSettings: ExternalAssistantSettings = ExternalAssistantSettings(),
+    val fetchedCapabilityModels: List<FetchedModelOption> = emptyList(),
+    val installedAiAssistants: List<String> = emptyList(),
     val externalAiHelp: ExternalAiBridge.HelpAttemptState? = null,
 ) {
     val isRunning: Boolean get() = lifecycle == SessionLifecycle.RUNNING
@@ -168,11 +182,13 @@ class SessionController(application: Application) : AndroidViewModel(application
     private val customProviderStore = CustomProviderStore(appContext)
     private val customProviderClient = CustomProviderClient()
     private val workCompletionVerifier = WorkCompletionVerifier()
+    private val apiAssistantRunner = AndroidExternalAssistantApiRunner(appContext)
 
     private val initialFirebaseStatus = checkFirebaseStatus()
 
     private val taskRepository = ScheduledTaskRepository.forContext(appContext)
     private val memoryRepository = AssistantMemoryRepository.forContext(appContext)
+    private val stepLearningEngine = StepLearningEngine.forContext(appContext)
     val scheduledTasks: StateFlow<List<ScheduledTaskEntity>> = taskRepository.allTasks.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -235,6 +251,9 @@ class SessionController(application: Application) : AndroidViewModel(application
             watcherServiceRunning = TriggerWatcherService.isRunning,
             notificationAccessEnabled = StardiveNotificationListenerService.isAccessEnabled(appContext),
             monitoredAppNames = StardiveNotificationListenerService.monitoredTargets.value.map { it.targetApp }.distinct(),
+            externalAssistantSettings = ExternalAssistantPrefs.load(appContext),
+            fetchedCapabilityModels = FetchedModelsStore.load(appContext),
+            installedAiAssistants = ExternalAiBridge.discoverInstalled(appContext.packageManager),
         )
     )
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
@@ -268,11 +287,14 @@ class SessionController(application: Application) : AndroidViewModel(application
                 tryNextExternalAi()
             }
         }
+        StardiveSessionService.onSelectExternalAi = { agentName ->
+            selectExternalAi(agentName)
+        }
         viewModelScope.launch {
             ExternalAiBridge.activeHelpSession.collect { attempt ->
                 _uiState.update { it.copy(externalAiHelp = attempt) }
-                if (attempt != null && attempt.nextAgentLabel.isNotBlank()) {
-                    StardiveSessionService.showAiFeedback(appContext, attempt.lastAgent, attempt.nextAgentLabel)
+                if (attempt != null && (attempt.availableOptions.isNotEmpty() || attempt.nextAgentLabel.isNotBlank())) {
+                    StardiveSessionService.showAiFeedback(appContext, attempt)
                 } else {
                     StardiveSessionService.clearAiFeedback(appContext)
                 }
@@ -338,6 +360,21 @@ class SessionController(application: Application) : AndroidViewModel(application
                 _uiState.update { it.copy(learnedLessonsCount = list.size) }
             }
         }
+        viewModelScope.launch {
+            stepLearningEngine.snapshot.collect { snap ->
+                _uiState.update { it.copy(neuralLearning = snap) }
+            }
+        }
+        viewModelScope.launch {
+            ExternalAssistantPrefs.state.collect { assistantPrefs ->
+                _uiState.update { it.copy(externalAssistantSettings = assistantPrefs) }
+            }
+        }
+        viewModelScope.launch {
+            FetchedModelsStore.capabilityModels.collect { models ->
+                _uiState.update { it.copy(fetchedCapabilityModels = models) }
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             AlarmPlanner.rescheduleAll(appContext)
             _uiState.update { it.copy(watcherServiceRunning = TriggerWatcherService.isRunning) }
@@ -365,6 +402,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                 watcherServiceRunning = TriggerWatcherService.isRunning,
                 notificationAccessEnabled = StardiveNotificationListenerService.isAccessEnabled(appContext),
                 monitoredAppNames = StardiveNotificationListenerService.monitoredTargets.value.map { it.targetApp }.filter { n -> n.isNotBlank() }.distinct(),
+                installedAiAssistants = ExternalAiBridge.discoverInstalled(appContext.packageManager),
             )
         }
         if (Settings.canDrawOverlays(appContext)) {
@@ -409,6 +447,85 @@ class SessionController(application: Application) : AndroidViewModel(application
         val bare = GeminiModelCatalog.bareId(modelId).ifBlank { WorkCompletionVerifier.MODEL_GEMINI_4_HYDROGEN }
         prefs.edit().putString(KEY_GEMINI_STATIC_MODEL, bare).apply()
         _uiState.update { it.copy(geminiStaticModel = bare) }
+    }
+
+    fun setAskApiFirst(enabled: Boolean) {
+        val updated = ExternalAssistantPrefs.update(appContext) { it.copy(askApiFirst = enabled) }
+        _uiState.update { it.copy(externalAssistantSettings = updated) }
+    }
+
+    fun setPreferredApiAssistant(option: ApiAssistantOption) {
+        val updated = ExternalAssistantPrefs.update(appContext) {
+            it.copy(preferredApiAssistant = option)
+        }
+        _uiState.update { it.copy(externalAssistantSettings = updated) }
+    }
+
+    fun setPreferredAppAssistant(appChoice: String) {
+        val clean = appChoice.trim().ifBlank { "auto" }
+        val updated = ExternalAssistantPrefs.update(appContext) {
+            it.copy(preferredAppAssistant = clean)
+        }
+        _uiState.update { it.copy(externalAssistantSettings = updated) }
+    }
+
+    fun setAssistantFeatureEnabled(feature: AssistantFeature, enabled: Boolean) {
+        val updated = ExternalAssistantPrefs.update(appContext) { cur ->
+            cur.withFeatureEnabled(feature, enabled)
+        }
+        _uiState.update { it.copy(externalAssistantSettings = updated) }
+    }
+
+    fun cycleAssistantFeatureRoute(feature: AssistantFeature) {
+        val updated = ExternalAssistantPrefs.update(appContext) { cur ->
+            val currentRoute = cur.routeFor(feature)
+            val entries = FeatureRouteMode.entries
+            val nextRoute = entries[(entries.indexOf(currentRoute) + 1) % entries.size]
+            cur.withFeatureRoute(feature, nextRoute)
+        }
+        _uiState.update { it.copy(externalAssistantSettings = updated) }
+    }
+
+    fun setAssistantFeatureApiOverride(feature: AssistantFeature, apiOverride: ApiAssistantOption?) {
+        val updated = ExternalAssistantPrefs.update(appContext) { cur ->
+            cur.withFeatureApiOverride(feature, apiOverride)
+        }
+        _uiState.update { it.copy(externalAssistantSettings = updated) }
+    }
+
+    fun setAssistantFeatureAppOverride(feature: AssistantFeature, appOverride: String?) {
+        val updated = ExternalAssistantPrefs.update(appContext) { cur ->
+            cur.withFeatureAppOverride(feature, appOverride)
+        }
+        _uiState.update { it.copy(externalAssistantSettings = updated) }
+    }
+
+    fun setSpecificationEnabled(enabled: Boolean) {
+        val updated = ExternalAssistantPrefs.update(appContext) { it.copy(specificationEnabled = enabled) }
+        _uiState.update { it.copy(externalAssistantSettings = updated) }
+    }
+
+    fun setAssistantFeatureNotNeeded(feature: AssistantFeature, notNeeded: Boolean) {
+        val updated = ExternalAssistantPrefs.update(appContext) { cur ->
+            cur.withFeatureConfig(feature) { cfg ->
+                if (notNeeded) {
+                    cfg.copy(enabled = false, modelOverride = null)
+                } else {
+                    cfg.copy(enabled = true)
+                }
+            }
+        }
+        _uiState.update { it.copy(externalAssistantSettings = updated) }
+    }
+
+    fun setAssistantFeatureModelOverride(feature: AssistantFeature, modelOverride: String?) {
+        val clean = modelOverride?.trim()?.takeIf { it.isNotEmpty() }
+        val updated = ExternalAssistantPrefs.update(appContext) { cur ->
+            cur.withFeatureConfig(feature) { cfg ->
+                cfg.copy(enabled = true, modelOverride = clean)
+            }
+        }
+        _uiState.update { it.copy(externalAssistantSettings = updated) }
     }
 
     /** Switches between Act (pointer) and Hint (encircle) modes live, even while talking. */
@@ -650,6 +767,12 @@ class SessionController(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun resetNeuralLearning() {
+        viewModelScope.launch(Dispatchers.IO) {
+            stepLearningEngine.reset()
+        }
+    }
+
     /**
      * Wakes Listening AI (either reusing an active session or starting from Rest)
      * and executes the scheduled task's full note as the command.
@@ -803,6 +926,22 @@ class SessionController(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun selectExternalAi(agentName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val outcome = ExternalAiScreenshotSharer.openWithChosenAgent(appContext, agentName)
+            _uiState.update { s ->
+                s.copy(
+                    status = AgentStatus(
+                        phase = if (outcome.launched) AgentPhase.DONE else AgentPhase.ERROR,
+                        label = if (outcome.launched) "Opened ${outcome.agentName}" else "Unavailable",
+                        detail = outcome.message.take(64),
+                    ),
+                    utterances = (s.utterances + "Stardive: ${outcome.message}").takeLast(40),
+                )
+            }
+        }
+    }
+
     private suspend fun requestRiskConfirmation(reason: String): Boolean {
         pendingConfirmDeferred?.complete(false)
         val deferred = CompletableDeferred<Boolean>()
@@ -854,7 +993,10 @@ class SessionController(application: Application) : AndroidViewModel(application
 
     fun removeApiKey(provider: KeyProvider): Boolean {
         val ok = secretStore.remove(provider.account)
-        if (ok) refreshEnvironmentState()
+        if (ok) {
+            FetchedModelsStore.clearProvider(appContext, provider)
+            refreshEnvironmentState()
+        }
         return ok
     }
 
@@ -966,6 +1108,7 @@ class SessionController(application: Application) : AndroidViewModel(application
             },
             onConfirmRisk = { reason -> requestRiskConfirmation(reason) },
             workVerifier = { work -> workCompletionVerifier.captureAndVerify(work, accessibility) },
+            stepLearner = stepLearningEngine,
         )
         activeLoop = loop
         activeRecognizer = recognizer
@@ -1227,6 +1370,9 @@ class SessionController(application: Application) : AndroidViewModel(application
                 confirmPendingAction(approved)
             },
             workVerifier = { work -> workCompletionVerifier.captureAndVerify(work, accessibility) },
+            stepLearner = stepLearningEngine,
+            externalAssistantSettingsProvider = { ExternalAssistantPrefs.current(appContext) },
+            onAskApiAssistant = { req -> apiAssistantRunner.ask(req) },
         )
         liveRunner = runner
 
@@ -1234,7 +1380,9 @@ class SessionController(application: Application) : AndroidViewModel(application
             runner.start(
                 LiveSetupConfig(
                     model = GeminiModelCatalog.normalizeResourceId(state.geminiLiveModel),
-                    systemInstruction = LivePhoneTools.systemInstruction(),
+                    systemInstruction = LivePhoneTools.systemInstruction(
+                        neuralGuidance = stepLearningEngine.buildPromptGuidance(null),
+                    ),
                     tools = LivePhoneTools.declarations(),
                 )
             )
@@ -1408,6 +1556,9 @@ class SessionController(application: Application) : AndroidViewModel(application
                     allowSensitiveApproved = allowSensitive,
                 )
             },
+            stepLearner = stepLearningEngine,
+            externalAssistantSettingsProvider = { ExternalAssistantPrefs.current(appContext) },
+            onAskApiAssistant = { req -> apiAssistantRunner.ask(req) },
         )
         customRunner = runner
         activeRecognizer = recognizer
@@ -1574,6 +1725,7 @@ class SessionController(application: Application) : AndroidViewModel(application
         StardiveSessionService.onStopRequested = null
         StardiveSessionService.onConfirmDecision = null
         StardiveSessionService.onAiFeedbackDecision = null
+        StardiveSessionService.onSelectExternalAi = null
         StardiveSessionService.onInteractionModeChanged = null
         TaskExecutionCoordinator.liveListeningAiExecutor = null
         TaskExecutionCoordinator.onRestRequested = null

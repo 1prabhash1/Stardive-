@@ -1,16 +1,20 @@
 package com.example.data
 
 import android.content.Context
+import android.os.SystemClock
 import com.example.core.actionmodels.ActionChoice
 import com.example.core.actionmodels.ActionPreset
 import com.example.core.actionmodels.OpenRouterRouting
+import com.example.core.live.GeminiModelCheckResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.DecimalFormat
@@ -64,7 +68,8 @@ data class ProviderEndpoint(
 )
 
 class ActionCatalog(context: Context) {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
@@ -137,11 +142,66 @@ class ActionCatalog(context: Context) {
             if (fetched.isNotEmpty()) {
                 _models.value = fetched
                 cacheModels(fetched)
+                FetchedModelsStore.saveOpenRouterModels(appContext, fetched)
             }
         } catch (_: Exception) {
             // Keep cached/default list when offline.
         } finally {
             _loading.value = false
+        }
+    }
+
+    suspend fun checkModel(
+        apiKey: String,
+        modelId: String,
+    ): GeminiModelCheckResult = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) {
+            return@withContext GeminiModelCheckResult(false, "Enter or save an OpenRouter API key to test.")
+        }
+        val started = SystemClock.elapsedRealtime()
+        val payload = JSONObject()
+            .put("model", modelId)
+            .put("stream", false)
+            .put("max_tokens", 8)
+            .put(
+                "messages",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("content", "OK"),
+                ),
+            )
+            .toString()
+        val req = Request.Builder()
+            .url("https://openrouter.ai/api/v1/chat/completions")
+            .header("Authorization", "Bearer $key")
+            .header("HTTP-Referer", "https://github.com/DanielOu1208/stardive")
+            .header("X-Title", "Stardive Android")
+            .post(payload.toRequestBody(JSON_MEDIA))
+            .build()
+        try {
+            client.newCall(req).execute().use { resp ->
+                val elapsed = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1L)
+                val body = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    GeminiModelCheckResult(true, "Working · ${elapsed}ms", elapsed)
+                } else {
+                    val msg = runCatching {
+                        JSONObject(body).optJSONObject("error")?.optString("message")
+                    }.getOrNull().orEmpty().trim()
+                    val summary = when {
+                        msg.isNotEmpty() -> msg.take(90)
+                        resp.code == 401 || resp.code == 403 -> "Key rejected (HTTP ${resp.code})."
+                        resp.code == 404 -> "Model unavailable (HTTP 404)."
+                        resp.code == 429 -> "Rate limit reached (HTTP 429)."
+                        else -> "Request failed (HTTP ${resp.code})."
+                    }
+                    GeminiModelCheckResult(false, summary, elapsed)
+                }
+            }
+        } catch (_: Exception) {
+            GeminiModelCheckResult(false, "Couldn’t connect. Check internet.")
         }
     }
 
@@ -288,6 +348,7 @@ class ActionCatalog(context: Context) {
     }
 
     companion object {
+        private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private const val PREFS_NAME = "stardive_catalog"
         private const val KEY_MODELS_CACHE = "models_cache"
         private const val KEY_FAVORITES = "favorites"

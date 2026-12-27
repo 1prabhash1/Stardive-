@@ -46,8 +46,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -77,6 +75,7 @@ import com.example.ui.components.NeonGlassOutlinedButton
 import com.example.ui.components.NeonGlassTopBar
 import com.example.ui.components.NeonPrimaryButton
 import com.example.ui.components.NeonSectionHeader
+import com.example.ui.components.StardiveSliderSwitch
 import com.example.ui.components.neonTextFieldColors
 import com.example.ui.theme.AuroraIndigo
 import com.example.ui.theme.BorderSubtle
@@ -641,15 +640,11 @@ private fun ToggleOptionRow(
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = StarlightMuted)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(
+        StardiveSliderSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = checkedColor,
-                checkedThumbColor = Obsidian,
-                uncheckedTrackColor = DeepSpace,
-                uncheckedBorderColor = BorderSubtle,
-            ),
+            checkedAccent = checkedColor,
+            contentDescription = title,
             modifier = Modifier.testTag(testTag),
         )
     }

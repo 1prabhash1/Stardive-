@@ -69,6 +69,12 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -865,3 +871,125 @@ fun neonTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
     focusedTrailingIconColor = HorizonCyan,
     unfocusedTrailingIconColor = StarlightMuted,
 )
+
+/**
+ * Tactile animated sliding pill toggle with both tap-to-toggle and horizontal thumb-drag
+ * slider gesture support, guaranteeing a >=48dp minimum touch target without outer glow.
+ */
+@Composable
+fun StardiveSliderSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    checkedAccent: Color = SignalEmerald,
+    uncheckedAccent: Color = StarlightMuted,
+    contentDescription: String? = null,
+) {
+    val trackWidth = 54.dp
+    val trackHeight = 30.dp
+    val thumbSize = 22.dp
+    val thumbPadding = 4.dp
+    val maxOffset = trackWidth - thumbSize - (thumbPadding * 2)
+
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) maxOffset else 0.dp,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
+        label = "slider_switch_offset",
+    )
+    val trackFill by animateColorAsState(
+        targetValue = when {
+            !enabled -> DeepSpace.copy(alpha = 0.45f)
+            checked -> checkedAccent.copy(alpha = 0.30f)
+            else -> DeepSpace.copy(alpha = 0.85f)
+        },
+        animationSpec = tween(200),
+        label = "slider_switch_track",
+    )
+    val trackBorder by animateColorAsState(
+        targetValue = when {
+            !enabled -> BorderSubtle.copy(alpha = 0.45f)
+            checked -> checkedAccent.copy(alpha = 0.90f)
+            else -> uncheckedAccent.copy(alpha = 0.42f)
+        },
+        animationSpec = tween(200),
+        label = "slider_switch_border",
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = when {
+            !enabled -> StarlightMuted.copy(alpha = 0.55f)
+            checked -> checkedAccent
+            else -> StarlightWhite.copy(alpha = 0.88f)
+        },
+        animationSpec = tween(200),
+        label = "slider_switch_thumb",
+    )
+
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                toggleableState = ToggleableState(checked)
+                role = Role.Switch
+                if (!contentDescription.isNullOrBlank()) {
+                    this.contentDescription = contentDescription
+                }
+            }
+            .then(
+                if (enabled) {
+                    Modifier
+                        .clickable { onCheckedChange(!checked) }
+                        .pointerInput(checked) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { dragAccum = 0f },
+                                onDragEnd = {
+                                    if (dragAccum > 14f && !checked) {
+                                        onCheckedChange(true)
+                                    } else if (dragAccum < -14f && checked) {
+                                        onCheckedChange(false)
+                                    }
+                                    dragAccum = 0f
+                                },
+                                onDragCancel = { dragAccum = 0f },
+                                onHorizontalDrag = { _, delta -> dragAccum += delta },
+                            )
+                        }
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 2.dp, vertical = 6.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier
+                .size(width = trackWidth, height = trackHeight)
+                .clip(CircleShape)
+                .background(trackFill)
+                .border(1.2.dp, trackBorder, CircleShape)
+                .padding(thumbPadding),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .offset(x = thumbOffset)
+                    .size(thumbSize)
+                    .clip(CircleShape)
+                    .background(thumbColor),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 3.dp, height = 9.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (checked) Obsidian.copy(alpha = 0.65f) else DeepSpace.copy(alpha = 0.55f),
+                        ),
+                )
+            }
+        }
+    }
+}
+

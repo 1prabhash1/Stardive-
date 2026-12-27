@@ -45,7 +45,7 @@ class GeminiLiveProtocolTest {
         assertTrue(setup.has("outputAudioTranscription"))
         assertEquals("handle_prev_1", setup.getJSONObject("sessionResumption").getString("handle"))
         val fnCount = setup.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations").length()
-        assertEquals(21, fnCount)
+        assertEquals(LivePhoneTools.declarations().size, fnCount)
     }
 
     @Test

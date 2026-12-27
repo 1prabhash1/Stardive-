@@ -19,6 +19,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
@@ -27,6 +28,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.core.protocol.AgentPhase
 import com.example.core.protocol.AgentStatus
+import com.example.core.protocol.ExternalAiBridge
 import com.example.core.protocol.InteractionMode
 import com.example.core.protocol.OverlayPoint
 import com.example.core.protocol.ScreenDrawingShape
@@ -50,6 +52,8 @@ class StardiveSessionService : Service() {
     private var confirmText: TextView? = null
     private var aiFeedbackRow: LinearLayout? = null
     private var aiFeedbackText: TextView? = null
+    private var aiOptionsRow: LinearLayout? = null
+    private var aiFeedbackGoodBtn: TextView? = null
     private var aiFeedbackNextBtn: TextView? = null
     private var activeStrokeBg: GradientDrawable? = null
     private var actChip: TextView? = null
@@ -125,10 +129,17 @@ class StardiveSessionService : Service() {
                 showPillIfPermitted()
             }
             ACTION_SHOW_AI_FEEDBACK -> {
-                val agent = intent.getStringExtra(EXTRA_AI_AGENT).orEmpty().ifBlank { "AI" }
-                val nextLabel = intent.getStringExtra(EXTRA_AI_NEXT).orEmpty().ifBlank { "Web AI" }
+                val choosingOnly = intent.getBooleanExtra(EXTRA_AI_CHOOSING_ONLY, false)
+                val agent = intent.getStringExtra(EXTRA_AI_AGENT).orEmpty()
+                val nextLabel = intent.getStringExtra(EXTRA_AI_NEXT).orEmpty()
+                val options = intent.getStringArrayListExtra(EXTRA_AI_OPTIONS)?.toList().orEmpty()
                 showPillIfPermitted()
-                updateAiFeedbackUi(agent, nextLabel)
+                updateAiFeedbackUi(
+                    agentName = agent,
+                    nextLabel = nextLabel,
+                    choosingOnly = choosingOnly,
+                    encodedOptions = options,
+                )
             }
             ACTION_CLEAR_AI_FEEDBACK -> {
                 hideAiFeedbackUi()
@@ -500,7 +511,7 @@ class StardiveSessionService : Service() {
             modeRow.addView(modeSpacer)
             modeRow.addView(hintButton)
 
-            // Compact external AI feedback prompt (shown after sharing/asking another AI).
+            // Compact external AI selector / feedback prompt (shown after asking or when choosing another AI).
             val feedbackContainer = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 visibility = View.GONE
@@ -510,9 +521,21 @@ class StardiveSessionService : Service() {
                 setTextColor(Color.parseColor("#BAE6FD"))
                 textSize = 11f
                 maxLines = 2
-                maxWidth = dp(240)
+                maxWidth = dp(250)
                 setPadding(0, 0, 0, dp(5))
             }
+            val optionsScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(dp(250), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(6)
+                }
+            }
+            val optionsRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            optionsScroll.addView(optionsRow)
+
             val feedbackBtnRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.END
@@ -533,7 +556,7 @@ class StardiveSessionService : Service() {
                     cornerRadius = dp(15).toFloat()
                     setColor(Color.parseColor("#1E3A2F"))
                 }
-                contentDescription = "Mark external AI response helpful"
+                contentDescription = "Mark external AI response helpful or dismiss"
                 setOnClickListener {
                     hideAiFeedbackUi()
                     onAiFeedbackDecision?.invoke(true)
@@ -568,6 +591,7 @@ class StardiveSessionService : Service() {
             feedbackBtnRow.addView(feedbackSpacer)
             feedbackBtnRow.addView(nextAiBtn)
             feedbackContainer.addView(feedbackLabelView)
+            feedbackContainer.addView(optionsScroll)
             feedbackContainer.addView(feedbackBtnRow)
 
             root.addView(topRow)
@@ -621,14 +645,23 @@ class StardiveSessionService : Service() {
             confirmText = reasonView
             aiFeedbackRow = feedbackContainer
             aiFeedbackText = feedbackLabelView
+            aiOptionsRow = optionsRow
+            aiFeedbackGoodBtn = goodBtn
             aiFeedbackNextBtn = nextAiBtn
             actChip = actButton
             hintChip = hintButton
             updateModeChips(currentMode)
             val savedAgent = activeFeedbackAgent
             val savedNext = activeFeedbackNext
-            if (savedAgent != null && savedNext != null) {
-                updateAiFeedbackUi(savedAgent, savedNext)
+            val savedOptions = activeFeedbackOptions
+            val savedChoosing = activeFeedbackChoosingOnly
+            if (savedAgent != null || savedNext != null || !savedOptions.isNullOrEmpty()) {
+                updateAiFeedbackUi(
+                    agentName = savedAgent.orEmpty(),
+                    nextLabel = savedNext.orEmpty(),
+                    choosingOnly = savedChoosing,
+                    encodedOptions = savedOptions.orEmpty(),
+                )
             }
         }
     }
@@ -697,10 +730,68 @@ class StardiveSessionService : Service() {
         }
     }
 
-    private fun updateAiFeedbackUi(agentName: String, nextLabel: String) {
+    private fun updateAiFeedbackUi(
+        agentName: String,
+        nextLabel: String,
+        choosingOnly: Boolean = false,
+        encodedOptions: List<String> = emptyList(),
+    ) {
         if (confirmRow?.visibility == View.VISIBLE) return
-        aiFeedbackText?.text = "Asked $agentName — good response?"
-        aiFeedbackNextBtn?.text = "Try $nextLabel"
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        aiFeedbackText?.text = if (choosingOnly || agentName.isBlank()) {
+            "Choose an AI assistant:"
+        } else {
+            "Asked $agentName — switch AI?"
+        }
+        aiFeedbackGoodBtn?.text = if (choosingOnly) "Cancel" else "Good"
+        if (choosingOnly || nextLabel.isBlank()) {
+            aiFeedbackNextBtn?.visibility = View.GONE
+        } else {
+            aiFeedbackNextBtn?.visibility = View.VISIBLE
+            aiFeedbackNextBtn?.text = "Try $nextLabel"
+        }
+
+        aiOptionsRow?.apply {
+            removeAllViews()
+            encodedOptions.forEachIndexed { idx, entry ->
+                val parts = entry.split("|", limit = 2)
+                val displayName = parts.getOrNull(0).orEmpty().trim()
+                if (displayName.isEmpty()) return@forEachIndexed
+                val isInstalled = parts.getOrNull(1)?.equals("1") == true
+                val chip = TextView(this@StardiveSessionService).apply {
+                    text = if (isInstalled) displayName else "$displayName · Web"
+                    isAllCaps = false
+                    textSize = 11f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.parseColor(if (isInstalled) "#E0F2FE" else "#BAE6FD"))
+                    minHeight = dp(30)
+                    minimumHeight = dp(30)
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(14).toFloat()
+                        setColor(Color.parseColor(if (isInstalled) "#164E63" else "#1E293B"))
+                        setStroke(dp(1).coerceAtLeast(1), Color.parseColor(if (isInstalled) "#38BDF8" else "#475569"))
+                    }
+                    contentDescription = "Ask $displayName"
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        if (idx > 0) marginStart = dp(6)
+                    }
+                    setOnClickListener {
+                        hideAiFeedbackUi()
+                        onSelectExternalAi?.invoke(displayName)
+                    }
+                }
+                addView(chip)
+            }
+            visibility = if (childCount > 0) View.VISIBLE else View.GONE
+        }
+
         aiFeedbackRow?.visibility = View.VISIBLE
     }
 
@@ -717,6 +808,8 @@ class StardiveSessionService : Service() {
         confirmText = null
         aiFeedbackRow = null
         aiFeedbackText = null
+        aiOptionsRow = null
+        aiFeedbackGoodBtn = null
         aiFeedbackNextBtn = null
         activeStrokeBg = null
         actChip = null
@@ -745,6 +838,8 @@ class StardiveSessionService : Service() {
         private const val EXTRA_MODE = "interaction_mode"
         private const val EXTRA_AI_AGENT = "ai_agent"
         private const val EXTRA_AI_NEXT = "ai_next"
+        private const val EXTRA_AI_CHOOSING_ONLY = "ai_choosing_only"
+        private const val EXTRA_AI_OPTIONS = "ai_options"
 
         @Volatile
         private var isForegroundActive: Boolean = false
@@ -757,6 +852,12 @@ class StardiveSessionService : Service() {
 
         @Volatile
         private var activeFeedbackNext: String? = null
+
+        @Volatile
+        private var activeFeedbackChoosingOnly: Boolean = false
+
+        @Volatile
+        private var activeFeedbackOptions: List<String>? = null
 
         @Volatile
         private var activeOverlayRef: FloatingPointerOverlay? = null
@@ -781,6 +882,9 @@ class StardiveSessionService : Service() {
 
         @Volatile
         var onAiFeedbackDecision: ((helpful: Boolean) -> Unit)? = null
+
+        @Volatile
+        var onSelectExternalAi: ((agentName: String) -> Unit)? = null
 
         @Volatile
         var onInteractionModeChanged: ((InteractionMode) -> Unit)? = null
@@ -921,14 +1025,40 @@ class StardiveSessionService : Service() {
                 .onFailure { e -> Log.w(TAG, "Unable to update session service status", e) }
         }
 
+        fun showAiFeedback(context: Context, state: ExternalAiBridge.HelpAttemptState) {
+            val encodedOptions = ArrayList<String>().apply {
+                state.availableOptions
+                    .filter { !it.alreadyTried }
+                    .forEach { opt ->
+                        add("${opt.displayName}|${if (opt.isInstalled) "1" else "0"}")
+                    }
+            }
+            activeFeedbackAgent = state.lastAgent
+            activeFeedbackNext = state.nextAgentLabel
+            activeFeedbackChoosingOnly = state.choosingOnly
+            activeFeedbackOptions = encodedOptions
+            if (!isForegroundActive) return
+            val intent = Intent(context, StardiveSessionService::class.java).apply {
+                action = ACTION_SHOW_AI_FEEDBACK
+                putExtra(EXTRA_AI_AGENT, state.lastAgent)
+                putExtra(EXTRA_AI_NEXT, state.nextAgentLabel)
+                putExtra(EXTRA_AI_CHOOSING_ONLY, state.choosingOnly)
+                putStringArrayListExtra(EXTRA_AI_OPTIONS, encodedOptions)
+            }
+            runCatching { context.startService(intent) }
+        }
+
         fun showAiFeedback(context: Context, agentName: String, nextAgentLabel: String) {
             activeFeedbackAgent = agentName
             activeFeedbackNext = nextAgentLabel
+            activeFeedbackChoosingOnly = false
+            activeFeedbackOptions = null
             if (!isForegroundActive) return
             val intent = Intent(context, StardiveSessionService::class.java).apply {
                 action = ACTION_SHOW_AI_FEEDBACK
                 putExtra(EXTRA_AI_AGENT, agentName)
                 putExtra(EXTRA_AI_NEXT, nextAgentLabel)
+                putExtra(EXTRA_AI_CHOOSING_ONLY, false)
             }
             runCatching { context.startService(intent) }
         }
@@ -936,6 +1066,8 @@ class StardiveSessionService : Service() {
         fun clearAiFeedback(context: Context) {
             activeFeedbackAgent = null
             activeFeedbackNext = null
+            activeFeedbackChoosingOnly = false
+            activeFeedbackOptions = null
             if (!isForegroundActive) return
             val intent = Intent(context, StardiveSessionService::class.java).apply {
                 action = ACTION_CLEAR_AI_FEEDBACK
@@ -947,6 +1079,8 @@ class StardiveSessionService : Service() {
             isForegroundActive = false
             activeFeedbackAgent = null
             activeFeedbackNext = null
+            activeFeedbackChoosingOnly = false
+            activeFeedbackOptions = null
             runCatching { context.stopService(Intent(context, StardiveSessionService::class.java)) }
         }
     }

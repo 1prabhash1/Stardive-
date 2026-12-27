@@ -1,8 +1,10 @@
 package com.example.core.live
 
 import com.example.core.agentloop.LocalCommand
+import com.example.core.neural.StepLearningEngine
 import com.example.core.protocol.AgentPhase
 import com.example.core.protocol.AgentStatus
+import com.example.core.protocol.ExternalAssistantSettings
 import com.example.core.protocol.InteractionMode
 import com.example.core.protocol.Observation
 import com.example.core.protocol.PhoneControl
@@ -61,6 +63,9 @@ class GeminiLiveSessionRunner(
     private val isAwaitingConfirmation: () -> Boolean = { false },
     private val onVoiceConfirmation: (Boolean) -> Unit = {},
     private val workVerifier: (suspend (work: String) -> WorkCompletionVerifier.Outcome)? = null,
+    private val stepLearner: StepLearningEngine? = null,
+    private val externalAssistantSettingsProvider: (() -> ExternalAssistantSettings)? = null,
+    private val onAskApiAssistant: (suspend (ApiAssistantRequest) -> ApiAssistantResult)? = null,
 ) {
     private var eventJob: Job? = null
     private var postWorkCheckJob: Job? = null
@@ -556,6 +561,9 @@ class GeminiLiveSessionRunner(
                                 onNotifyUser = onNotifyUser,
                                 rawUserUtterance = currentRawUtterance,
                                 recentUserUtterances = utterancesSnapshot,
+                                stepLearner = stepLearner,
+                                externalAssistantSettings = externalAssistantSettingsProvider?.invoke(),
+                                onAskApiAssistant = onAskApiAssistant,
                             )
                             val toolStatus = result.optString("status")
                             if (toolStatus == "target_not_found" || toolStatus == "user_declined") {
@@ -755,12 +763,14 @@ class GeminiLiveSessionRunner(
             "scroll",
             "swipe",
             "reload_page",
+            "watch_screen",
             "draw_shape",
             "notify_user",
             "reply_notification",
             "draft_sms",
             "create_task",
             "ask_other_ai",
+            "choose_other_ai",
             "ask_other_ai_screenshot",
             "highlight",
         )

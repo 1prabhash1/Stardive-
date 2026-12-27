@@ -38,17 +38,15 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -76,10 +74,14 @@ import com.example.core.actionmodels.VoiceChoice
 import com.example.core.live.GeminiModelCatalog
 import com.example.core.live.GeminiModelCategory
 import com.example.core.live.LiveAuthMode
+import com.example.core.protocol.ApiAssistantOption
+import com.example.core.protocol.AssistantFeature
 import com.example.data.ActionCatalog
 import com.example.data.KeyProvider
 import com.example.ui.EngineMode
 import com.example.ui.SessionUiState
+import com.example.ui.components.ExternalAssistantFallbackCard
+import com.example.ui.components.ModelSpecificationCard
 import com.example.ui.components.NeonGlassBackground
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonGlassDivider
@@ -87,13 +89,11 @@ import com.example.ui.components.NeonGlassTopBar
 import com.example.ui.components.NeonGlowBadge
 import com.example.ui.components.NeonSectionHeader
 import com.example.ui.components.NeonSelectedCheckmark
+import com.example.ui.components.StardiveSliderSwitch
 import com.example.ui.theme.AuroraIndigo
-import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.DeepSpace
 import com.example.ui.theme.HorizonCyan
-import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.NeonBlue
-import com.example.ui.theme.Obsidian
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalCrimson
 import com.example.ui.theme.SignalEmerald
@@ -114,15 +114,18 @@ fun SettingsScreen(
     onSelectVoice: (VoiceChoice) -> Unit,
     onSetSkipCountdowns: (Boolean) -> Unit,
     onOpenRecentTaps: () -> Unit,
-    onOpenLessons: () -> Unit = {},
+    onOpenLearning: () -> Unit = {},
     onOpenAccessibilitySettings: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit = {},
     onSetClipboardEnabled: (Boolean) -> Unit = {},
     onOpenOverlaySettings: () -> Unit,
     onToggleMediaProjectionFallback: () -> Unit,
-    onSetBurstMediaProjectionEnabled: (Boolean) -> Unit = {},
     onRequestMicPermission: () -> Unit,
     onOpenCustomProvider: () -> Unit = {},
+    onSelectAppAssistant: (String) -> Unit = {},
+    onSetSpecificationEnabled: (Boolean) -> Unit = {},
+    onSetAssistantFeatureNotNeeded: (AssistantFeature, Boolean) -> Unit = { _, _ -> },
+    onSetAssistantFeatureModelOverride: (AssistantFeature, String?) -> Unit = { _, _ -> },
 ) {
     var showingWarning by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -556,11 +559,9 @@ fun SettingsScreen(
                                     testTag = "settings_overlay_row",
                                 )
                                 NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
-                                FallbackAndBurstCaptureRow(
+                                FallbackCaptureRow(
                                     captureReady = state.mediaProjectionReady,
-                                    burstEnabled = state.burstMediaProjectionEnabled,
                                     onToggleCapture = onToggleMediaProjectionFallback,
-                                    onSetBurstEnabled = onSetBurstMediaProjectionEnabled,
                                 )
                                 NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
                                 SystemRow(
@@ -583,6 +584,40 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Model Specification (Capabilities & fetched models — separate from Fallback)
+                item {
+                    SectionBlock(
+                        title = stringResource(R.string.section_model_specification),
+                        accent = HorizonCyan,
+                        footer = stringResource(R.string.model_specification_footer),
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    ) {
+                        ModelSpecificationCard(
+                            settings = state.externalAssistantSettings,
+                            fetchedModels = state.fetchedCapabilityModels,
+                            onSetSpecificationEnabled = onSetSpecificationEnabled,
+                            onSetFeatureNotNeeded = onSetAssistantFeatureNotNeeded,
+                            onSetFeatureModelOverride = onSetAssistantFeatureModelOverride,
+                        )
+                    }
+                }
+
+                // External AI Fallback (separate from Model Specification)
+                item {
+                    SectionBlock(
+                        title = stringResource(R.string.section_external_assistants),
+                        accent = NeonBlue,
+                        footer = stringResource(R.string.external_assistants_footer),
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    ) {
+                        ExternalAssistantFallbackCard(
+                            settings = state.externalAssistantSettings,
+                            installedAppAgents = state.installedAiAssistants,
+                            onSelectAppAssistant = onSelectAppAssistant,
+                        )
                     }
                 }
 
@@ -609,6 +644,13 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 60.dp)
+                                    .clickable {
+                                        if (!state.skipActionCountdowns) {
+                                            showingWarning = true
+                                        } else {
+                                            onSetSkipCountdowns(false)
+                                        }
+                                    }
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                             ) {
                                 Text(
@@ -617,17 +659,12 @@ fun SettingsScreen(
                                     color = StarlightWhite,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Switch(
+                                StardiveSliderSwitch(
                                     checked = state.skipActionCountdowns,
                                     onCheckedChange = { skip ->
                                         if (skip) showingWarning = true else onSetSkipCountdowns(false)
                                     },
-                                    colors = SwitchDefaults.colors(
-                                        checkedTrackColor = SignalAmber,
-                                        checkedThumbColor = Obsidian,
-                                        uncheckedTrackColor = DeepSpace,
-                                        uncheckedBorderColor = BorderSubtle,
-                                    ),
+                                    checkedAccent = SignalAmber,
                                     modifier = Modifier.testTag("skip_countdowns_switch"),
                                 )
                             }
@@ -652,31 +689,45 @@ fun SettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 58.dp)
-                                        .clickable { onOpenLessons() }
+                                        .heightIn(min = 62.dp)
+                                        .clickable { onOpenLearning() }
                                         .padding(horizontal = 16.dp, vertical = 10.dp)
-                                        .testTag("settings_lessons_row"),
+                                        .testTag("settings_learning_row"),
                                 ) {
                                     Icon(
-                                        Icons.Rounded.Lightbulb,
+                                        Icons.Rounded.Psychology,
                                         contentDescription = null,
-                                        tint = HorizonCyan,
+                                        tint = AuroraIndigo,
                                         modifier = Modifier.size(20.dp),
                                     )
                                     Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        text = stringResource(R.string.label_learned_lessons),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = StarlightWhite,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (state.learnedLessonsCount > 0) {
-                                        NeonGlowBadge(
-                                            text = "${state.learnedLessonsCount}",
-                                            accent = HorizonCyan,
-                                            modifier = Modifier.padding(end = 6.dp),
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.label_learning_memory),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = StarlightWhite,
+                                        )
+                                        Text(
+                                            text = "Neural step weights & saved correction rules",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = StarlightMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
+                                    val steps = state.neuralLearning.stepsTrained
+                                    val rules = state.learnedLessonsCount
+                                    val badgeText = when {
+                                        steps > 0 && rules > 0 -> "$steps steps · $rules rules"
+                                        steps > 0 -> "$steps steps"
+                                        rules > 0 -> "$rules rules"
+                                        else -> "Ready"
+                                    }
+                                    NeonGlowBadge(
+                                        text = badgeText,
+                                        accent = AuroraIndigo,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                    )
                                     Icon(
                                         Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                         contentDescription = null,
@@ -1005,28 +1056,25 @@ private fun SystemRow(
 }
 
 @Composable
-private fun FallbackAndBurstCaptureRow(
+private fun FallbackCaptureRow(
     captureReady: Boolean,
-    burstEnabled: Boolean,
     onToggleCapture: () -> Unit,
-    onSetBurstEnabled: (Boolean) -> Unit,
 ) {
     val iconTint by animateColorAsState(
-        targetValue = if (captureReady) SignalEmerald else if (burstEnabled) HorizonCyan else SignalAmber,
+        targetValue = if (captureReady) SignalEmerald else SignalAmber,
         animationSpec = tween(200),
-        label = "fallback_burst_icon_tint",
+        label = "fallback_capture_icon_tint",
     )
-    val subtitle = when {
-        captureReady && burstEnabled -> "Active · Burst mode on"
-        captureReady -> "Active · Tap to stop"
-        burstEnabled -> "Burst ready · Tap to enable"
-        else -> "Tap to enable screen capture"
+    val subtitle = if (captureReady) {
+        "Screen share active · Toggle off anytime"
+    } else {
+        "Screen share off · Turn on for fallback capture"
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 66.dp)
+            .heightIn(min = 60.dp)
             .clickable(onClick = onToggleCapture)
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .testTag("settings_mediaprojection_row"),
@@ -1063,30 +1111,14 @@ private fun FallbackAndBurstCaptureRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(0.dp),
-        ) {
-            Text(
-                text = "BURST",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.8.sp,
-                color = if (burstEnabled) SignalEmerald else StarlightMuted,
-            )
-            Switch(
-                checked = burstEnabled,
-                onCheckedChange = onSetBurstEnabled,
-                colors = SwitchDefaults.colors(
-                    checkedTrackColor = SignalEmerald,
-                    checkedThumbColor = Obsidian,
-                    uncheckedTrackColor = DeepSpace,
-                    uncheckedBorderColor = BorderSubtle,
-                ),
-                modifier = Modifier.testTag("settings_burst_mediaprojection_switch"),
-            )
-        }
+        StardiveSliderSwitch(
+            checked = captureReady,
+            onCheckedChange = { wantOn ->
+                if (wantOn != captureReady) onToggleCapture()
+            },
+            checkedAccent = SignalEmerald,
+            modifier = Modifier.testTag("settings_mediaprojection_switch"),
+        )
     }
 }
 
@@ -1144,15 +1176,10 @@ private fun PermissionToggleRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        Switch(
+        StardiveSliderSwitch(
             checked = enabled,
             onCheckedChange = onToggle,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = SignalEmerald,
-                checkedThumbColor = Obsidian,
-                uncheckedTrackColor = DeepSpace,
-                uncheckedBorderColor = BorderSubtle,
-            ),
+            checkedAccent = SignalEmerald,
             modifier = Modifier.testTag(switchTestTag),
         )
     }

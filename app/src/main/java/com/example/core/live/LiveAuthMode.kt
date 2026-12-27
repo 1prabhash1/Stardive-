@@ -42,10 +42,11 @@ enum class LiveAuthMode(
             userKeySaved: Boolean,
         ): LiveAuthMode = when (selected) {
             BACKEND_RELAY -> BACKEND_RELAY
-            FIREBASE_NO_KEY, USER_API_KEY -> when {
-                userKeySaved -> USER_API_KEY
+            USER_API_KEY -> USER_API_KEY
+            FIREBASE_NO_KEY -> when {
                 firebaseConfigured -> FIREBASE_NO_KEY
-                else -> USER_API_KEY
+                userKeySaved -> USER_API_KEY
+                else -> FIREBASE_NO_KEY
             }
         }
     }

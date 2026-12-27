@@ -2,8 +2,10 @@ package com.example.core.live
 
 import android.util.Base64
 import com.example.core.agentloop.LocalCommand
+import com.example.core.neural.StepLearningEngine
 import com.example.core.protocol.AgentPhase
 import com.example.core.protocol.AgentStatus
+import com.example.core.protocol.ExternalAssistantSettings
 import com.example.core.protocol.InteractionMode
 import com.example.core.protocol.Observation
 import com.example.core.protocol.PhoneControl
@@ -69,6 +71,9 @@ class CustomProviderSessionRunner(
     private val onEnterRest: (() -> Unit)? = null,
     private val onNotifyUser: ((title: String, body: String) -> Unit)? = null,
     private val workVerifier: (suspend (work: String, allowSensitive: Boolean) -> WorkCompletionVerifier.Outcome)? = null,
+    private val stepLearner: StepLearningEngine? = null,
+    private val externalAssistantSettingsProvider: (() -> ExternalAssistantSettings)? = null,
+    private val onAskApiAssistant: (suspend (ApiAssistantRequest) -> ApiAssistantResult)? = null,
 ) {
     private val runMutex = Mutex()
     private val conversationHistory = mutableListOf<JSONObject>()
@@ -275,6 +280,7 @@ class CustomProviderSessionRunner(
                 for (call in toolCalls) {
                     if (stopped.get()) return StepExecutionResult(false, "Stopped.")
                     executedTools.add(call.name)
+                    val burstFrames = mutableListOf<ByteArray>()
                     val result = LivePhoneTools.execute(
                         call = LiveFunctionCall(id = call.id, name = call.name, args = call.args),
                         phone = phone,
@@ -283,7 +289,9 @@ class CustomProviderSessionRunner(
                         interactionMode = interactionModeProvider(),
                         onStatus = onStatus,
                         onTapRecorded = onTapRecorded,
-                        onImageCaptured = {},
+                        onImageCaptured = { bytes ->
+                            if (bytes.isNotEmpty()) burstFrames.add(bytes)
+                        },
                         onObservationUpdated = { obs -> lastObservation = obs },
                         onConfirmRisk = onConfirmRisk,
                         canDrawHints = canDrawHints,
@@ -300,6 +308,9 @@ class CustomProviderSessionRunner(
                         rawUserUtterance = userText,
                         recentUserUtterances = recentUserUtterances.toList(),
                         unrestrictedMode = unrestricted,
+                        stepLearner = stepLearner,
+                        externalAssistantSettings = externalAssistantSettingsProvider?.invoke(),
+                        onAskApiAssistant = onAskApiAssistant,
                     )
                     val toolStatus = result.optString("status")
                     if (toolStatus == "target_not_found" || toolStatus == "user_declined") {
@@ -321,11 +332,15 @@ class CustomProviderSessionRunner(
                                 .put("content", "Tool result (${call.name}): $result")
                         )
                     }
-                    // Refresh image context cleanly for vision-capable custom models on read_screen when allowed.
-                    if (call.name == "read_screen" && config.sendScreenshots) {
-                        val imgBytes = lastObservation?.jpegBytes
-                        if (imgBytes != null && (unrestricted || lastObservation?.privacyBlockedReason == null)) {
-                            conversationHistory.add(buildScreenshotContextMessage(imgBytes))
+                    // Refresh image context (or burst photo sequence after screen changes) when allowed.
+                    if (config.sendScreenshots && (unrestricted || lastObservation?.privacyBlockedReason == null)) {
+                        if (burstFrames.size > 1) {
+                            conversationHistory.add(buildBurstScreenshotContextMessage(burstFrames.takeLast(3)))
+                        } else if (call.name == "read_screen" || burstFrames.isNotEmpty()) {
+                            val imgBytes = burstFrames.lastOrNull() ?: lastObservation?.jpegBytes
+                            if (imgBytes != null && imgBytes.isNotEmpty()) {
+                                conversationHistory.add(buildScreenshotContextMessage(imgBytes))
+                            }
                         }
                     }
                 }
@@ -355,6 +370,7 @@ class CustomProviderSessionRunner(
                 LivePhoneTools.systemInstruction(
                     allowScheduleCreation = allowScheduleCreation,
                     unrestrictedMode = config.unrestrictedMode,
+                    neuralGuidance = stepLearner?.buildPromptGuidance(lastObservation, recentUserUtterances.lastOrNull().orEmpty()).orEmpty(),
                 )
             )
             val customExtra = config.systemPromptOverride.trim()
@@ -417,6 +433,24 @@ class CustomProviderSessionRunner(
                     .put("type", "image_url")
                     .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64"))
             )
+        return JSONObject().put("role", "user").put("content", parts)
+    }
+
+    private fun buildBurstScreenshotContextMessage(frames: List<ByteArray>): JSONObject {
+        val parts = JSONArray()
+            .put(
+                JSONObject()
+                    .put("type", "text")
+                    .put("text", "Burst photos (${frames.size} frames) captured after website/screen update — analyze all frames and report exact results:")
+            )
+        for (frame in frames) {
+            val b64 = Base64.encodeToString(frame, Base64.NO_WRAP)
+            parts.put(
+                JSONObject()
+                    .put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64"))
+            )
+        }
         return JSONObject().put("role", "user").put("content", parts)
     }
 

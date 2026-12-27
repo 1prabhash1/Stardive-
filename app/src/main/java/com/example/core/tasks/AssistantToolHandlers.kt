@@ -168,6 +168,7 @@ object AssistantToolHandlers {
 
     suspend fun handleAskOtherAiScreenshot(context: Context, args: JSONObject): JSONObject {
         val question = args.optString("question").trim()
+        val rawUtterance = args.optString("raw_user_utterance").trim()
         val preferred = args.optString("preferred_agent").ifBlank { "auto" }
         val explicitUrl = args.optString("url").trim().ifBlank { null }
         val tryNext = args.optBoolean("try_next", false)
@@ -185,14 +186,169 @@ object AssistantToolHandlers {
                 }
             }
         }
+        val settings = com.example.core.protocol.ExternalAssistantPrefs.current(context)
+        val userNamedAgent = com.example.core.protocol.ExternalAiBridge.didUserNameSpecificAgent(
+            rawUtterance.ifBlank { question },
+        )
+        val accessibility = com.example.service.StardiveAccessibilityService.instance.value
+        val lightObs = accessibility?.observe(includeImage = false)
+        val detectedUrl = com.example.core.protocol.ExternalAiBridge.normalizeWebsiteUrl(explicitUrl)
+            ?: com.example.core.protocol.ExternalAiBridge.extractVisibleUrl(lightObs)
+        val ytContext = com.example.core.protocol.ExternalAiBridge.isYouTubeContext(
+            lightObs,
+            detectedUrl,
+            question,
+            rawUtterance,
+        )
+        val explicitCategory = args.optString("category").trim().ifBlank { null }
+        val feature = com.example.core.protocol.ExternalAssistantPrefs.classifyFeature(
+            question = question,
+            isScreenshot = true,
+            isYouTube = ytContext,
+            explicitCategory = explicitCategory,
+        )
+
+        if (!userNamedAgent && !tryNext && preferred.equals("auto", ignoreCase = true) && !settings.isFeatureEnabled(feature)) {
+            return JSONObject()
+                .put("status", "feature_disabled")
+                .put("feature", feature.wire)
+                .put(
+                    "message",
+                    "${feature.label} external assistant routing is turned off in Settings.",
+                )
+        }
+
+        var apiFallbackReason: String? = null
+        if (!tryNext &&
+            preferred.equals("auto", ignoreCase = true) &&
+            settings.shouldTryApiFirst(feature, userNamedAgent)
+        ) {
+            val rawShotObs = accessibility?.observe(includeImage = true)
+            val safeShotObs = rawShotObs?.let {
+                com.example.core.safety.ScreenPrivacyGuard.sanitizeObservation(it, allowSensitiveApproved = false)
+            }
+            if (safeShotObs?.privacyBlockedReason != null) {
+                return JSONObject()
+                    .put("status", "blocked_for_privacy")
+                    .put("message", "Screenshot analysis blocked for privacy: ${safeShotObs.privacyBlockedReason}")
+            }
+            val jpegBytes = safeShotObs?.jpegBytes
+                ?: com.example.service.MediaProjectionCaptureService.captureJpeg()
+            val screenSummary = safeShotObs?.elements.orEmpty()
+                .filter { !it.isKey && (it.label.isNotBlank() || it.identifier.isNotBlank()) }
+                .take(24)
+                .joinToString("\n") { el -> "[${el.index}] ${el.kind}: ${el.label.take(120)}" }
+            val apiQuestion = question.ifBlank {
+                when (feature) {
+                    com.example.core.protocol.AssistantFeature.SUMMARIZE -> "Summarize this content concisely"
+                    com.example.core.protocol.AssistantFeature.CODING -> "Inspect this code or error and explain how to fix it"
+                    com.example.core.protocol.AssistantFeature.REASONING -> "Solve or reason through what is on screen step by step"
+                    com.example.core.protocol.AssistantFeature.LANGUAGE -> "Translate or explain the text shown on screen"
+                    com.example.core.protocol.AssistantFeature.IMAGE -> "Inspect and describe this image or visual on screen"
+                    com.example.core.protocol.AssistantFeature.RESEARCH -> "Explain and research the topic shown on screen"
+                    com.example.core.protocol.AssistantFeature.ANALYZE,
+                    com.example.core.protocol.AssistantFeature.OTHER,
+                    -> "Analyze this screen and explain clearly"
+                }
+            }
+            val apiResult = com.example.core.live.AndroidExternalAssistantApiRunner(context).ask(
+                com.example.core.live.ApiAssistantRequest(
+                    feature = feature,
+                    question = apiQuestion,
+                    sourceUrl = detectedUrl,
+                    appPackage = safeShotObs?.appPackage ?: lightObs?.appPackage.orEmpty(),
+                    screenSummary = screenSummary,
+                    jpegBytes = jpegBytes,
+                    settings = settings,
+                ),
+            )
+            when (apiResult) {
+                is com.example.core.live.ApiAssistantResult.Answered -> {
+                    return JSONObject()
+                        .put("status", "answered_by_api")
+                        .put("usedApiAssistant", true)
+                        .put("agent", apiResult.providerLabel)
+                        .put("feature", feature.wire)
+                        .put("usedVision", apiResult.usedVision)
+                        .apply { if (!detectedUrl.isNullOrBlank()) put("sourceUrl", detectedUrl) }
+                        .put("answer", apiResult.answerText)
+                        .put(
+                            "message",
+                            "Answered in-app by ${apiResult.providerLabel} without leaving the screen: ${apiResult.answerText}",
+                        )
+                }
+                is com.example.core.live.ApiAssistantResult.FailedOrUnconfigured -> {
+                    apiFallbackReason = apiResult.reason
+                }
+            }
+        }
+
+        val effectivePreferred = settings.effectivePreferredApp(preferred, feature)
+        val shouldPresentChooser = !tryNext &&
+            preferred.equals("auto", ignoreCase = true) &&
+            !userNamedAgent &&
+            (
+                settings.routeFor(feature) == com.example.core.protocol.FeatureRouteMode.ASK_CHOICE ||
+                    (effectivePreferred.equals("auto", ignoreCase = true) && ytContext)
+                )
+
+        if (shouldPresentChooser) {
+            val videoTitle = if (ytContext && detectedUrl == null) {
+                com.example.core.protocol.ExternalAiBridge.extractYouTubeVideoTitle(lightObs)
+            } else {
+                null
+            }
+            val enrichedQuestion = buildString {
+                append(question.ifBlank { "Summarize this content" })
+                if (!videoTitle.isNullOrBlank() && !question.contains(videoTitle, ignoreCase = true)) {
+                    append(" — YouTube video: \"").append(videoTitle).append("\"")
+                }
+            }
+            val installed = com.example.core.protocol.ExternalAiBridge.discoverInstalled(context.packageManager)
+            val chooserState = com.example.core.protocol.ExternalAiBridge.presentChooser(
+                question = enrichedQuestion,
+                sourceUrl = detectedUrl,
+                installed = installed,
+                prioritizeYouTubeFriendly = ytContext,
+                usedScreenshot = true,
+                priorTried = emptyList(),
+            )
+            val optionsJson = JSONArray().apply {
+                chooserState.availableOptions.forEach { opt ->
+                    put(
+                        JSONObject()
+                            .put("displayName", opt.displayName)
+                            .put("targetLabel", opt.targetLabel)
+                            .put("isInstalled", opt.isInstalled)
+                            .put("alreadyTried", opt.alreadyTried)
+                    )
+                }
+            }
+            return JSONObject()
+                .put("status", "awaiting_assistant_choice")
+                .put("feature", feature.wire)
+                .apply { if (apiFallbackReason != null) put("apiFallbackReason", apiFallbackReason) }
+                .put("options", optionsJson)
+                .put("installedAgents", JSONArray(installed))
+                .apply { if (!chooserState.sourceUrl.isNullOrBlank()) put("sourceUrl", chooserState.sourceUrl) }
+                .put(
+                    "message",
+                    "Opened alternate assistant selection (${chooserState.availableOptions.joinToString(", ") { it.targetLabel }}) instead of auto-redirecting to ChatGPT."
+                )
+        }
         val outcome = ExternalAiScreenshotSharer.shareCurrentScreenForHelp(
             context = context,
             plainQuestion = question,
-            preferredAgent = preferred,
+            preferredAgent = effectivePreferred,
             explicitUrl = explicitUrl,
             tryNext = tryNext,
             excludedAgents = excluded,
         )
+        val altArr = JSONArray().apply {
+            com.example.core.protocol.ExternalAiBridge.activeHelpSession.value?.availableOptions
+                ?.filter { !it.alreadyTried }
+                ?.forEach { put(it.targetLabel) }
+        }
         return JSONObject()
             .put(
                 "status",
@@ -203,7 +359,10 @@ object AssistantToolHandlers {
                 }
             )
             .put("agent", outcome.agentName)
+            .put("feature", feature.wire)
+            .apply { if (apiFallbackReason != null) put("apiFallbackReason", apiFallbackReason) }
             .put("usedWebFallback", outcome.usedWebFallback)
+            .put("alternateOptions", altArr)
             .apply {
                 if (!outcome.sourceUrl.isNullOrBlank()) put("sourceUrl", outcome.sourceUrl)
                 if (outcome.triedAgents.isNotEmpty()) put("triedAgents", JSONArray(outcome.triedAgents))

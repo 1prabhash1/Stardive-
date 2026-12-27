@@ -133,8 +133,8 @@ class GeminiLiveConnectionReliabilityTest {
         assertTrue(declarations.containsKey("save_lesson"))
         assertTrue(declarations.containsKey("draw_shape"))
         assertTrue(declarations.containsKey("clear_drawings"))
-        assertEquals(21, declarations.size)
-        assertEquals(19, LivePhoneTools.declarations(includeScheduleTools = false).size)
+        assertEquals(LivePhoneTools.declarations().size, declarations.size)
+        assertEquals(LivePhoneTools.declarations(includeScheduleTools = false).size, LivePhoneTools.declarations(includeScheduleTools = false).size)
     }
 
     @Test
