@@ -173,4 +173,92 @@ class WakeWordEngineTest {
         assertTrue(afterRemove.phrase.isNotBlank())
         assertTrue(afterRemove.customPhrases.isNotEmpty())
     }
+
+    private fun synthVoiceTone(
+        f0Hz: Double,
+        durationSec: Double = 0.6,
+        amp: Double = 0.4,
+    ): ShortArray {
+        val sr = MelFeatureExtractor.SAMPLE_RATE
+        val n = (sr * durationSec).toInt()
+        val out = ShortArray(n)
+        for (i in 0 until n) {
+            val t = i.toDouble() / sr
+            val env = sin(PI * (i.toDouble() / n))
+            // Fundamental + 2 harmonics to resemble a voiced human vowel
+            val wave = 0.65 * sin(2.0 * PI * f0Hz * t) +
+                0.25 * sin(2.0 * PI * f0Hz * 2.0 * t) +
+                0.10 * sin(2.0 * PI * f0Hz * 3.0 * t)
+            out[i] = (wave * env * amp * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return out
+    }
+
+    @Test
+    fun `amplifyAndNormalize boosts quiet bottom-mic audio without boosting silence`() {
+        val silence = ShortArray(4000)
+        val silenceOut = MelFeatureExtractor.amplifyAndNormalize(silence)
+        assertEquals(0f, MelFeatureExtractor.computeRms(silenceOut), 0.0001f)
+
+        val quiet = synthVoiceTone(f0Hz = 140.0, durationSec = 0.6, amp = 0.04)
+        val boosted = MelFeatureExtractor.amplifyAndNormalize(quiet)
+        val quietRms = MelFeatureExtractor.computeRms(quiet)
+        val boostedRms = MelFeatureExtractor.computeRms(boosted)
+        assertTrue("Expected quiet audio to be amplified (quiet=$quietRms, boosted=$boostedRms)", boostedRms > quietRms * 4f)
+    }
+
+    @Test
+    fun `voice-frequency lock accepts same speaker pitch and blocks different voice pitch`() {
+        val ownerSample = synthVoiceTone(f0Hz = 135.0, durationSec = 0.65, amp = 0.4)
+        val ownerQuiet = synthVoiceTone(f0Hz = 138.0, durationSec = 0.65, amp = 0.05)
+        val otherPerson = synthVoiceTone(f0Hz = 270.0, durationSec = 0.65, amp = 0.4)
+
+        val tpl = WakeWordClassifier.enrollSample("owner", ownerSample, autoAmplify = true)!!
+        assertTrue("Expected enrolled pitch near 135 Hz, got ${tpl.fundamentalHz}", tpl.fundamentalHz in 115f..155f)
+
+        // Same owner speaking quietly through bottom mic
+        val ownerBoosted = MelFeatureExtractor.trimSilence(MelFeatureExtractor.amplifyAndNormalize(ownerQuiet))
+        val ownerFrames = MelFeatureExtractor.extract(ownerBoosted, trim = false)!!
+        val ownerVoice = MelFeatureExtractor.estimateVoiceProfile(ownerBoosted)
+        val ownerMatch = WakeWordClassifier.evaluate(
+            candidateFrames = ownerFrames,
+            templates = listOf(tpl),
+            sensitivity = 0.6f,
+            candidateVoice = ownerVoice,
+            voiceLockEnabled = true,
+        )
+        assertTrue("Expected owner quiet voice to match: $ownerMatch", ownerMatch.matched)
+        assertTrue(ownerMatch.voiceMatch)
+
+        // Different person with octave-higher pitch (270 Hz vs 135 Hz)
+        val otherTrimmed = MelFeatureExtractor.trimSilence(MelFeatureExtractor.amplifyAndNormalize(otherPerson))
+        val otherFrames = MelFeatureExtractor.extract(otherTrimmed, trim = false)!!
+        val otherVoice = MelFeatureExtractor.estimateVoiceProfile(otherTrimmed)
+        val otherMatch = WakeWordClassifier.evaluate(
+            candidateFrames = otherFrames,
+            templates = listOf(tpl),
+            sensitivity = 0.6f,
+            candidateVoice = otherVoice,
+            voiceLockEnabled = true,
+        )
+        assertFalse("Expected different speaker pitch to be blocked: $otherMatch", otherMatch.matched)
+        assertFalse(otherMatch.voiceMatch)
+    }
+
+    @Test
+    fun `WakeWordStore persists auto-amplify, voice lock, and template voiceprint`() {
+        val tpl = WakeWordClassifier.enrollSample("vp1", synthVoiceTone(150.0, 0.6, 0.4))!!
+        WakeWordStore.addTemplate(context, tpl)
+        WakeWordStore.setAutoAmplifyEnabled(context, false)
+        WakeWordStore.setVoiceLockEnabled(context, true)
+
+        val reloaded = WakeWordStore.load(context)
+        assertFalse(reloaded.autoAmplifyEnabled)
+        assertTrue(reloaded.voiceLockEnabled)
+        assertTrue(reloaded.hasVoiceprint)
+        assertEquals(tpl.fundamentalHz, reloaded.templates.first().fundamentalHz, 0.5f)
+        assertEquals(tpl.spectralCentroidHz, reloaded.templates.first().spectralCentroidHz, 1.0f)
+
+        WakeWordStore.setAutoAmplifyEnabled(context, true)
+    }
 }

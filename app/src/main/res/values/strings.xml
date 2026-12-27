@@ -74,4 +74,6 @@
     <string name="wake_tile_subtitle">Zero-mic trigger</string>
     <string name="wake_shortcut_short_label">Wake Stardive</string>
     <string name="wake_shortcut_long_label">Wake Stardive (No Background Mic)</string>
+    <string name="label_personalization">Personalization</string>
+    <string name="personalization_screen_title">Personalization</string>
 </resources>

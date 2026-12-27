@@ -4,6 +4,7 @@ import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.provider.Settings
@@ -16,8 +17,26 @@ import com.example.R
 import com.example.service.StardiveWakeTileService
 
 /**
+ * Reports which zero-background-microphone wake features this specific device supports.
+ */
+data class ZeroMicCapabilities(
+    val heyGoogleAvailable: Boolean,
+    val quickSettingsTileAvailable: Boolean,
+    val pinShortcutAvailable: Boolean,
+    val assistantSettingsAvailable: Boolean,
+) {
+    /** True when at least one zero-background-mic trigger is genuinely supported on this device. */
+    val isAnySupported: Boolean
+        get() = heyGoogleAvailable ||
+            quickSettingsTileAvailable ||
+            pinShortcutAvailable ||
+            assistantSettingsAvailable
+}
+
+/**
  * Helper for zero-background-microphone wake triggers:
- * - "Hey Google, open Stardive" (via App Actions shortcut / stardive://wake)
+ * - "Hey Google, open Stardive" (via Google Assistant / Gemini DSP)
+ * - Google Assistant Routine guide for custom wake words
  * - Quick Settings tile (StatusBarManager on API 33+)
  * - Pinned home-screen shortcut
  * - System Digital Assistant button (ACTION_ASSIST / ACTION_VOICE_INPUT_SETTINGS)
@@ -29,6 +48,43 @@ object ZeroMicWakeHelper {
     const val URI_HOST_WAKE = "wake"
     private const val PINNED_SHORTCUT_ID = "pinned_wake_stardive"
     private const val DYNAMIC_SHORTCUT_ID = "dynamic_wake_custom_phrase"
+
+    private val GOOGLE_ASSISTANT_PACKAGES = listOf(
+        "com.google.android.googlequicksearchbox",
+        "com.google.android.apps.googleassistant",
+        "com.google.android.apps.bard",
+    )
+
+    fun capabilities(context: Context): ZeroMicCapabilities {
+        val pm = context.packageManager
+        val heyGoogle = GOOGLE_ASSISTANT_PACKAGES.any { pkg -> isPackageInstalled(pm, pkg) }
+        val qsTile = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.getSystemService(StatusBarManager::class.java) != null
+        val pinShortcut = runCatching {
+            ShortcutManagerCompat.isRequestPinShortcutSupported(context)
+        }.getOrDefault(false)
+        val assistSettings = runCatching {
+            Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).resolveActivity(pm) != null
+        }.getOrDefault(false)
+        return ZeroMicCapabilities(
+            heyGoogleAvailable = heyGoogle,
+            quickSettingsTileAvailable = qsTile,
+            pinShortcutAvailable = pinShortcut,
+            assistantSettingsAvailable = assistSettings,
+        )
+    }
+
+    fun isZeroMicModeSupported(context: Context): Boolean = capabilities(context).isAnySupported
+
+    private fun isPackageInstalled(pm: PackageManager, pkg: String): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(pkg, 0)
+        }
+        true
+    }.getOrDefault(false)
 
     fun isZeroMicWakeIntent(intent: Intent?): Boolean {
         if (intent == null) return false
@@ -139,6 +195,16 @@ object ZeroMicWakeHelper {
         } else {
             "Your launcher didn’t allow pinning. Long-press Stardive icon instead." to true
         }
+    }
+
+    fun openGoogleAssistant(context: Context): Boolean {
+        val pm = context.packageManager
+        for (pkg in GOOGLE_ASSISTANT_PACKAGES) {
+            val launch = pm.getLaunchIntentForPackage(pkg) ?: continue
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(launch) }.isSuccess) return true
+        }
+        return openDigitalAssistantSettings(context)
     }
 
     fun openDigitalAssistantSettings(context: Context): Boolean {

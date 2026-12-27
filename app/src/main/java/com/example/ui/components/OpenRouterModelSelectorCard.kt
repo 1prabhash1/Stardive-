@@ -21,7 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -31,12 +32,15 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -46,7 +50,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -57,24 +60,32 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.actionmodels.ActionChoice
 import com.example.core.actionmodels.ActionPreset
+import com.example.core.actionmodels.OpenRouterRouting
 import com.example.core.live.GeminiModelCheckResult
 import com.example.data.ActionCatalog
 import com.example.data.CatalogModel
 import com.example.data.FetchedModelOption
 import com.example.data.FetchedModelsStore
+import com.example.ui.theme.AuroraIndigo
 import com.example.ui.theme.HorizonCyan
+import com.example.ui.theme.NeonBlue
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalCrimson
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.StarGold
 import com.example.ui.theme.StarlightMuted
 import com.example.ui.theme.StarlightWhite
+import com.example.ui.theme.SurfaceElevated
 import kotlinx.coroutines.launch
 
+private const val INITIAL_ALL_MODELS_LIMIT = 12
+
 /**
- * OpenRouter model / Action Model picker inside OpenRouter API Key setup:
- * - Mirrors GeminiModelSelectorCard layout and real per-model verification.
- * - Persists verified working models in [FetchedModelsStore] so they appear in Model Specification.
+ * Full OpenRouter Action Model configuration embedded inside OpenRouter API Key setup:
+ * - Search across all vision models and providers
+ * - Routing, Provider override, and Reasoning effort preferences
+ * - Favorites, Recommended, and All Vision Models sections with pin/unpin stars
+ * - Pricing/provider details and real per-model verification persisted to [FetchedModelsStore]
  */
 @Composable
 fun OpenRouterModelSelectorCard(
@@ -82,16 +93,22 @@ fun OpenRouterModelSelectorCard(
     currentChoice: ActionChoice,
     onSelectChoice: (ActionChoice) -> Unit,
     readActiveApiKey: () -> String?,
+    onOpenProviderPicker: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val models by catalog.models.collectAsState()
     val favorites by catalog.favorites.collectAsState()
+    val routing by catalog.routing.collectAsState()
     val loading by catalog.loading.collectAsState()
+    val providerOverrides by catalog.providerOverrides.collectAsState()
+    val effortOverrides by catalog.effortOverrides.collectAsState()
 
-    var expanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var showRoutingMenu by remember { mutableStateOf(false) }
+    var showEffortMenu by remember { mutableStateOf(false) }
+    var showAllModels by remember { mutableStateOf(false) }
     var fetchError by remember { mutableStateOf<String?>(null) }
 
     var checkingModelId by remember { mutableStateOf<String?>(null) }
@@ -103,46 +120,40 @@ fun OpenRouterModelSelectorCard(
         }
     }
 
-    val recommendedIds = remember { ActionPreset.entries.map { it.id }.toSet() }
-    val filteredModels = remember(models, searchQuery) {
+    LaunchedEffect(Unit) {
+        catalog.refresh()
+    }
+
+    val filtered = remember(models, searchQuery) {
         if (searchQuery.isBlank()) models else models.filter { it.matches(searchQuery) }
     }
-    val recommendedList = remember(filteredModels, recommendedIds) {
-        recommendedIds.map { id -> catalog.model(id) }.filter { it.matches(searchQuery) }
+    val recommendedIds = remember { ActionPreset.entries.map { it.id }.toSet() }
+    val pinnedModels = remember(filtered, favorites) {
+        filtered.filter { it.id in favorites }
     }
-    val pinnedList = remember(filteredModels, favorites) {
-        filteredModels.filter { it.id in favorites }
+    val recommended = remember(models, recommendedIds, searchQuery) {
+        recommendedIds.map { catalog.model(it) }.filter { it.matches(searchQuery) }
+    }
+    val visibleAllModels = remember(filtered, showAllModels, searchQuery) {
+        if (showAllModels || searchQuery.isNotBlank()) filtered else filtered.take(INITIAL_ALL_MODELS_LIMIT)
     }
 
-    val displayedModels = remember(expanded, filteredModels, recommendedList, pinnedList, currentChoice) {
-        if (expanded) {
-            val map = LinkedHashMap<String, CatalogModel>()
-            pinnedList.forEach { map[it.id] = it }
-            recommendedList.forEach { map[it.id] = it }
-            filteredModels.forEach { map[it.id] = it }
-            map.values.toList()
-        } else {
-            val map = LinkedHashMap<String, CatalogModel>()
-            recommendedList.take(3).forEach { map[it.id] = it }
-            pinnedList.take(3).forEach { map[it.id] = it }
-            val currentId = currentChoice.primaryId
-            if (currentId.isNotEmpty() && !map.containsKey(currentId)) {
-                map[currentId] = catalog.model(currentId)
-            }
-            map.values.toList()
-        }
-    }
+    val selectedModel = catalog.model(currentChoice.primaryId)
+    val selectedProvider = providerOverrides[currentChoice.primaryId]
+    val selectedEffort = effortOverrides[currentChoice.primaryId]
 
     fun selectAndVerify(model: CatalogModel) {
-        onSelectChoice(ActionChoice.Model(model.id))
+        onSelectChoice(ActionChoice(model.id))
         val key = readActiveApiKey()?.trim().orEmpty()
         if (key.isEmpty()) {
+            fetchError = "Enter or save an OpenRouter API key to verify models."
             checkResults[model.id] = GeminiModelCheckResult(
                 ok = false,
                 message = "Enter or save an OpenRouter API key to check this model.",
             )
             return
         }
+        fetchError = null
         checkingModelId = model.id
         checkResults.remove(model.id)
         scope.launch {
@@ -166,184 +177,155 @@ fun OpenRouterModelSelectorCard(
         }
     }
 
-    val accent = HorizonCyan
-
     Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxWidth(),
     ) {
-        NeonSectionHeader(
-            title = "Action Model (OpenRouter)",
-            accent = accent,
-        )
-
-        // Automatic Option Card
-        val autoSelected = currentChoice == ActionChoice.Automatic
-        NeonGlassCard(
-            cornerRadius = 18.dp,
-            accent = if (autoSelected) SignalEmerald else accent,
-            highlighted = autoSelected,
-            onClick = { onSelectChoice(ActionChoice.Automatic) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("openrouter_automatic_option"),
+        // Section header with model count & refresh button
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 58.dp)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = if (autoSelected) SignalEmerald else accent,
-                    modifier = Modifier.size(20.dp),
+            Column(modifier = Modifier.weight(1f)) {
+                NeonSectionHeader(
+                    title = "Action Model",
+                    accent = HorizonCyan,
                 )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Automatic Routing",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (autoSelected) FontWeight.Bold else FontWeight.SemiBold,
-                        color = StarlightWhite,
+                Text(
+                    text = "${models.size} vision models available",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StarlightMuted,
+                    modifier = Modifier.padding(start = 2.dp, top = 2.dp),
+                )
+            }
+            NeonGlassIconButton(
+                onClick = {
+                    fetchError = null
+                    scope.launch { catalog.refresh() }
+                },
+                enabled = !loading,
+                accent = HorizonCyan,
+                modifier = Modifier.testTag("refresh_catalog_button"),
+            ) {
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = HorizonCyan,
                     )
-                    Text(
-                        text = "DeepSeek V4.1 Flash, then GPT-6.1 Terra fallback",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = StarlightMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Refresh catalog",
+                        tint = StarlightWhite,
+                        modifier = Modifier.size(20.dp),
                     )
-                }
-                if (autoSelected) {
-                    NeonSelectedCheckmark(contentDescription = "Selected")
                 }
             }
         }
 
-        // Model Picker Card
-        NeonGlassCard(
-            cornerRadius = 20.dp,
-            accent = accent,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column {
-                AnimatedVisibility(
-                    visible = expanded,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically(),
-                ) {
-                    Column {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search OpenRouter vision models") },
-                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = neonTextFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                                .testTag("openrouter_model_search_input"),
+        // Search input
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search models or providers") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+            colors = neonTextFieldColors(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("openrouter_model_search_input"),
+        )
+
+        // Routing / Provider / Reasoning preferences
+        if (searchQuery.isBlank()) {
+            NeonGlassCard(
+                cornerRadius = 20.dp,
+                accent = AuroraIndigo,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column {
+                    Box {
+                        OpenRouterPreferenceRow(
+                            label = "Routing",
+                            value = routing.title,
+                            onClick = { showRoutingMenu = true },
+                            testTag = "openrouter_routing_row",
                         )
-                        NeonGlassDivider()
-                    }
-                }
-
-                displayedModels.forEachIndexed { index, model ->
-                    if (index > 0) {
-                        NeonGlassDivider(modifier = Modifier.padding(start = 52.dp))
-                    }
-                    val selected = currentChoice == ActionChoice.Model(model.id)
-                    val pinned = model.id in favorites
-                    OpenRouterModelRow(
-                        model = model,
-                        selected = selected,
-                        pinned = pinned,
-                        checking = checkingModelId == model.id,
-                        checkResult = checkResults[model.id],
-                        accent = accent,
-                        onSelect = { selectAndVerify(model) },
-                        onTogglePin = { catalog.toggleFavorite(model.id) },
-                    )
-                }
-
-                if (displayedModels.isEmpty()) {
-                    Text(
-                        text = "No matching OpenRouter models.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = StarlightMuted,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                    )
-                }
-
-                NeonGlassDivider()
-
-                // View more / fetch from API key
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .clickable(enabled = !loading) {
-                            if (!expanded) {
-                                val key = readActiveApiKey()?.trim().orEmpty()
-                                if (key.isEmpty()) {
-                                    fetchError = "Enter or save an OpenRouter API key first to fetch models."
-                                } else {
-                                    fetchError = null
-                                    scope.launch { catalog.refresh() }
-                                }
-                                expanded = true
-                            } else {
-                                expanded = false
+                        DropdownMenu(
+                            expanded = showRoutingMenu,
+                            onDismissRequest = { showRoutingMenu = false },
+                            containerColor = SurfaceElevated,
+                        ) {
+                            OpenRouterRouting.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = option.title,
+                                            color = if (option == routing) HorizonCyan else StarlightWhite,
+                                        )
+                                    },
+                                    trailingIcon = if (option == routing) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = HorizonCyan,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        catalog.setRouting(option)
+                                        showRoutingMenu = false
+                                    },
+                                )
                             }
                         }
-                        .padding(horizontal = 16.dp)
-                        .testTag("openrouter_models_view_more_button"),
-                ) {
-                    if (loading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = accent,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Fetching models from OpenRouter…",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = accent,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (expanded) "Show less" else "View more (${models.size} available models)",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accent,
-                        )
-                        if (expanded) {
-                            Spacer(Modifier.width(4.dp))
-                            IconButton(
-                                onClick = { scope.launch { catalog.refresh() } },
-                                modifier = Modifier.testTag("openrouter_models_refresh_button"),
+                    }
+                    NeonGlassDivider()
+                    OpenRouterPreferenceRow(
+                        label = "Provider",
+                        value = selectedProvider ?: "Use routing preference",
+                        onClick = onOpenProviderPicker,
+                        testTag = "openrouter_provider_row",
+                    )
+                    if (selectedModel.efforts.isNotEmpty()) {
+                        NeonGlassDivider()
+                        Box {
+                            OpenRouterPreferenceRow(
+                                label = "Reasoning",
+                                value = selectedEffort?.replaceFirstChar { it.uppercase() } ?: "Model default",
+                                onClick = { showEffortMenu = true },
+                                testTag = "openrouter_reasoning_row",
+                            )
+                            DropdownMenu(
+                                expanded = showEffortMenu,
+                                onDismissRequest = { showEffortMenu = false },
+                                containerColor = SurfaceElevated,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh models",
-                                    tint = StarlightMuted,
-                                    modifier = Modifier.size(18.dp),
+                                DropdownMenuItem(
+                                    text = { Text("Model default", color = StarlightWhite) },
+                                    onClick = {
+                                        catalog.setEffort(null, currentChoice)
+                                        showEffortMenu = false
+                                    },
                                 )
+                                selectedModel.efforts.forEach { effort ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (effort == "none") "Off" else effort.replaceFirstChar { it.uppercase() },
+                                                color = if (effort == selectedEffort) HorizonCyan else StarlightWhite,
+                                            )
+                                        },
+                                        onClick = {
+                                            catalog.setEffort(effort, currentChoice)
+                                            showEffortMenu = false
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -377,17 +359,175 @@ fun OpenRouterModelSelectorCard(
             }
         }
 
+        // Favorites
+        if (pinnedModels.isNotEmpty()) {
+            NeonSectionHeader(
+                title = "Favorites",
+                accent = StarGold,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                pinnedModels.forEach { model ->
+                    OpenRouterModelRowCard(
+                        model = model,
+                        selected = currentChoice.id == model.id,
+                        pinned = true,
+                        checking = checkingModelId == model.id,
+                        checkResult = checkResults[model.id],
+                        accent = StarGold,
+                        onSelect = { selectAndVerify(model) },
+                        onTogglePin = { catalog.toggleFavorite(model.id) },
+                    )
+                }
+            }
+        }
+
+        // Recommended
+        if (recommended.isNotEmpty()) {
+            NeonSectionHeader(
+                title = "Recommended",
+                accent = HorizonCyan,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                recommended.forEach { model ->
+                    OpenRouterModelRowCard(
+                        model = model,
+                        selected = currentChoice.id == model.id,
+                        pinned = model.id in favorites,
+                        checking = checkingModelId == model.id,
+                        checkResult = checkResults[model.id],
+                        accent = HorizonCyan,
+                        onSelect = { selectAndVerify(model) },
+                        onTogglePin = { catalog.toggleFavorite(model.id) },
+                    )
+                }
+            }
+        }
+
+        // All Vision Models
+        NeonSectionHeader(
+            title = "All Vision Models (${filtered.size})",
+            accent = NeonBlue,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        if (filtered.isEmpty()) {
+            NeonGlassCard(
+                cornerRadius = 18.dp,
+                accent = NeonBlue,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "No matching OpenRouter models.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StarlightMuted,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                visibleAllModels.forEach { model ->
+                    OpenRouterModelRowCard(
+                        model = model,
+                        selected = currentChoice.id == model.id,
+                        pinned = model.id in favorites,
+                        checking = checkingModelId == model.id,
+                        checkResult = checkResults[model.id],
+                        accent = NeonBlue,
+                        onSelect = { selectAndVerify(model) },
+                        onTogglePin = { catalog.toggleFavorite(model.id) },
+                    )
+                }
+                if (searchQuery.isBlank() && filtered.size > INITIAL_ALL_MODELS_LIMIT) {
+                    NeonGlassCard(
+                        cornerRadius = 16.dp,
+                        accent = HorizonCyan,
+                        onClick = { showAllModels = !showAllModels },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("openrouter_models_view_more_button"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .padding(horizontal = 16.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (showAllModels) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = HorizonCyan,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (showAllModels) {
+                                    "Show fewer models"
+                                } else {
+                                    "Show all (${filtered.size} models)"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = HorizonCyan,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         Text(
-            text = "Tap any model to select it and verify it works with your OpenRouter API key.",
+            text = "Tap any model to select it and verify it works with your OpenRouter API key. Verified models also appear in Model Specification.",
             style = MaterialTheme.typography.bodySmall,
             color = StarlightMuted,
-            modifier = Modifier.padding(horizontal = 6.dp),
+            modifier = Modifier.padding(horizontal = 4.dp),
         )
     }
 }
 
 @Composable
-private fun OpenRouterModelRow(
+private fun OpenRouterPreferenceRow(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag(testTag),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = StarlightWhite,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            color = HorizonCyan,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = StarlightMuted,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun OpenRouterModelRowCard(
     model: CatalogModel,
     selected: Boolean,
     pinned: Boolean,
@@ -397,113 +537,146 @@ private fun OpenRouterModelRow(
     onSelect: () -> Unit,
     onTogglePin: () -> Unit,
 ) {
+    val cardAccent by animateColorAsState(
+        targetValue = if (selected) SignalEmerald else accent,
+        animationSpec = tween(200),
+        label = "openrouter_card_accent",
+    )
     val rowBg by animateColorAsState(
-        targetValue = if (selected) accent.copy(alpha = 0.11f) else Color.Transparent,
+        targetValue = if (selected) SignalEmerald.copy(alpha = 0.06f) else Color.Transparent,
         animationSpec = tween(180),
-        label = "openrouter_model_row_bg",
+        label = "openrouter_row_bg",
     )
 
-    Column(
+    NeonGlassCard(
+        cornerRadius = 18.dp,
+        accent = cardAccent,
+        secondaryAccent = if (selected) HorizonCyan else AuroraIndigo,
+        highlighted = selected,
+        onClick = onSelect,
         modifier = Modifier
             .fillMaxWidth()
-            .background(rowBg)
-            .clickable(onClick = onSelect)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag("openrouter_model_row_${model.id.replace('/', '_')}")
+            .testTag("openrouter_model_row_${model.id.replace('/', '_')}"),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = model.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    color = StarlightWhite,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = model.id,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    color = StarlightMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            when {
-                checking -> {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = accent,
-                    )
-                }
-                selected && checkResult?.ok == true -> {
-                    NeonSelectedCheckmark(contentDescription = "Working")
-                }
-                checkResult?.ok == false -> {
-                    Icon(
-                        imageVector = Icons.Rounded.WarningAmber,
-                        contentDescription = "Not working",
-                        tint = SignalCrimson,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                selected -> {
-                    NeonSelectedCheckmark(contentDescription = "Selected")
-                }
-            }
-            IconButton(onClick = onTogglePin) {
-                Icon(
-                    imageVector = if (pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                    contentDescription = if (pinned) "Unpin" else "Pin",
-                    tint = if (pinned) StarGold else StarlightMuted,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
-
-        AnimatedVisibility(
-            visible = checking || checkResult != null,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(rowBg)
+                .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp),
             ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = model.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                        color = StarlightWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${model.provider}  ·  ${model.inputPrice} in / ${model.outputPrice} out",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StarlightMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = model.id,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = StarlightMuted.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
                 when {
                     checking -> {
-                        Text(
-                            text = "Testing model response…",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accent,
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = HorizonCyan,
                         )
                     }
-                    checkResult?.ok == true -> {
+                    selected && checkResult?.ok == true -> {
+                        NeonSelectedCheckmark(
+                            contentDescription = "Working",
+                            modifier = Modifier.padding(end = 2.dp),
+                        )
+                    }
+                    checkResult?.ok == false -> {
                         Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = SignalEmerald,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = checkResult.message,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SignalEmerald,
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = "Not working",
+                            tint = SignalCrimson,
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .size(20.dp),
                         )
                     }
-                    checkResult != null -> {
-                        Text(
-                            text = checkResult.message,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SignalCrimson,
+                    selected -> {
+                        NeonSelectedCheckmark(
+                            contentDescription = "Selected",
+                            modifier = Modifier.padding(end = 2.dp),
                         )
+                    }
+                }
+                IconButton(onClick = onTogglePin) {
+                    Icon(
+                        imageVector = if (pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                        contentDescription = if (pinned) "Unpin ${model.name}" else "Pin ${model.name}",
+                        tint = if (pinned) StarGold else StarlightMuted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = checking || checkResult != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 6.dp, end = 12.dp),
+                ) {
+                    when {
+                        checking -> {
+                            Text(
+                                text = "Testing model response…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HorizonCyan,
+                            )
+                        }
+                        checkResult?.ok == true -> {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = SignalEmerald,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = checkResult.message,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SignalEmerald,
+                            )
+                        }
+                        checkResult != null -> {
+                            Text(
+                                text = checkResult.message,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SignalCrimson,
+                            )
+                        }
                     }
                 }
             }

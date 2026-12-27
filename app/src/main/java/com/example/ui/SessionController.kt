@@ -73,6 +73,9 @@ import com.example.data.CustomProviderStore
 import com.example.data.CustomProviderTestResult
 import com.example.data.FetchedModelOption
 import com.example.data.FetchedModelsStore
+import com.example.core.personalization.PersonalCategory
+import com.example.core.personalization.PersonalInfoItem
+import com.example.core.personalization.PersonalizationStore
 import com.example.core.wakeword.WakeTriggerMode
 import com.example.core.wakeword.WakeWordStore
 import com.example.core.wakeword.ZeroMicWakeHelper
@@ -145,7 +148,7 @@ data class SessionUiState(
     val liveBackendTokenSaved: Boolean = false,
     val customProviderConfig: CustomProviderConfig = CustomProviderConfig(),
     val customProviderKeySaved: Boolean = false,
-    val actionChoice: ActionChoice = ActionChoice.Automatic,
+    val actionChoice: ActionChoice = ActionChoice.DEFAULT,
     val voiceChoice: VoiceChoice = VoiceChoice.Automatic,
     val skipActionCountdowns: Boolean = false,
     val recentTaps: List<String> = emptyList(),
@@ -177,6 +180,12 @@ data class SessionUiState(
     val wakeWordListening: Boolean = false,
     val wakeTriggerMode: WakeTriggerMode = WakeTriggerMode.OFFLINE_MIC,
     val autoStartOnExternalWake: Boolean = true,
+    val zeroMicModeSupported: Boolean = false,
+    val wakeWordWaitingForShake: Boolean = false,
+    val wakeWordBurstListening: Boolean = false,
+    val wakeWordLastError: String? = null,
+    val personalizationEnabled: Boolean = false,
+    val personalizationCount: Int = 0,
 ) {
     val isRunning: Boolean get() = lifecycle == SessionLifecycle.RUNNING
     val isStarting: Boolean get() = lifecycle == SessionLifecycle.STARTING
@@ -270,6 +279,11 @@ class SessionController(application: Application) : AndroidViewModel(application
             wakeWordListening = WakeWordService.isListening.value,
             wakeTriggerMode = WakeWordStore.current(appContext).triggerMode,
             autoStartOnExternalWake = WakeWordStore.current(appContext).autoStartOnExternalWake,
+            zeroMicModeSupported = ZeroMicWakeHelper.isZeroMicModeSupported(appContext),
+            wakeWordWaitingForShake = WakeWordService.isWaitingForShake.value,
+            wakeWordBurstListening = WakeWordService.isBurstListening.value,
+            personalizationEnabled = PersonalizationStore.load(appContext).enabled,
+            personalizationCount = PersonalizationStore.current(appContext).items.size,
         )
     )
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
@@ -416,6 +430,31 @@ class SessionController(application: Application) : AndroidViewModel(application
                 _uiState.update { it.copy(wakeWordListening = listening) }
             }
         }
+        viewModelScope.launch {
+            WakeWordService.isWaitingForShake.collect { waiting ->
+                _uiState.update { it.copy(wakeWordWaitingForShake = waiting) }
+            }
+        }
+        viewModelScope.launch {
+            WakeWordService.isBurstListening.collect { burst ->
+                _uiState.update { it.copy(wakeWordBurstListening = burst) }
+            }
+        }
+        viewModelScope.launch {
+            WakeWordService.lastError.collect { err ->
+                _uiState.update { it.copy(wakeWordLastError = err) }
+            }
+        }
+        viewModelScope.launch {
+            PersonalizationStore.state.collect { cfg ->
+                _uiState.update {
+                    it.copy(
+                        personalizationEnabled = cfg.enabled,
+                        personalizationCount = cfg.items.size,
+                    )
+                }
+            }
+        }
         val initialWake = WakeWordStore.current(appContext)
         ZeroMicWakeHelper.syncDynamicWakeShortcut(appContext, initialWake.phrase)
         if (initialWake.usesBackgroundMic && hasMicPermission()) {
@@ -453,6 +492,10 @@ class SessionController(application: Application) : AndroidViewModel(application
         }
         if (Settings.canDrawOverlays(appContext)) {
             StardiveSessionService.ensureOverlayAttached(appContext)
+        }
+        val wakeCfg = WakeWordStore.current(appContext)
+        if (wakeCfg.usesBackgroundMic && _uiState.value.canConfigure && hasMicPermission() && !WakeWordService.isListening.value) {
+            WakeWordService.start(appContext)
         }
     }
 
@@ -552,7 +595,14 @@ class SessionController(application: Application) : AndroidViewModel(application
     }
 
     fun setWakeTriggerMode(mode: WakeTriggerMode) {
-        val updated = WakeWordStore.setTriggerMode(appContext, mode)
+        val resolvedMode = if (mode == WakeTriggerMode.NO_MIC_TRIGGERS &&
+            !ZeroMicWakeHelper.isZeroMicModeSupported(appContext)
+        ) {
+            WakeTriggerMode.OFFLINE_MIC
+        } else {
+            mode
+        }
+        val updated = WakeWordStore.setTriggerMode(appContext, resolvedMode)
         if (updated.usesBackgroundMic && _uiState.value.canConfigure && hasMicPermission()) {
             WakeWordService.start(appContext)
         } else {
@@ -564,7 +614,53 @@ class SessionController(application: Application) : AndroidViewModel(application
         WakeWordStore.setAutoStartOnExternalWake(appContext, autoStart)
     }
 
+    fun setAutoAmplifyEnabled(enabled: Boolean) {
+        WakeWordStore.setAutoAmplifyEnabled(appContext, enabled)
+    }
+
+    fun setVoiceLockEnabled(enabled: Boolean) {
+        WakeWordStore.setVoiceLockEnabled(appContext, enabled)
+    }
+
+    fun setShakeToListenEnabled(enabled: Boolean) {
+        val updated = WakeWordStore.setShakeToListenEnabled(appContext, enabled)
+        if (updated.usesBackgroundMic && _uiState.value.canConfigure && hasMicPermission()) {
+            WakeWordService.refresh(appContext)
+        }
+    }
+
+    fun setShakeListenSeconds(seconds: Int) {
+        WakeWordStore.setShakeListenSeconds(appContext, seconds)
+    }
+
+    fun setShakeSensitivity(sensitivity: Float) {
+        WakeWordStore.setShakeSensitivity(appContext, sensitivity)
+    }
+
+    fun setPersonalizationEnabled(enabled: Boolean) {
+        PersonalizationStore.setEnabled(appContext, enabled)
+    }
+
+    fun addPersonalInfo(label: String, value: String, category: PersonalCategory) {
+        PersonalizationStore.addItem(appContext, label, value, category)
+    }
+
+    fun updatePersonalInfo(id: String, label: String, value: String, category: PersonalCategory) {
+        PersonalizationStore.updateItem(appContext, id, label, value, category)
+    }
+
+    fun deletePersonalInfo(id: String) {
+        PersonalizationStore.deleteItem(appContext, id)
+    }
+
+    fun clearPersonalInfo() {
+        PersonalizationStore.clearAll(appContext)
+    }
+
     fun setWakeWordEnabled(enabled: Boolean) {
+        if (enabled && WakeWordStore.current(appContext).triggerMode == WakeTriggerMode.NO_MIC_TRIGGERS) {
+            WakeWordStore.setTriggerMode(appContext, WakeTriggerMode.OFFLINE_MIC)
+        }
         val updated = WakeWordStore.setEnabled(appContext, enabled)
         if (updated.usesBackgroundMic && _uiState.value.canConfigure && hasMicPermission()) {
             WakeWordService.start(appContext)
@@ -1485,6 +1581,9 @@ class SessionController(application: Application) : AndroidViewModel(application
                     model = GeminiModelCatalog.normalizeResourceId(state.geminiLiveModel),
                     systemInstruction = LivePhoneTools.systemInstruction(
                         neuralGuidance = stepLearningEngine.buildPromptGuidance(null),
+                        personalizationGuidance = PersonalizationStore.buildPromptGuidance(
+                            PersonalizationStore.current(appContext),
+                        ),
                     ),
                     tools = LivePhoneTools.declarations(),
                 )
@@ -1662,6 +1761,9 @@ class SessionController(application: Application) : AndroidViewModel(application
             stepLearner = stepLearningEngine,
             externalAssistantSettingsProvider = { ExternalAssistantPrefs.current(appContext) },
             onAskApiAssistant = { req -> apiAssistantRunner.ask(req) },
+            personalizationGuidanceProvider = {
+                PersonalizationStore.buildPromptGuidance(PersonalizationStore.current(appContext))
+            },
         )
         customRunner = runner
         activeRecognizer = recognizer
@@ -1771,28 +1873,13 @@ class SessionController(application: Application) : AndroidViewModel(application
     }
 
     private fun buildActionModel(choice: ActionChoice, apiKey: String): ActionModel {
-        return when (choice) {
-            ActionChoice.Automatic -> {
-                val primary = ChatCompletionsActionModel.openRouterModel(
-                    id = ActionPreset.DEEP_SEEK.id,
-                    apiKey = apiKey,
-                )
-                val fallback = ChatCompletionsActionModel.openRouterModel(
-                    id = ActionPreset.TERRA.id,
-                    apiKey = apiKey,
-                )
-                FallbackActionModel(primary, fallback)
-            }
-            is ActionChoice.Model -> {
-                ChatCompletionsActionModel.openRouterModel(
-                    id = choice.id,
-                    apiKey = apiKey,
-                    routing = catalog.routing.value,
-                    effort = catalog.effort(choice),
-                    providerTag = catalog.provider(choice),
-                )
-            }
-        }
+        return ChatCompletionsActionModel.openRouterModel(
+            id = choice.id,
+            apiKey = apiKey,
+            routing = catalog.routing.value,
+            effort = catalog.effort(choice),
+            providerTag = catalog.provider(choice),
+        )
     }
 
     private fun buildSpeechRecognizer(choice: VoiceChoice, openRouterKey: String): SpeechRecognizing? {

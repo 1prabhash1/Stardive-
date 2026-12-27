@@ -40,11 +40,11 @@ import com.example.service.MediaProjectionCaptureService
 import com.example.service.WakeWordService
 import com.example.service.tasks.TaskNotificationHelper
 import com.example.ui.SessionController
-import com.example.ui.screens.ActionModelPickerScreen
 import com.example.ui.screens.CustomProviderScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.KeyEditorScreen
 import com.example.ui.screens.LearningScreen
+import com.example.ui.screens.PersonalizationScreen
 import com.example.ui.screens.ProviderPickerScreen
 import com.example.ui.screens.RecentTapsScreen
 import com.example.ui.screens.SettingsScreen
@@ -74,10 +74,18 @@ class MainActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 val state by session.uiState.collectAsStateWithLifecycle()
 
+                var pendingEnableWakeWordAfterPermission by rememberSaveable { mutableStateOf(false) }
+
                 val permissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestMultiplePermissions(),
-                ) {
+                ) { results ->
                     session.refreshEnvironmentState()
+                    if (pendingEnableWakeWordAfterPermission) {
+                        pendingEnableWakeWordAfterPermission = false
+                        if (results[Manifest.permission.RECORD_AUDIO] == true) {
+                            session.setWakeWordEnabled(true)
+                        }
+                    }
                 }
 
                 var pendingBurstConsent by rememberSaveable { mutableStateOf(false) }
@@ -193,7 +201,6 @@ class MainActivity : ComponentActivity() {
                             onConfirmRiskDecision = { approved -> session.confirmPendingAction(approved) },
                             onCancelConfirm = { session.cancelActiveAction() },
                             onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
-                            onOpenActionPicker = { navController.navigate(ROUTE_ACTION_MODELS) },
                             onSelectVoice = { session.setVoiceChoice(it) },
                             onRequestMicPermission = requestPermissions,
                             onOpenAccessibilitySettings = { openAccessibilitySettings() },
@@ -247,7 +254,6 @@ class MainActivity : ComponentActivity() {
                             onOpenKeyEditor = { provider ->
                                 navController.navigate("key_editor/${provider.name}")
                             },
-                            onOpenActionPicker = { navController.navigate(ROUTE_ACTION_MODELS) },
                             onSelectVoice = { session.setVoiceChoice(it) },
                             onSetSkipCountdowns = { session.setSkipActionCountdowns(it) },
                             onOpenRecentTaps = { navController.navigate(ROUTE_RECENT_TAPS) },
@@ -260,6 +266,16 @@ class MainActivity : ComponentActivity() {
                             onRequestMicPermission = requestPermissions,
                             onOpenCustomProvider = { navController.navigate(ROUTE_CUSTOM_PROVIDER) },
                             onOpenWakeWord = { navController.navigate(ROUTE_WAKE_WORD) },
+                            onToggleWakeWord = { enabled ->
+                                if (enabled && !state.micPermissionGranted) {
+                                    pendingEnableWakeWordAfterPermission = true
+                                    requestPermissions()
+                                } else {
+                                    session.setWakeWordEnabled(enabled)
+                                }
+                            },
+                            onOpenPersonalization = { navController.navigate(ROUTE_PERSONALIZATION) },
+                            onTogglePersonalization = { session.setPersonalizationEnabled(it) },
                             onSelectAppAssistant = { session.setPreferredAppAssistant(it) },
                             onSetSpecificationEnabled = { session.setSpecificationEnabled(it) },
                             onSetAssistantFeatureNotNeeded = { feature, notNeeded ->
@@ -306,16 +322,7 @@ class MainActivity : ComponentActivity() {
                             catalog = session.catalog,
                             currentActionChoice = state.actionChoice,
                             onSelectActionChoice = { session.setActionChoice(it) },
-                        )
-                    }
-
-                    composable(ROUTE_ACTION_MODELS) {
-                        ActionModelPickerScreen(
-                            catalog = session.catalog,
-                            currentChoice = state.actionChoice,
-                            onSelectChoice = { session.setActionChoice(it) },
                             onOpenProviderPicker = { navController.navigate(ROUTE_PROVIDERS) },
-                            onBack = { navController.popBackStack() },
                         )
                     }
 
@@ -371,6 +378,24 @@ class MainActivity : ComponentActivity() {
                             onAddCustomPhrase = { session.addCustomWakePhrase(it) },
                             onRemoveCustomPhrase = { session.removeCustomWakePhrase(it) },
                             onSetSensitivity = { session.setWakeWordSensitivity(it) },
+                            onSetAutoAmplifyEnabled = { session.setAutoAmplifyEnabled(it) },
+                            onSetVoiceLockEnabled = { session.setVoiceLockEnabled(it) },
+                            onSetShakeToListenEnabled = { session.setShakeToListenEnabled(it) },
+                            onSetShakeListenSeconds = { session.setShakeListenSeconds(it) },
+                            onSetShakeSensitivity = { session.setShakeSensitivity(it) },
+                        )
+                    }
+
+                    composable(ROUTE_PERSONALIZATION) {
+                        PersonalizationScreen(
+                            onBack = { navController.popBackStack() },
+                            onSetEnabled = { session.setPersonalizationEnabled(it) },
+                            onAddItem = { label, value, cat -> session.addPersonalInfo(label, value, cat) },
+                            onUpdateItem = { id, label, value, cat ->
+                                session.updatePersonalInfo(id, label, value, cat)
+                            },
+                            onDeleteItem = { id -> session.deletePersonalInfo(id) },
+                            onClearAll = { session.clearPersonalInfo() },
                         )
                     }
                 }
@@ -430,11 +455,11 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_HOME = "home"
         const val ROUTE_TASKS = "tasks"
         const val ROUTE_SETTINGS = "settings"
-        const val ROUTE_ACTION_MODELS = "action_models"
         const val ROUTE_PROVIDERS = "providers"
         const val ROUTE_RECENT_TAPS = "recent_taps"
         const val ROUTE_LEARNING = "learning"
         const val ROUTE_CUSTOM_PROVIDER = "custom_provider"
         const val ROUTE_WAKE_WORD = "wake_word"
+        const val ROUTE_PERSONALIZATION = "personalization"
     }
 }

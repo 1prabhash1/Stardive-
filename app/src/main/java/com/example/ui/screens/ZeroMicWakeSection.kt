@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.wakeword.WakeTriggerMode
+import com.example.core.wakeword.ZeroMicCapabilities
 import com.example.core.wakeword.ZeroMicWakeHelper
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonGlassDivider
@@ -86,7 +87,7 @@ internal fun WakeModeSelectorCard(
                 ModeOptionRow(
                     icon = Icons.Rounded.RecordVoiceOver,
                     title = "On-Device Custom Phrase",
-                    subtitle = "Low-power offline foreground listener for your own custom words.",
+                    subtitle = "Low-power offline listener locked to your own voice & words.",
                     selected = selectedMode == WakeTriggerMode.OFFLINE_MIC,
                     accent = HorizonCyan,
                     onClick = { onSelectMode(WakeTriggerMode.OFFLINE_MIC) },
@@ -164,6 +165,7 @@ private fun ModeOptionRow(
 @Composable
 internal fun ZeroMicWakeSection(
     activePhrase: String,
+    capabilities: ZeroMicCapabilities,
     autoStartOnExternalWake: Boolean,
     onSetAutoStartOnExternalWake: (Boolean) -> Unit,
 ) {
@@ -214,133 +216,182 @@ internal fun ZeroMicWakeSection(
             }
         }
 
-        // Hey Google handoff card
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            NeonSectionHeader(title = "Hey Google Handoff", accent = AuroraIndigo)
-            NeonGlassCard(cornerRadius = 20.dp, accent = AuroraIndigo) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(16.dp),
-                ) {
-                    Text(
-                        text = "Let Google’s hardware DSP listen instead of Stardive’s microphone. Your custom phrase is synced as an App Shortcut so you can say:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = StarlightMuted,
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PhraseChip(text = "“Hey Google, $activePhrase”")
-                        PhraseChip(text = "“Hey Google, open Stardive”")
-                    }
-                    NeonGlassDivider()
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .clickable { onSetAutoStartOnExternalWake(!autoStartOnExternalWake) },
+        // Hey Google handoff card (only when Google Assistant / Gemini is installed on this device)
+        if (capabilities.heyGoogleAvailable) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                NeonSectionHeader(title = "Hey Google Handoff", accent = AuroraIndigo)
+                NeonGlassCard(cornerRadius = 20.dp, accent = AuroraIndigo) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(16.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Auto-start AI on wake launch",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = StarlightWhite,
-                            )
-                            Text(
-                                text = if (autoStartOnExternalWake) {
-                                    "Starts the session right when woken."
+                        Text(
+                            text = "Direct command that opens Stardive right away:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StarlightMuted,
+                        )
+                        PhraseChip(text = "“Hey Google, open Stardive”")
+
+                        NeonGlassDivider()
+                        Text(
+                            text = "Want to use “$activePhrase” instead?",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = StarlightWhite,
+                        )
+                        Text(
+                            text = "Saying “Hey Google, $activePhrase” by itself searches Google because Assistant only matches app names directly. To trigger Stardive with your custom word:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StarlightMuted,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PhraseChip(text = "1. Open Google Assistant → Routines → + New")
+                            PhraseChip(text = "2. Starter: “$activePhrase” → Action: Open Stardive")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val ok = ZeroMicWakeHelper.openGoogleAssistant(context)
+                                feedbackMessage = if (ok) {
+                                    "Create a Routine: Starter “$activePhrase” → Action “Open Stardive”."
                                 } else {
-                                    "Opens Home quietly (no mic until you tap Talk or type)."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StarlightMuted,
+                                    "Couldn’t open Google Assistant on this device."
+                                }
+                                feedbackIsError = !ok
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AuroraIndigo),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("wake_open_google_assistant_button"),
+                        ) {
+                            Text("Open Google Assistant / Gemini", maxLines = 1)
+                        }
+
+                        NeonGlassDivider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clickable { onSetAutoStartOnExternalWake(!autoStartOnExternalWake) },
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Auto-start AI on wake launch",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = StarlightWhite,
+                                )
+                                Text(
+                                    text = if (autoStartOnExternalWake) {
+                                        "Starts the session right when woken."
+                                    } else {
+                                        "Opens Home quietly (no mic until you tap Talk or type)."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StarlightMuted,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            StardiveSliderSwitch(
+                                checked = autoStartOnExternalWake,
+                                onCheckedChange = onSetAutoStartOnExternalWake,
+                                checkedAccent = SignalEmerald,
+                                modifier = Modifier.testTag("wake_zero_mic_autostart_switch"),
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        StardiveSliderSwitch(
-                            checked = autoStartOnExternalWake,
-                            onCheckedChange = onSetAutoStartOnExternalWake,
-                            checkedAccent = SignalEmerald,
-                            modifier = Modifier.testTag("wake_zero_mic_autostart_switch"),
-                        )
                     }
                 }
             }
         }
 
-        // Instant zero-mic triggers
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            NeonSectionHeader(title = "Instant Zero-Mic Triggers", accent = NeonBlue)
-            NeonGlassCard(cornerRadius = 20.dp, accent = NeonBlue) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.padding(14.dp),
-                ) {
-                    TriggerActionRow(
-                        icon = Icons.Rounded.DashboardCustomize,
-                        title = "Quick Settings Tile",
-                        subtitle = "Swipe down from any app or lock screen to wake Stardive.",
-                        buttonLabel = "Add Tile",
-                        accent = HorizonCyan,
-                        onClick = {
-                            ZeroMicWakeHelper.requestAddQuickSettingsTile(context) { msg, isErr ->
-                                feedbackMessage = msg
-                                feedbackIsError = isErr
-                            }
-                        },
-                        testTag = "wake_add_qs_tile_button",
-                    )
-                    NeonGlassDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    TriggerActionRow(
-                        icon = Icons.Rounded.AddToHomeScreen,
-                        title = "Home Screen Shortcut",
-                        subtitle = "One-tap icon to wake Stardive with zero background listening.",
-                        buttonLabel = "Pin",
-                        accent = NeonBlue,
-                        onClick = {
-                            val (msg, isErr) = ZeroMicWakeHelper.pinHomeScreenShortcut(context, activePhrase)
-                            feedbackMessage = msg
-                            feedbackIsError = isErr
-                        },
-                        testTag = "wake_pin_shortcut_button",
-                    )
-                    NeonGlassDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    TriggerActionRow(
-                        icon = Icons.Rounded.PowerSettingsNew,
-                        title = "Power Button / Assistant",
-                        subtitle = "Set Stardive as your default digital assistant gesture.",
-                        buttonLabel = "Settings",
-                        accent = AuroraIndigo,
-                        onClick = {
-                            val ok = ZeroMicWakeHelper.openDigitalAssistantSettings(context)
-                            feedbackMessage = if (ok) {
-                                "Select Stardive under Digital assistant app if desired."
-                            } else {
-                                "Open Android Settings → Apps → Default apps → Digital assistant."
-                            }
-                            feedbackIsError = !ok
-                        },
-                        testTag = "wake_open_assistant_settings_button",
-                    )
+        // Instant zero-mic triggers — show only what this device actually supports
+        val hasAnyInstantTrigger = capabilities.quickSettingsTileAvailable ||
+            capabilities.pinShortcutAvailable ||
+            capabilities.assistantSettingsAvailable
+        if (hasAnyInstantTrigger) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                NeonSectionHeader(title = "Instant Zero-Mic Triggers", accent = NeonBlue)
+                NeonGlassCard(cornerRadius = 20.dp, accent = NeonBlue) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(14.dp),
+                    ) {
+                        var shownAny = false
+                        if (capabilities.quickSettingsTileAvailable) {
+                            shownAny = true
+                            TriggerActionRow(
+                                icon = Icons.Rounded.DashboardCustomize,
+                                title = "Quick Settings Tile",
+                                subtitle = "Swipe down from any app or lock screen to wake Stardive.",
+                                buttonLabel = "Add Tile",
+                                accent = HorizonCyan,
+                                onClick = {
+                                    ZeroMicWakeHelper.requestAddQuickSettingsTile(context) { msg, isErr ->
+                                        feedbackMessage = msg
+                                        feedbackIsError = isErr
+                                    }
+                                },
+                                testTag = "wake_add_qs_tile_button",
+                            )
+                        }
+                        if (capabilities.pinShortcutAvailable) {
+                            if (shownAny) NeonGlassDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            shownAny = true
+                            TriggerActionRow(
+                                icon = Icons.Rounded.AddToHomeScreen,
+                                title = "Home Screen Shortcut",
+                                subtitle = "One-tap icon to wake Stardive with zero background listening.",
+                                buttonLabel = "Pin",
+                                accent = NeonBlue,
+                                onClick = {
+                                    val (msg, isErr) = ZeroMicWakeHelper.pinHomeScreenShortcut(context, activePhrase)
+                                    feedbackMessage = msg
+                                    feedbackIsError = isErr
+                                },
+                                testTag = "wake_pin_shortcut_button",
+                            )
+                        }
+                        if (capabilities.assistantSettingsAvailable) {
+                            if (shownAny) NeonGlassDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            TriggerActionRow(
+                                icon = Icons.Rounded.PowerSettingsNew,
+                                title = "Power Button / Assistant",
+                                subtitle = "Set Stardive as your default digital assistant gesture.",
+                                buttonLabel = "Settings",
+                                accent = AuroraIndigo,
+                                onClick = {
+                                    val ok = ZeroMicWakeHelper.openDigitalAssistantSettings(context)
+                                    feedbackMessage = if (ok) {
+                                        "Select Stardive under Digital assistant app if desired."
+                                    } else {
+                                        "Open Android Settings → Apps → Default apps → Digital assistant."
+                                    }
+                                    feedbackIsError = !ok
+                                },
+                                testTag = "wake_open_assistant_settings_button",
+                            )
+                        }
 
-                    AnimatedVisibility(visible = feedbackMessage != null) {
-                        feedbackMessage?.let { msg ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(top = 10.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (feedbackIsError) Icons.Rounded.WarningAmber else Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = if (feedbackIsError) SignalAmber else SignalEmerald,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = msg,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (feedbackIsError) SignalAmber else SignalEmerald,
-                                )
+                        AnimatedVisibility(visible = feedbackMessage != null) {
+                            feedbackMessage?.let { msg ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(top = 10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (feedbackIsError) Icons.Rounded.WarningAmber else Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = if (feedbackIsError) SignalAmber else SignalEmerald,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (feedbackIsError) SignalAmber else SignalEmerald,
+                                    )
+                                }
                             }
                         }
                     }
@@ -363,10 +414,8 @@ private fun PhraseChip(text: String) {
         Text(
             text = text,
             fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             color = HorizonCyan,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }

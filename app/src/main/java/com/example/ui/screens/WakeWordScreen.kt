@@ -36,6 +36,9 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +53,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -83,6 +87,7 @@ import com.example.core.wakeword.WakeWordConfig
 import com.example.core.wakeword.WakeWordMatch
 import com.example.core.wakeword.WakeWordRecorder
 import com.example.core.wakeword.WakeWordStore
+import com.example.core.wakeword.ZeroMicWakeHelper
 import com.example.service.WakeWordService
 import com.example.ui.components.NeonGlassBackground
 import com.example.ui.components.NeonGlassCard
@@ -115,12 +120,20 @@ fun WakeWordScreen(
     onAddCustomPhrase: (String) -> Unit,
     onRemoveCustomPhrase: (String) -> Unit,
     onSetSensitivity: (Float) -> Unit,
+    onSetAutoAmplifyEnabled: (Boolean) -> Unit,
+    onSetVoiceLockEnabled: (Boolean) -> Unit,
+    onSetShakeToListenEnabled: (Boolean) -> Unit,
+    onSetShakeListenSeconds: (Int) -> Unit,
+    onSetShakeSensitivity: (Float) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val zeroMicCaps = remember(context) { ZeroMicWakeHelper.capabilities(context) }
 
     val config by WakeWordStore.state.collectAsState()
     val serviceListening by WakeWordService.isListening.collectAsState()
+    val waitingForShake by WakeWordService.isWaitingForShake.collectAsState()
+    val burstListening by WakeWordService.isBurstListening.collectAsState()
     val liveLevel by WakeWordService.liveLevel.collectAsState()
 
     var phraseDraft by remember(config.phrase) { mutableStateOf(config.phrase) }
@@ -137,13 +150,26 @@ fun WakeWordScreen(
         )
     }
 
+    val lastServiceError by WakeWordService.lastError.collectAsState()
+    var pendingEnableAfterMic by remember { mutableStateOf(false) }
+    var toggleError by remember { mutableStateOf<String?>(null) }
+
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasMicPermission = granted
         if (!granted) {
-            trainerMessage = "Microphone permission is required to train or listen offline."
+            pendingEnableAfterMic = false
+            val msg = "Microphone permission is required to train or listen offline."
+            trainerMessage = msg
             trainerIsError = true
+            toggleError = msg
+        } else if (pendingEnableAfterMic) {
+            pendingEnableAfterMic = false
+            toggleError = null
+            if (config.isReady) {
+                onSetEnabled(true)
+            }
         }
     }
 
@@ -175,6 +201,7 @@ fun WakeWordScreen(
                 val template = WakeWordClassifier.enrollSample(
                     id = UUID.randomUUID().toString().take(8),
                     pcmSamples = pcm,
+                    autoAmplify = config.autoAmplifyEnabled,
                 )
                 if (template == null) {
                     trainerMessage = "Audio was too quiet or short. Speak clearly near the mic."
@@ -182,15 +209,20 @@ fun WakeWordScreen(
                 } else {
                     WakeWordStore.addTemplate(context, template)
                     val count = WakeWordStore.current(context).templates.size
-                    trainerMessage = if (count < 3) {
-                        "Saved sample $count. Record ${3 - count} more for better accuracy."
+                    val pitchNote = if (template.fundamentalHz > 0f) {
+                        " (voice ~${template.fundamentalHz.roundToInt()} Hz)"
                     } else {
-                        "Sample $count saved! You’re ready to test or turn on listening."
+                        ""
+                    }
+                    trainerMessage = if (count < 3) {
+                        "Saved sample $count$pitchNote. Record ${3 - count} more for better accuracy."
+                    } else {
+                        "Sample $count saved$pitchNote! You’re ready to test or turn on listening."
                     }
                     trainerIsError = false
                 }
             }
-            if (wasListening && WakeWordStore.current(context).enabled) {
+            if (wasListening && WakeWordStore.current(context).usesBackgroundMic) {
                 WakeWordService.start(context)
             }
         }
@@ -217,26 +249,42 @@ fun WakeWordScreen(
                 trainerMessage = "Couldn’t capture test audio."
                 trainerIsError = true
             } else {
-                val frames = MelFeatureExtractor.extract(pcm, trim = true)
+                val working = if (config.autoAmplifyEnabled) {
+                    MelFeatureExtractor.amplifyAndNormalize(pcm)
+                } else {
+                    pcm
+                }
+                val trimmed = MelFeatureExtractor.trimSilence(working)
+                val frames = MelFeatureExtractor.extract(trimmed, trim = false)
                 if (frames == null) {
                     trainerMessage = "Too quiet to evaluate. Try speaking a bit louder."
                     trainerIsError = true
                 } else {
+                    val voice = if (config.voiceLockEnabled) {
+                        MelFeatureExtractor.estimateVoiceProfile(trimmed)
+                    } else {
+                        null
+                    }
                     val match = WakeWordClassifier.evaluate(
                         candidateFrames = frames,
                         templates = config.templates,
                         sensitivity = config.sensitivity,
+                        candidateVoice = voice,
+                        voiceLockEnabled = config.voiceLockEnabled,
                     )
                     lastTestResult = match
-                    trainerMessage = if (match.matched) {
-                        "Wake word detected offline! (${(match.score * 100).roundToInt()}%)"
-                    } else {
-                        "No match (${(match.score * 100).roundToInt()}% vs ${(match.threshold * 100).roundToInt()}% needed)."
+                    trainerMessage = when {
+                        match.matched -> {
+                            val pitchNote = if (match.pitchHz > 0f) " · ${match.pitchHz.roundToInt()} Hz" else ""
+                            "Voice & phrase matched offline! (${(match.score * 100).roundToInt()}%$pitchNote)"
+                        }
+                        match.blockedReason != null -> match.blockedReason
+                        else -> "No match (${(match.score * 100).roundToInt()}% vs ${(match.threshold * 100).roundToInt()}% needed)."
                     }
                     trainerIsError = !match.matched
                 }
             }
-            if (wasListening && WakeWordStore.current(context).enabled) {
+            if (wasListening && WakeWordStore.current(context).usesBackgroundMic) {
                 WakeWordService.start(context)
             }
         }
@@ -254,7 +302,8 @@ fun WakeWordScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.navigationBars),
         ) {
-            val isZeroMic = config.triggerMode == WakeTriggerMode.NO_MIC_TRIGGERS
+            val isZeroMic = zeroMicCaps.isAnySupported &&
+                config.triggerMode == WakeTriggerMode.NO_MIC_TRIGGERS
             NeonGlassTopBar(
                 title = stringResource(R.string.wake_word_screen_title),
                 subtitle = if (isZeroMic) {
@@ -274,16 +323,19 @@ fun WakeWordScreen(
                     .widthIn(max = 600.dp)
                     .fillMaxWidth(),
             ) {
-                item {
-                    WakeModeSelectorCard(
-                        selectedMode = config.triggerMode,
-                        onSelectMode = { mode ->
-                            if (mode == WakeTriggerMode.NO_MIC_TRIGGERS) {
-                                WakeWordService.stop(context)
-                            }
-                            onSetTriggerMode(mode)
-                        },
-                    )
+                // Only show Zero-Mic Mode selector on devices that actually support it
+                if (zeroMicCaps.isAnySupported) {
+                    item {
+                        WakeModeSelectorCard(
+                            selectedMode = config.triggerMode,
+                            onSelectMode = { mode ->
+                                if (mode == WakeTriggerMode.NO_MIC_TRIGGERS) {
+                                    WakeWordService.stop(context)
+                                }
+                                onSetTriggerMode(mode)
+                            },
+                        )
+                    }
                 }
 
                 item {
@@ -312,7 +364,7 @@ fun WakeWordScreen(
                             onRemoveCustomPhrase(word)
                         },
                         helperNote = if (isZeroMic) {
-                            "Your chosen wake word updates the Android shortcut label used for quick launch & Hey Google."
+                            "Use this phrase in a Google Assistant Routine (“$phraseDraft” → Open Stardive) since saying “Hey Google, $phraseDraft” directly searches Google."
                         } else {
                             "Tap a preset or add your own custom words, then record 3 short voice clips below."
                         },
@@ -323,6 +375,7 @@ fun WakeWordScreen(
                     item {
                         ZeroMicWakeSection(
                             activePhrase = config.phrase,
+                            capabilities = zeroMicCaps,
                             autoStartOnExternalWake = config.autoStartOnExternalWake,
                             onSetAutoStartOnExternalWake = onSetAutoStartOnExternalWake,
                         )
@@ -347,12 +400,17 @@ fun WakeWordScreen(
                                     .fillMaxWidth()
                                     .heightIn(min = 56.dp)
                                     .clickable {
-                                        if (!config.isReady) {
-                                            trainerMessage = "Record at least 1 voice sample below first."
+                                        if (!config.enabled && !config.isReady) {
+                                            val msg = "Record at least 1 voice sample below first to enable."
+                                            trainerMessage = msg
                                             trainerIsError = true
+                                            toggleError = msg
                                         } else if (!config.enabled && !hasMicPermission) {
+                                            pendingEnableAfterMic = true
+                                            toggleError = null
                                             micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                         } else {
+                                            toggleError = null
                                             onSetEnabled(!config.enabled)
                                         }
                                     },
@@ -381,8 +439,14 @@ fun WakeWordScreen(
                                     )
                                     Text(
                                         text = when {
+                                            config.enabled && burstListening ->
+                                                "Shake heard! Listening ${config.shakeListenSeconds}s for \"${config.phrase}\"…"
+                                            config.enabled && waitingForShake ->
+                                                "Mic OFF · Shake phone to check for \"${config.phrase}\""
                                             config.enabled && serviceListening ->
                                                 "Listening offline for \"${config.phrase}\""
+                                            config.enabled && !hasMicPermission ->
+                                                "Allow microphone permission to start"
                                             config.enabled -> "Starting listener…"
                                             !config.isReady -> "Record voice samples below to enable"
                                             else -> "Off · Main AI stays asleep until woken"
@@ -396,17 +460,44 @@ fun WakeWordScreen(
                                     checked = config.enabled,
                                     onCheckedChange = { wantOn ->
                                         if (wantOn && !config.isReady) {
-                                            trainerMessage = "Record at least 1 voice sample below first."
+                                            val msg = "Record at least 1 voice sample below first to enable."
+                                            trainerMessage = msg
                                             trainerIsError = true
+                                            toggleError = msg
                                         } else if (wantOn && !hasMicPermission) {
+                                            pendingEnableAfterMic = true
+                                            toggleError = null
                                             micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                         } else {
+                                            toggleError = null
                                             onSetEnabled(wantOn)
                                         }
                                     },
                                     checkedAccent = SignalEmerald,
                                     modifier = Modifier.testTag("wake_word_master_switch"),
                                 )
+                            }
+
+                            val inlineError = toggleError ?: lastServiceError
+                            AnimatedVisibility(visible = inlineError != null) {
+                                inlineError?.let { err ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.WarningAmber,
+                                            contentDescription = null,
+                                            tint = SignalAmber,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = err,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SignalAmber,
+                                        )
+                                    }
+                                }
                             }
 
                             AnimatedVisibility(visible = config.enabled && serviceListening) {
@@ -454,6 +545,256 @@ fun WakeWordScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = StarlightMuted,
                             )
+                        }
+                    }
+                }
+
+                // Shake-to-Listen (uses minimal microphone — only opens mic for a few seconds after shake)
+                item {
+                    val accent = if (config.shakeToListenEnabled) SignalEmerald else AuroraIndigo
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NeonSectionHeader(title = "Shake to Listen (Minimal Mic)", accent = accent)
+                        NeonGlassCard(cornerRadius = 20.dp, accent = accent) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(14.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 56.dp)
+                                        .clickable { onSetShakeToListenEnabled(!config.shakeToListenEnabled) },
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(accent.copy(alpha = 0.16f)),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Vibration,
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Only open mic on phone shake",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = StarlightWhite,
+                                        )
+                                        Text(
+                                            text = if (config.shakeToListenEnabled) {
+                                                "Mic stays OFF until shaken, listens ${config.shakeListenSeconds}s, then turns off if unmatched."
+                                            } else {
+                                                "Off · Continuous silence-gated listening."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = StarlightMuted,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    StardiveSliderSwitch(
+                                        checked = config.shakeToListenEnabled,
+                                        onCheckedChange = onSetShakeToListenEnabled,
+                                        checkedAccent = SignalEmerald,
+                                        modifier = Modifier.testTag("wake_shake_to_listen_switch"),
+                                    )
+                                }
+
+                                AnimatedVisibility(visible = config.shakeToListenEnabled) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        NeonGlassDivider()
+                                        Text(
+                                            text = "Listen window after shake",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = StarlightMuted,
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            listOf(3, 4, 5, 6, 8).forEach { sec ->
+                                                val selected = config.shakeListenSeconds == sec
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .minimumInteractiveComponentSize()
+                                                        .heightIn(min = 44.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(
+                                                            if (selected) SignalEmerald.copy(alpha = 0.2f) else DeepSpace,
+                                                        )
+                                                        .border(
+                                                            1.dp,
+                                                            if (selected) SignalEmerald else BorderSubtle.copy(alpha = 0.7f),
+                                                            RoundedCornerShape(12.dp),
+                                                        )
+                                                        .clickable { onSetShakeListenSeconds(sec) }
+                                                        .testTag("wake_shake_window_${sec}s"),
+                                                ) {
+                                                    Text(
+                                                        text = "${sec}s",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                        color = if (selected) SignalEmerald else StarlightMuted,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = "Shake strength",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = StarlightMuted,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Text(
+                                                text = when {
+                                                    config.shakeSensitivity < 0.35f -> "Firm"
+                                                    config.shakeSensitivity > 0.72f -> "Gentle"
+                                                    else -> "Normal"
+                                                },
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                                color = HorizonCyan,
+                                            )
+                                        }
+                                        Slider(
+                                            value = config.shakeSensitivity,
+                                            onValueChange = onSetShakeSensitivity,
+                                            valueRange = 0.05f..0.95f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = SignalEmerald,
+                                                activeTrackColor = SignalEmerald,
+                                                inactiveTrackColor = DeepSpace,
+                                            ),
+                                            modifier = Modifier.testTag("wake_shake_sensitivity_slider"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Quiet-Mic Amplification & Speaker Voice-Frequency Protection
+                item {
+                    val enrolledPitches = remember(config.templates) {
+                        config.templates.map { it.fundamentalHz }.filter { it > 0f }.sorted()
+                    }
+                    val avgPitchHz = remember(enrolledPitches) {
+                        if (enrolledPitches.isEmpty()) 0 else enrolledPitches[enrolledPitches.size / 2].roundToInt()
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NeonSectionHeader(title = "Audio Boost & Voice Lock", accent = SignalEmerald)
+                        NeonGlassCard(cornerRadius = 20.dp, accent = SignalEmerald) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(14.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 56.dp)
+                                        .clickable { onSetAutoAmplifyEnabled(!config.autoAmplifyEnabled) },
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(HorizonCyan.copy(alpha = 0.16f)),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.VolumeUp,
+                                            contentDescription = null,
+                                            tint = HorizonCyan,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Auto-amplify quiet mic",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = StarlightWhite,
+                                        )
+                                        Text(
+                                            text = "Boosts soft bottom-mic speech up to +18 dB before matching.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = StarlightMuted,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    StardiveSliderSwitch(
+                                        checked = config.autoAmplifyEnabled,
+                                        onCheckedChange = onSetAutoAmplifyEnabled,
+                                        checkedAccent = HorizonCyan,
+                                        modifier = Modifier.testTag("wake_auto_amplify_switch"),
+                                    )
+                                }
+                                NeonGlassDivider(modifier = Modifier.padding(vertical = 6.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 56.dp)
+                                        .clickable { onSetVoiceLockEnabled(!config.voiceLockEnabled) },
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(SignalEmerald.copy(alpha = 0.16f)),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Shield,
+                                            contentDescription = null,
+                                            tint = SignalEmerald,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Voice-frequency lock",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = StarlightWhite,
+                                        )
+                                        Text(
+                                            text = when {
+                                                !config.voiceLockEnabled -> "Off · Any voice saying your phrase can wake Stardive."
+                                                avgPitchHz > 0 -> "Locked to your voice (~$avgPitchHz Hz). Blocks other voices."
+                                                config.templates.isNotEmpty() -> "Re-record samples to lock your voice pitch & timbre."
+                                                else -> "Matches your vocal pitch so other people can’t trigger it."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (config.voiceLockEnabled && avgPitchHz > 0) SignalEmerald else StarlightMuted,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    StardiveSliderSwitch(
+                                        checked = config.voiceLockEnabled,
+                                        onCheckedChange = onSetVoiceLockEnabled,
+                                        checkedAccent = SignalEmerald,
+                                        modifier = Modifier.testTag("wake_voice_lock_switch"),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -307,10 +307,7 @@ class AndroidExternalAssistantApiRunner(
         val overrideModel = request.settings.modelOverrideFor(request.feature)
             ?.takeIf { it.contains("/") }
         val choice = ActionChoice.fromRaw(prefs.getString("action_choice", null))
-        val defaultOrChoiceModel = when (choice) {
-            is ActionChoice.Model -> choice.id
-            ActionChoice.Automatic -> DEFAULT_OPENROUTER_MODEL
-        }
+        val defaultOrChoiceModel = choice.id.ifBlank { DEFAULT_OPENROUTER_MODEL }
         val modelId = overrideModel ?: defaultOrChoiceModel
         val hasImage = request.jpegBytes?.isNotEmpty() == true
         val prompt = buildPrompt(request)

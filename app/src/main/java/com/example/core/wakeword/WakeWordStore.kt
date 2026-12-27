@@ -35,8 +35,18 @@ data class WakeWordConfig(
     val templates: List<WakeWordTemplate> = emptyList(),
     val triggerMode: WakeTriggerMode = WakeTriggerMode.OFFLINE_MIC,
     val autoStartOnExternalWake: Boolean = true,
+    val autoAmplifyEnabled: Boolean = true,
+    val voiceLockEnabled: Boolean = true,
+    /** When true, microphone stays OFF until the user shakes the phone, then opens for [shakeListenSeconds]. */
+    val shakeToListenEnabled: Boolean = false,
+    val shakeListenSeconds: Int = 4,
+    /** 0f = firm shake, 1f = gentle shake. */
+    val shakeSensitivity: Float = 0.55f,
 ) {
     val isReady: Boolean get() = templates.isNotEmpty() && phrase.isNotBlank()
+
+    /** True only when at least one enrolled template includes speaker voice-frequency metadata. */
+    val hasVoiceprint: Boolean get() = templates.any { it.fundamentalHz > 0f }
 
     /** True only when Stardive is allowed to run the background offline microphone listener. */
     val usesBackgroundMic: Boolean
@@ -57,6 +67,13 @@ object WakeWordStore {
     private const val KEY_TEMPLATES = "templates"
     private const val KEY_TRIGGER_MODE = "trigger_mode"
     private const val KEY_AUTO_START_EXTERNAL = "auto_start_external"
+    private const val KEY_AUTO_AMPLIFY = "auto_amplify"
+    private const val KEY_VOICE_LOCK = "voice_lock"
+    private const val KEY_SHAKE_TO_LISTEN = "shake_to_listen"
+    private const val KEY_SHAKE_LISTEN_SECONDS = "shake_listen_seconds"
+    private const val KEY_SHAKE_SENSITIVITY = "shake_sensitivity"
+    const val MIN_SHAKE_LISTEN_SECONDS = 3
+    const val MAX_SHAKE_LISTEN_SECONDS = 8
     const val MAX_TEMPLATES = 5
     const val MAX_CUSTOM_PHRASES = 12
     const val MAX_PHRASE_LENGTH = 40
@@ -97,6 +114,12 @@ object WakeWordStore {
             templates = templates,
             triggerMode = mode,
             autoStartOnExternalWake = prefs.getBoolean(KEY_AUTO_START_EXTERNAL, true),
+            autoAmplifyEnabled = prefs.getBoolean(KEY_AUTO_AMPLIFY, true),
+            voiceLockEnabled = prefs.getBoolean(KEY_VOICE_LOCK, true),
+            shakeToListenEnabled = prefs.getBoolean(KEY_SHAKE_TO_LISTEN, false),
+            shakeListenSeconds = prefs.getInt(KEY_SHAKE_LISTEN_SECONDS, 4)
+                .coerceIn(MIN_SHAKE_LISTEN_SECONDS, MAX_SHAKE_LISTEN_SECONDS),
+            shakeSensitivity = prefs.getFloat(KEY_SHAKE_SENSITIVITY, 0.55f).coerceIn(0f, 1f),
         )
         loadedFromDisk = true
         _state.value = cfg
@@ -124,6 +147,37 @@ object WakeWordStore {
 
     fun setAutoStartOnExternalWake(context: Context, autoStart: Boolean): WakeWordConfig {
         val next = current(context).copy(autoStartOnExternalWake = autoStart)
+        save(context, next)
+        return next
+    }
+
+    fun setAutoAmplifyEnabled(context: Context, enabled: Boolean): WakeWordConfig {
+        val next = current(context).copy(autoAmplifyEnabled = enabled)
+        save(context, next)
+        return next
+    }
+
+    fun setVoiceLockEnabled(context: Context, enabled: Boolean): WakeWordConfig {
+        val next = current(context).copy(voiceLockEnabled = enabled)
+        save(context, next)
+        return next
+    }
+
+    fun setShakeToListenEnabled(context: Context, enabled: Boolean): WakeWordConfig {
+        val next = current(context).copy(shakeToListenEnabled = enabled)
+        save(context, next)
+        return next
+    }
+
+    fun setShakeListenSeconds(context: Context, seconds: Int): WakeWordConfig {
+        val clamped = seconds.coerceIn(MIN_SHAKE_LISTEN_SECONDS, MAX_SHAKE_LISTEN_SECONDS)
+        val next = current(context).copy(shakeListenSeconds = clamped)
+        save(context, next)
+        return next
+    }
+
+    fun setShakeSensitivity(context: Context, sensitivity: Float): WakeWordConfig {
+        val next = current(context).copy(shakeSensitivity = sensitivity.coerceIn(0f, 1f))
         save(context, next)
         return next
     }
@@ -229,6 +283,11 @@ object WakeWordStore {
             .putString(KEY_TEMPLATES, writeTemplates(cfg.templates))
             .putString(KEY_TRIGGER_MODE, cfg.triggerMode.wire)
             .putBoolean(KEY_AUTO_START_EXTERNAL, cfg.autoStartOnExternalWake)
+            .putBoolean(KEY_AUTO_AMPLIFY, cfg.autoAmplifyEnabled)
+            .putBoolean(KEY_VOICE_LOCK, cfg.voiceLockEnabled)
+            .putBoolean(KEY_SHAKE_TO_LISTEN, cfg.shakeToListenEnabled)
+            .putInt(KEY_SHAKE_LISTEN_SECONDS, cfg.shakeListenSeconds)
+            .putFloat(KEY_SHAKE_SENSITIVITY, cfg.shakeSensitivity)
             .apply()
         loadedFromDisk = true
         _state.value = cfg
@@ -287,6 +346,8 @@ object WakeWordStore {
                 JSONObject()
                     .put("id", t.id)
                     .put("durationMs", t.durationMs)
+                    .put("fundamentalHz", t.fundamentalHz.toDouble())
+                    .put("spectralCentroidHz", t.spectralCentroidHz.toDouble())
                     .put("frames", framesJson),
             )
         }
@@ -302,6 +363,8 @@ object WakeWordStore {
                     val obj = arr.optJSONObject(i) ?: continue
                     val id = obj.optString("id").trim().ifEmpty { continue }
                     val durationMs = obj.optInt("durationMs", 400)
+                    val f0 = obj.optDouble("fundamentalHz", 0.0).toFloat()
+                    val centroid = obj.optDouble("spectralCentroidHz", 0.0).toFloat()
                     val framesArr = obj.optJSONArray("frames") ?: continue
                     val frames = buildList<FloatArray> {
                         for (fIdx in 0 until framesArr.length()) {
@@ -311,7 +374,15 @@ object WakeWordStore {
                         }
                     }
                     if (frames.isNotEmpty()) {
-                        add(WakeWordTemplate(id = id, frames = frames, durationMs = durationMs))
+                        add(
+                            WakeWordTemplate(
+                                id = id,
+                                frames = frames,
+                                durationMs = durationMs,
+                                fundamentalHz = f0,
+                                spectralCentroidHz = centroid,
+                            ),
+                        )
                     }
                 }
             }

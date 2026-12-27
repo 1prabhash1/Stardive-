@@ -247,19 +247,13 @@ class AndroidHeadlessAiRunner(
     ): StepExecutionResult {
         val choice = ActionChoice.fromRaw(prefs.getString("action_choice", null))
         val catalog = ActionCatalog(context)
-        val model: ActionModel = when (choice) {
-            ActionChoice.Automatic -> FallbackActionModel(
-                ChatCompletionsActionModel.openRouterModel(ActionPreset.DEEP_SEEK.id, apiKey),
-                ChatCompletionsActionModel.openRouterModel(ActionPreset.TERRA.id, apiKey),
-            )
-            is ActionChoice.Model -> ChatCompletionsActionModel.openRouterModel(
-                id = choice.id,
-                apiKey = apiKey,
-                routing = catalog.routing.value,
-                effort = catalog.effort(choice),
-                providerTag = catalog.provider(choice),
-            )
-        }
+        val model: ActionModel = ChatCompletionsActionModel.openRouterModel(
+            id = choice.id,
+            apiKey = apiKey,
+            routing = catalog.routing.value,
+            effort = catalog.effort(choice),
+            providerTag = catalog.provider(choice),
+        )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val done = CompletableDeferred<StepExecutionResult>()
         val loop = AgentLoop(

@@ -55,7 +55,10 @@ import androidx.compose.ui.unit.dp
 import com.example.core.actionmodels.ActionChoice
 import com.example.core.actionmodels.OpenRouterSpeechModel
 import com.example.core.actionmodels.VoiceChoice
+import com.example.core.live.GeminiModelCatalog
+import com.example.core.live.GeminiModelCategory
 import com.example.data.ActionCatalog
+import com.example.ui.EngineMode
 import com.example.ui.theme.AuroraIndigo
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.HorizonCyan
@@ -107,13 +110,29 @@ fun ModelPickersCard(
     catalog: ActionCatalog,
     enabled: Boolean,
     isRunning: Boolean,
-    onOpenActionPicker: () -> Unit,
+    engineMode: EngineMode = EngineMode.GEMINI_LIVE,
+    geminiModelCategory: GeminiModelCategory = GeminiModelCategory.LIVE,
+    geminiLiveModel: String = "",
+    geminiStaticModel: String = "",
     onSelectVoice: (VoiceChoice) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val actionTitle = when (actionChoice) {
-        ActionChoice.Automatic -> "Automatic"
-        is ActionChoice.Model -> catalog.model(actionChoice.id).name
+    val engineLabel = when (engineMode) {
+        EngineMode.GEMINI_LIVE -> "Active Engine · ${geminiModelCategory.label}"
+        EngineMode.OPEN_ROUTER -> "Active Engine · OpenRouter"
+        EngineMode.CUSTOM_PROVIDER -> "Active Engine · Custom"
+    }
+    val engineDisplay = when (engineMode) {
+        EngineMode.GEMINI_LIVE -> {
+            val raw = if (geminiModelCategory == GeminiModelCategory.LIVE) {
+                geminiLiveModel
+            } else {
+                geminiStaticModel
+            }
+            GeminiModelCatalog.displayNameFor(rawId = raw, category = geminiModelCategory)
+        }
+        EngineMode.OPEN_ROUTER -> catalog.model(actionChoice.id).name
+        EngineMode.CUSTOM_PROVIDER -> "Custom AI"
     }
     var showVoiceMenu by remember { mutableStateOf(false) }
 
@@ -129,7 +148,6 @@ fun ModelPickersCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 58.dp)
-                    .clickable(enabled = enabled) { onOpenActionPicker() }
                     .padding(horizontal = 16.dp, vertical = 10.dp)
                     .testTag("action_model_row"),
             ) {
@@ -149,25 +167,26 @@ fun ModelPickersCard(
                     )
                 }
                 Spacer(Modifier.width(12.dp))
-                Text(
-                    text = "Actions",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = StarlightWhite,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = actionTitle,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (enabled) HorizonCyan else StarlightMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(end = 4.dp),
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "Choose action model",
-                    tint = StarlightMuted,
-                    modifier = Modifier.size(20.dp),
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = engineLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StarlightMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = engineDisplay,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = StarlightWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                NeonGlowBadge(
+                    text = "Active",
+                    accent = SignalEmerald,
                 )
             }
 

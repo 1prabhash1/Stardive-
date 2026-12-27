@@ -54,24 +54,23 @@ enum class ModelCoordinates {
     }
 }
 
-sealed class ActionChoice(val rawValue: String) {
-    data object Automatic : ActionChoice("automatic")
-    data class Model(val id: String) : ActionChoice(id)
-
-    val primaryId: String
-        get() = when (this) {
-            Automatic -> ActionPreset.DEEP_SEEK.id
-            is Model -> id
-        }
+data class ActionChoice(val id: String) {
+    val rawValue: String get() = id
+    val primaryId: String get() = id
 
     companion object {
-        fun fromRaw(raw: String?): ActionChoice = when (raw) {
-            null, "", "automatic" -> Automatic
-            "deepSeek" -> Model(ActionPreset.DEEP_SEEK.id)
-            "terra" -> Model(ActionPreset.TERRA.id)
-            "gemini" -> Model(ActionPreset.GEMINI.id)
-            "opus" -> Model(ActionPreset.OPUS.id)
-            else -> if (raw.contains("/")) Model(raw) else Automatic
+        val DEFAULT: ActionChoice = ActionChoice(ActionPreset.DEEP_SEEK.id)
+
+        fun fromRaw(raw: String?): ActionChoice {
+            val clean = raw?.trim().orEmpty()
+            return when {
+                clean.isEmpty() || clean == "automatic" -> DEFAULT
+                clean == "deepSeek" -> ActionChoice(ActionPreset.DEEP_SEEK.id)
+                clean == "terra" -> ActionChoice(ActionPreset.TERRA.id)
+                clean == "gemini" -> ActionChoice(ActionPreset.GEMINI.id)
+                clean == "opus" -> ActionChoice(ActionPreset.OPUS.id)
+                else -> ActionChoice(clean)
+            }
         }
     }
 }

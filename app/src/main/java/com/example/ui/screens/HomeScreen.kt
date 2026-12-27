@@ -125,7 +125,6 @@ fun HomeScreen(
     onConfirmRiskDecision: (Boolean) -> Unit,
     onCancelConfirm: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenActionPicker: () -> Unit,
     onSelectVoice: (VoiceChoice) -> Unit,
     onRequestMicPermission: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -538,7 +537,10 @@ fun HomeScreen(
                             catalog = catalog,
                             enabled = state.canConfigure,
                             isRunning = state.isRunning,
-                            onOpenActionPicker = onOpenActionPicker,
+                            engineMode = state.engineMode,
+                            geminiModelCategory = state.geminiModelCategory,
+                            geminiLiveModel = state.geminiLiveModel,
+                            geminiStaticModel = state.geminiStaticModel,
                             onSelectVoice = onSelectVoice,
                         )
                     }

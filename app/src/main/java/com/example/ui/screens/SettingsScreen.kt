@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -112,7 +113,6 @@ fun SettingsScreen(
     onDone: () -> Unit,
     onSelectEngineMode: (EngineMode) -> Unit,
     onOpenKeyEditor: (KeyProvider) -> Unit,
-    onOpenActionPicker: () -> Unit,
     onSelectVoice: (VoiceChoice) -> Unit,
     onSetSkipCountdowns: (Boolean) -> Unit,
     onOpenRecentTaps: () -> Unit,
@@ -125,6 +125,9 @@ fun SettingsScreen(
     onRequestMicPermission: () -> Unit,
     onOpenCustomProvider: () -> Unit = {},
     onOpenWakeWord: () -> Unit = {},
+    onToggleWakeWord: (Boolean) -> Unit = {},
+    onOpenPersonalization: () -> Unit = {},
+    onTogglePersonalization: (Boolean) -> Unit = {},
     onSelectAppAssistant: (String) -> Unit = {},
     onSetSpecificationEnabled: (Boolean) -> Unit = {},
     onSetAssistantFeatureNotNeeded: (AssistantFeature, Boolean) -> Unit = { _, _ -> },
@@ -586,22 +589,45 @@ fun SettingsScreen(
                                     switchTestTag = "settings_clipboard_switch",
                                 )
                                 NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
-                                SystemRow(
-                                    icon = Icons.Rounded.RecordVoiceOver,
-                                    title = stringResource(R.string.label_custom_wake_word),
+                                CustomWakeWordSettingsRow(
+                                    enabled = state.wakeWordEnabled &&
+                                        state.wakeTriggerMode == WakeTriggerMode.OFFLINE_MIC,
                                     status = when {
-                                        state.wakeTriggerMode == WakeTriggerMode.NO_MIC_TRIGGERS ->
+                                        state.wakeTriggerMode == WakeTriggerMode.NO_MIC_TRIGGERS &&
+                                            state.zeroMicModeSupported ->
                                             "Zero-mic · Hey Google"
+                                        state.wakeWordEnabled && state.wakeWordBurstListening ->
+                                            "Burst listening · \"${state.wakeWordPhrase}\""
+                                        state.wakeWordEnabled && state.wakeWordWaitingForShake ->
+                                            "Shake to wake · mic off"
                                         state.wakeWordEnabled && state.wakeWordListening ->
-                                            "\"${state.wakeWordPhrase}\""
-                                        state.wakeWordEnabled -> "Starting…"
-                                        state.wakeWordReady -> "Off"
-                                        else -> "Set up"
+                                            "Listening · \"${state.wakeWordPhrase}\""
+                                        state.wakeWordEnabled && !state.micPermissionGranted ->
+                                            "Allow mic to start listening"
+                                        state.wakeWordEnabled -> "Starting · \"${state.wakeWordPhrase}\""
+                                        !state.wakeWordLastError.isNullOrBlank() ->
+                                            state.wakeWordLastError
+                                        state.wakeWordReady -> "Off · \"${state.wakeWordPhrase}\""
+                                        else -> "Off · Record a sample first"
                                     },
-                                    ready = state.wakeTriggerMode == WakeTriggerMode.NO_MIC_TRIGGERS ||
+                                    ready = (state.wakeTriggerMode == WakeTriggerMode.NO_MIC_TRIGGERS &&
+                                        state.zeroMicModeSupported) ||
                                         (state.wakeWordEnabled && state.wakeWordListening),
-                                    onClick = onOpenWakeWord,
-                                    testTag = "settings_wake_word_row",
+                                    onRowClick = onOpenWakeWord,
+                                    onToggle = { wantOn ->
+                                        if (wantOn && !state.wakeWordReady) {
+                                            onOpenWakeWord()
+                                        } else {
+                                            onToggleWakeWord(wantOn)
+                                        }
+                                    },
+                                )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
+                                PersonalizationSettingsRow(
+                                    enabled = state.personalizationEnabled,
+                                    count = state.personalizationCount,
+                                    onRowClick = onOpenPersonalization,
+                                    onToggle = onTogglePersonalization,
                                 )
                             }
                         }
@@ -1202,6 +1228,132 @@ private fun PermissionToggleRow(
             onCheckedChange = onToggle,
             checkedAccent = SignalEmerald,
             modifier = Modifier.testTag(switchTestTag),
+        )
+    }
+}
+
+@Composable
+private fun CustomWakeWordSettingsRow(
+    enabled: Boolean,
+    status: String,
+    ready: Boolean,
+    onRowClick: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+) {
+    val iconTint by animateColorAsState(
+        targetValue = if (ready) SignalEmerald else StarlightMuted,
+        animationSpec = tween(200),
+        label = "settings_wake_word_icon_tint",
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .clickable(onClick = onRowClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("settings_wake_word_row"),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(iconTint.copy(alpha = 0.16f)),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.RecordVoiceOver,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.label_custom_wake_word),
+                style = MaterialTheme.typography.bodyLarge,
+                color = StarlightWhite,
+            )
+            Text(
+                text = status,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (ready) SignalEmerald else StarlightMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        StardiveSliderSwitch(
+            checked = enabled,
+            onCheckedChange = onToggle,
+            checkedAccent = SignalEmerald,
+            modifier = Modifier.testTag("settings_wake_word_switch"),
+        )
+    }
+}
+
+@Composable
+private fun PersonalizationSettingsRow(
+    enabled: Boolean,
+    count: Int,
+    onRowClick: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+) {
+    val iconTint by animateColorAsState(
+        targetValue = if (enabled) SignalEmerald else StarlightMuted,
+        animationSpec = tween(200),
+        label = "settings_personalization_icon_tint",
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .clickable(onClick = onRowClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("settings_personalization_row"),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(iconTint.copy(alpha = 0.16f)),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Person,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.label_personalization),
+                style = MaterialTheme.typography.bodyLarge,
+                color = StarlightWhite,
+            )
+            Text(
+                text = when {
+                    enabled && count > 0 -> "On · $count details (asks before use)"
+                    enabled -> "On · Tap to add details"
+                    count > 0 -> "Off · $count saved locally"
+                    else -> "Off · Save name & preferences"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (enabled) SignalEmerald else StarlightMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        StardiveSliderSwitch(
+            checked = enabled,
+            onCheckedChange = onToggle,
+            checkedAccent = SignalEmerald,
+            modifier = Modifier.testTag("settings_personalization_switch"),
         )
     }
 }

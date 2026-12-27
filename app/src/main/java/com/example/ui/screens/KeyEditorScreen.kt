@@ -109,8 +109,9 @@ fun KeyEditorScreen(
     onSelectGeminiLiveModel: (String) -> Unit = {},
     onSelectGeminiStaticModel: (String) -> Unit = {},
     catalog: ActionCatalog? = null,
-    currentActionChoice: ActionChoice = ActionChoice.Automatic,
+    currentActionChoice: ActionChoice = ActionChoice.DEFAULT,
     onSelectActionChoice: (ActionChoice) -> Unit = {},
+    onOpenProviderPicker: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -304,6 +305,7 @@ fun KeyEditorScreen(
                                 cleanedInput
                             }
                         },
+                        onOpenProviderPicker = onOpenProviderPicker,
                     )
                 }
 

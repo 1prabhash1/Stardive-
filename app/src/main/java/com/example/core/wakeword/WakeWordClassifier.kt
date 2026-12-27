@@ -2,33 +2,47 @@ package com.example.core.wakeword
 
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.log2
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 data class WakeWordTemplate(
     val id: String,
     val frames: List<FloatArray>,
     val durationMs: Int,
+    /** Enrolled speaker median fundamental pitch in Hz (0f if unavailable). */
+    val fundamentalHz: Float = 0f,
+    /** Enrolled speaker median spectral centroid in Hz (0f if unavailable). */
+    val spectralCentroidHz: Float = 0f,
 )
 
 data class WakeWordMatch(
-    val score: Float, // 0f..1f similarity confidence
+    val score: Float, // 0f..1f phrase similarity confidence
     val threshold: Float,
     val matched: Boolean,
+    val voiceMatch: Boolean = true,
+    val pitchHz: Float = 0f,
+    val referencePitchHz: Float = 0f,
+    val pitchDiffSemitones: Float = 0f,
+    val blockedReason: String? = null,
 )
 
 /**
- * Compact, 100% offline on-device keyword-spotting classifier.
- * Compares live Log-Mel spectrogram sequences against the user's enrolled
- * phrase templates using Sakoe-Chiba constrained Dynamic Time Warping (DTW)
- * with duration-ratio gating to reject claps, hums, and unrelated short sounds.
+ * Compact, 100% offline on-device keyword-spotting classifier with optional
+ * speaker voice-frequency protection.
+ *
+ * Compares live Log-Mel spectrogram sequences against enrolled templates using
+ * Sakoe-Chiba constrained Dynamic Time Warping (DTW), and when [voiceLockEnabled]
+ * is true verifies the incoming speaker's fundamental pitch (F0) and spectral
+ * centroid match the enrolled voice so other people cannot trigger the app.
  */
 object WakeWordClassifier {
 
     /**
      * Converts user-facing sensitivity [0f..1f] (0 = strict, 1 = sensitive)
-     * into the required similarity confidence threshold [0.58f..0.82f].
+     * into the required similarity confidence threshold [0.58f..0.80f].
      */
     fun thresholdForSensitivity(sensitivity: Float): Float {
         val s = sensitivity.coerceIn(0f, 1f)
@@ -36,14 +50,26 @@ object WakeWordClassifier {
     }
 
     /**
+     * Max allowed pitch shift (in musical semitones) before rejecting as a different voice.
+     * Balanced sensitivity (0.6) allows ~4.0 semitones — natural mood/volume variation for
+     * the same speaker, while blocking different voices (typically 6–14+ semitones apart).
+     */
+    fun maxSemitoneDiffForSensitivity(sensitivity: Float): Float {
+        val s = sensitivity.coerceIn(0f, 1f)
+        return 2.5f + s * 2.5f
+    }
+
+    /**
      * Scores a candidate Log-Mel spectrogram [candidateFrames] against all enrolled
-     * [templates]. Returns the best match score in [0f..1f] and whether it exceeds
-     * the threshold for [sensitivity].
+     * [templates]. Optionally checks [candidateVoice] against the enrolled voiceprint
+     * when [voiceLockEnabled] is true.
      */
     fun evaluate(
         candidateFrames: List<FloatArray>,
         templates: List<WakeWordTemplate>,
         sensitivity: Float,
+        candidateVoice: VoiceProfile? = null,
+        voiceLockEnabled: Boolean = true,
     ): WakeWordMatch {
         val threshold = thresholdForSensitivity(sensitivity)
         if (candidateFrames.size < MelFeatureExtractor.MIN_SPEECH_FRAMES || templates.isEmpty()) {
@@ -59,31 +85,94 @@ object WakeWordClassifier {
             if (durationRatio < 0.45f || durationRatio > 2.25f) continue
 
             val avgDist = constrainedDtwDistance(compactCandidate, template.frames)
-            // Map normalized cosine distance [0..2] -> smooth confidence [0..1]
             val score = exp((-avgDist * 2.1f).toDouble()).toFloat().coerceIn(0f, 1f)
             if (score > bestScore) {
                 bestScore = score
             }
         }
 
+        val phraseMatched = bestScore >= threshold
+
+        // Speaker voice-frequency verification (pitch F0 + vocal timbre centroid)
+        val refPitches = templates.map { it.fundamentalHz }.filter { it > 0f }.sorted()
+        val refCentroids = templates.map { it.spectralCentroidHz }.filter { it > 0f }.sorted()
+        val refPitchHz = if (refPitches.isNotEmpty()) medianOf(refPitches) else 0f
+        val refCentroidHz = if (refCentroids.isNotEmpty()) medianOf(refCentroids) else 0f
+        val candPitchHz = candidateVoice?.fundamentalHz ?: 0f
+        val candCentroidHz = candidateVoice?.spectralCentroidHz ?: 0f
+
+        var voiceMatch = true
+        var semitoneDiff = 0f
+        var blockedReason: String? = null
+
+        if (voiceLockEnabled && refPitchHz > 0f) {
+            if (candPitchHz <= 0f) {
+                // Only check pitch mismatch if we also had a candidate voice profile object passed in
+                if (candidateVoice != null) {
+                    voiceMatch = false
+                    blockedReason = "Blocked: voice frequency couldn’t be verified."
+                }
+            } else {
+                semitoneDiff = abs(12.0 * log2((candPitchHz / refPitchHz).toDouble())).toFloat()
+                val maxSemitones = maxSemitoneDiffForSensitivity(sensitivity)
+                if (semitoneDiff > maxSemitones) {
+                    voiceMatch = false
+                    blockedReason =
+                        "Blocked: voice pitch ${candPitchHz.roundToInt()} Hz differs from yours (~${refPitchHz.roundToInt()} Hz)."
+                }
+            }
+        }
+
+        if (voiceMatch && voiceLockEnabled && refCentroidHz > 0f && candCentroidHz > 0f) {
+            val ratio = candCentroidHz / refCentroidHz
+            val maxRatio = 1.65f + sensitivity.coerceIn(0f, 1f) * 0.45f
+            if (ratio > maxRatio || ratio < (1f / maxRatio)) {
+                voiceMatch = false
+                blockedReason =
+                    "Blocked: voice timbre (${candCentroidHz.roundToInt()} Hz) differs from yours (~${refCentroidHz.roundToInt()} Hz)."
+            }
+        }
+
         return WakeWordMatch(
             score = bestScore,
             threshold = threshold,
-            matched = bestScore >= threshold,
+            matched = phraseMatched && voiceMatch,
+            voiceMatch = voiceMatch,
+            pitchHz = candPitchHz,
+            referencePitchHz = refPitchHz,
+            pitchDiffSemitones = semitoneDiff,
+            blockedReason = if (phraseMatched && !voiceMatch) blockedReason else null,
         )
     }
 
-    /** Builds a compact [WakeWordTemplate] from raw 16 kHz PCM samples. */
-    fun enrollSample(id: String, pcmSamples: ShortArray): WakeWordTemplate? {
-        val trimmed = MelFeatureExtractor.trimSilence(pcmSamples)
+    /**
+     * Builds a compact [WakeWordTemplate] from raw 16 kHz PCM samples.
+     * Automatically amplifies quiet speech first when [autoAmplify] is true
+     * and extracts the speaker's voice frequency fingerprint.
+     */
+    fun enrollSample(
+        id: String,
+        pcmSamples: ShortArray,
+        autoAmplify: Boolean = true,
+    ): WakeWordTemplate? {
+        val boosted = if (autoAmplify) MelFeatureExtractor.amplifyAndNormalize(pcmSamples) else pcmSamples
+        val trimmed = MelFeatureExtractor.trimSilence(boosted)
         val rawFrames = MelFeatureExtractor.extract(trimmed, trim = false) ?: return null
         val compact = MelFeatureExtractor.downsample(rawFrames, maxFrames = 48)
+        val voice = MelFeatureExtractor.estimateVoiceProfile(trimmed)
         val durationMs = ((trimmed.size.toFloat() / MelFeatureExtractor.SAMPLE_RATE) * 1000f).toInt()
         return WakeWordTemplate(
             id = id,
             frames = compact,
             durationMs = durationMs.coerceAtLeast(150),
+            fundamentalHz = voice?.fundamentalHz ?: 0f,
+            spectralCentroidHz = voice?.spectralCentroidHz ?: 0f,
         )
+    }
+
+    private fun medianOf(sorted: List<Float>): Float {
+        val mid = sorted.size / 2
+        return if (sorted.size % 2 == 0) (sorted[mid - 1] + sorted[mid]) * 0.5f else sorted[mid]
     }
 
     private fun constrainedDtwDistance(
