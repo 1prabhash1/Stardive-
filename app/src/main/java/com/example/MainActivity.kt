@@ -46,6 +46,7 @@ import com.example.ui.screens.KeyEditorScreen
 import com.example.ui.screens.LearningScreen
 import com.example.ui.screens.OfflineModeScreen
 import com.example.ui.screens.OfflineModeTab
+import com.example.ui.screens.PermissionsScreen
 import com.example.ui.screens.PersonalizationScreen
 import com.example.ui.screens.ProviderPickerScreen
 import com.example.ui.screens.RecentTapsScreen
@@ -53,6 +54,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TasksScreen
 import com.example.ui.screens.VoiceOutputScreen
 import com.example.ui.screens.WakeWordScreen
+import com.example.ui.screens.summarizePermissions
 import com.example.ui.theme.StardiveTheme
 
 class MainActivity : ComponentActivity() {
@@ -225,6 +227,9 @@ class MainActivity : ComponentActivity() {
                             onTryNextExternalAi = { session.tryNextExternalAi() },
                             onSelectExternalAi = { agentName -> session.selectExternalAi(agentName) },
                             onOpenCustomProvider = { navController.navigate(ROUTE_CUSTOM_PROVIDER) },
+                            onOpenOfflineSpeech = {
+                                navController.navigate("$ROUTE_OFFLINE_MODE/${OfflineModeTab.SPEECH.name}")
+                            },
                         )
                     }
 
@@ -291,6 +296,31 @@ class MainActivity : ComponentActivity() {
                             onOpenOfflineMode = { tab ->
                                 navController.navigate("$ROUTE_OFFLINE_MODE/${tab.name}")
                             },
+                            onOpenPermissions = { navController.navigate(ROUTE_PERMISSIONS) },
+                        )
+                    }
+
+                    composable(ROUTE_PERMISSIONS) {
+                        PermissionsScreen(
+                            state = state,
+                            onOpenAccessibilitySettings = { openAccessibilitySettings() },
+                            onRequestMicPermission = requestPermissions,
+                            onOpenOverlaySettings = { openOverlaySettings() },
+                            onToggleMediaProjectionFallback = toggleMediaProjectionFallback,
+                            onOpenNotificationAccessSettings = { openNotificationListenerSettings() },
+                            onSetClipboardEnabled = { session.setClipboardPermissionEnabled(it) },
+                            onOpenWakeWord = { navController.navigate(ROUTE_WAKE_WORD) },
+                            onToggleWakeWord = { enabled ->
+                                if (enabled && !state.micPermissionGranted) {
+                                    pendingEnableWakeWordAfterPermission = true
+                                    requestPermissions()
+                                } else {
+                                    session.setWakeWordEnabled(enabled)
+                                }
+                            },
+                            onOpenPersonalization = { navController.navigate(ROUTE_PERSONALIZATION) },
+                            onTogglePersonalization = { session.setPersonalizationEnabled(it) },
+                            onBack = { navController.popBackStack() },
                         )
                     }
 
@@ -416,8 +446,13 @@ class MainActivity : ComponentActivity() {
                             murfAiSaved = state.murfAiSaved,
                             geminiAvailable = state.geminiKeySaved || state.firebaseLiveAvailable ||
                                 (state.liveAuthMode == com.example.core.live.LiveAuthMode.BACKEND_RELAY && state.liveBackendUrl.isNotBlank()),
+                            previewLiveModelId = state.geminiLiveModel,
+                            previewTransportFactory = { scope -> session.createGeminiPreviewTransport(scope) },
                             onOpenKeyEditor = { provider ->
                                 navController.navigate("key_editor/${provider.name}")
+                            },
+                            onOpenOfflineSpeech = {
+                                navController.navigate("$ROUTE_OFFLINE_MODE/${OfflineModeTab.SPEECH.name}")
                             },
                             onBack = { navController.popBackStack() },
                         )
@@ -430,11 +465,12 @@ class MainActivity : ComponentActivity() {
                         val rawTab = entry.arguments?.getString("tab")
                         val initialTab = OfflineModeTab.entries.firstOrNull { it.name == rawTab }
                             ?: OfflineModeTab.MODELS
+                        val permSummary = summarizePermissions(state)
                         OfflineModeScreen(
                             initialTab = initialTab,
-                            onOpenVoiceOutput = { navController.navigate(ROUTE_VOICE_OUTPUT) },
-                            onOpenAccessibilitySettings = { openAccessibilitySettings() },
-                            onRequestMicPermission = requestPermissions,
+                            permissionsCompleted = permSummary.completed,
+                            permissionsTotal = permSummary.total,
+                            onOpenPermissions = { navController.navigate(ROUTE_PERMISSIONS) },
                             onBack = { navController.popBackStack() },
                         )
                     }
@@ -503,5 +539,6 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_PERSONALIZATION = "personalization"
         const val ROUTE_VOICE_OUTPUT = "voice_output"
         const val ROUTE_OFFLINE_MODE = "offline_mode"
+        const val ROUTE_PERMISSIONS = "permissions"
     }
 }

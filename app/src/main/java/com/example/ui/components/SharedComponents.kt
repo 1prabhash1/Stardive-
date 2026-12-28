@@ -59,6 +59,7 @@ import com.example.core.actionmodels.OpenRouterSpeechModel
 import com.example.core.actionmodels.VoiceChoice
 import com.example.core.live.GeminiModelCatalog
 import com.example.core.live.GeminiModelCategory
+import com.example.core.offline.VoskCatalog
 import com.example.data.ActionCatalog
 import com.example.ui.EngineMode
 import com.example.ui.theme.AuroraIndigo
@@ -118,6 +119,10 @@ fun ModelPickersCard(
     geminiStaticModel: String = "",
     sonioxSaved: Boolean = false,
     openRouterSaved: Boolean = false,
+    offlineVoskModelId: String? = null,
+    installedVoskModelIds: Set<String> = emptySet(),
+    onSelectOfflineVosk: (String) -> Unit = {},
+    onOpenOfflineSpeech: () -> Unit = {},
     onSelectVoice: (VoiceChoice) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -139,6 +144,17 @@ fun ModelPickersCard(
         EngineMode.OPEN_ROUTER -> catalog.model(actionChoice.id).name
         EngineMode.CUSTOM_PROVIDER -> "Custom AI"
         EngineMode.OFFLINE -> "Local GGUF + Fixed Rules"
+    }
+    val isOffline = engineMode == EngineMode.OFFLINE
+    val activeVoskSpec = remember(offlineVoskModelId, installedVoskModelIds) {
+        val chosen = offlineVoskModelId?.takeIf { installedVoskModelIds.contains(it) }
+            ?: installedVoskModelIds.firstOrNull()
+        VoskCatalog.findSpec(chosen)
+    }
+    val voiceInputLabel = if (isOffline) {
+        activeVoskSpec?.let { "Vosk · ${it.displayName}" } ?: "Install Vosk"
+    } else {
+        voiceChoice.title
     }
     var showVoiceMenu by remember { mutableStateOf(false) }
 
@@ -231,9 +247,14 @@ fun ModelPickersCard(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = voiceChoice.title,
+                        text = voiceInputLabel,
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (enabled) AuroraIndigo else StarlightMuted,
+                        color = when {
+                            !enabled -> StarlightMuted
+                            isOffline && activeVoskSpec == null -> SignalAmber
+                            isOffline -> SignalEmerald
+                            else -> AuroraIndigo
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(end = 4.dp),
@@ -253,33 +274,62 @@ fun ModelPickersCard(
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.border(1.dp, BorderSubtle, RoundedCornerShape(16.dp)),
                 ) {
-                    val primaries = buildList {
-                        add(VoiceChoice.Automatic)
-                        if (sonioxSaved || voiceChoice == VoiceChoice.Soniox) {
-                            add(VoiceChoice.Soniox)
+                    if (isOffline) {
+                        Text(
+                            text = "OFFLINE VOICE INPUT (VOSK)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SignalEmerald,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                        val installedSpecs = VoskCatalog.SUPPORTED_MODELS.filter { installedVoskModelIds.contains(it.id) }
+                        if (installedSpecs.isEmpty()) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "No offline speech model installed",
+                                        color = StarlightMuted,
+                                    )
+                                },
+                                onClick = {
+                                    showVoiceMenu = false
+                                    onOpenOfflineSpeech()
+                                },
+                            )
+                        } else {
+                            installedSpecs.forEach { spec ->
+                                VoiceMenuItem(
+                                    label = "${spec.displayName} (${spec.languageCode})",
+                                    selected = spec.id == activeVoskSpec?.id,
+                                    onClick = {
+                                        onSelectOfflineVosk(spec.id)
+                                        showVoiceMenu = false
+                                    },
+                                )
+                            }
                         }
-                        add(VoiceChoice.AndroidSpeech)
-                    }
-                    primaries.forEach { choice ->
-                        VoiceMenuItem(
-                            label = choice.title,
-                            selected = choice == voiceChoice,
+                        HorizontalDivider(color = HorizonCyan.copy(alpha = 0.18f), modifier = Modifier.padding(vertical = 4.dp))
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Manage offline speech →",
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = HorizonCyan,
+                                )
+                            },
                             onClick = {
-                                onSelectVoice(choice)
                                 showVoiceMenu = false
+                                onOpenOfflineSpeech()
                             },
                         )
-                    }
-                    if (openRouterSaved || voiceChoice is VoiceChoice.OpenRouter) {
-                        HorizontalDivider(color = HorizonCyan.copy(alpha = 0.18f), modifier = Modifier.padding(vertical = 4.dp))
-                        Text(
-                            text = "OPENROUTER · LIVE (ALPHA)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StarlightMuted,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        )
-                        OpenRouterSpeechModel.entries.filter { it.isLive }.forEach { model ->
-                            val choice = VoiceChoice.OpenRouter(model)
+                    } else {
+                        val primaries = buildList {
+                            add(VoiceChoice.Automatic)
+                            if (sonioxSaved || voiceChoice == VoiceChoice.Soniox) {
+                                add(VoiceChoice.Soniox)
+                            }
+                            add(VoiceChoice.AndroidSpeech)
+                        }
+                        primaries.forEach { choice ->
                             VoiceMenuItem(
                                 label = choice.title,
                                 selected = choice == voiceChoice,
@@ -289,23 +339,43 @@ fun ModelPickersCard(
                                 },
                             )
                         }
-                        HorizontalDivider(color = HorizonCyan.copy(alpha = 0.18f), modifier = Modifier.padding(vertical = 4.dp))
-                        Text(
-                            text = "OPENROUTER · AFTER A PAUSE",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StarlightMuted,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        )
-                        OpenRouterSpeechModel.entries.filter { !it.isLive }.forEach { model ->
-                            val choice = VoiceChoice.OpenRouter(model)
-                            VoiceMenuItem(
-                                label = choice.title,
-                                selected = choice == voiceChoice,
-                                onClick = {
-                                    onSelectVoice(choice)
-                                    showVoiceMenu = false
-                                },
+                        if (openRouterSaved || voiceChoice is VoiceChoice.OpenRouter) {
+                            HorizontalDivider(color = HorizonCyan.copy(alpha = 0.18f), modifier = Modifier.padding(vertical = 4.dp))
+                            Text(
+                                text = "OPENROUTER · LIVE (ALPHA)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StarlightMuted,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                             )
+                            OpenRouterSpeechModel.entries.filter { it.isLive }.forEach { model ->
+                                val choice = VoiceChoice.OpenRouter(model)
+                                VoiceMenuItem(
+                                    label = choice.title,
+                                    selected = choice == voiceChoice,
+                                    onClick = {
+                                        onSelectVoice(choice)
+                                        showVoiceMenu = false
+                                    },
+                                )
+                            }
+                            HorizontalDivider(color = HorizonCyan.copy(alpha = 0.18f), modifier = Modifier.padding(vertical = 4.dp))
+                            Text(
+                                text = "OPENROUTER · AFTER A PAUSE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StarlightMuted,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            )
+                            OpenRouterSpeechModel.entries.filter { !it.isLive }.forEach { model ->
+                                val choice = VoiceChoice.OpenRouter(model)
+                                VoiceMenuItem(
+                                    label = choice.title,
+                                    selected = choice == voiceChoice,
+                                    onClick = {
+                                        onSelectVoice(choice)
+                                        showVoiceMenu = false
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -315,6 +385,12 @@ fun ModelPickersCard(
         Spacer(Modifier.height(8.dp))
         val hint = if (isRunning) {
             "Stop the session to change models."
+        } else if (isOffline) {
+            if (activeVoskSpec != null) {
+                "Using offline Vosk (${activeVoskSpec.displayName}). No audio leaves your phone."
+            } else {
+                "Tap Voice input to install Hindi or English (India) Vosk for offline voice input."
+            }
         } else {
             when (voiceChoice) {
                 VoiceChoice.Automatic -> "Automatic uses Soniox when a key is available, otherwise Android Speech."

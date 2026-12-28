@@ -61,10 +61,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -142,7 +144,13 @@ fun HomeScreen(
     onTryNextExternalAi: () -> Unit = {},
     onSelectExternalAi: (String) -> Unit = {},
     onOpenCustomProvider: () -> Unit = {},
+    onOpenOfflineSpeech: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val offlineSettings by com.example.core.offline.OfflineModeStore.state.collectAsState()
+    val installedVoskIds = remember(context, offlineSettings, state.engineMode) {
+        com.example.core.offline.VoskCatalog.installedModelIds(context)
+    }
     var typedCommand by remember { mutableStateOf("") }
     val pulseTransition = rememberInfiniteTransition(label = "cta_pulse")
     val pulseAlpha by pulseTransition.animateFloat(
@@ -551,6 +559,12 @@ fun HomeScreen(
                             geminiStaticModel = state.geminiStaticModel,
                             sonioxSaved = state.sonioxSaved,
                             openRouterSaved = state.openRouterSaved,
+                            offlineVoskModelId = offlineSettings.activeVoskModelId,
+                            installedVoskModelIds = installedVoskIds,
+                            onSelectOfflineVosk = { modelId ->
+                                com.example.core.offline.OfflineModeStore.selectVoskModel(context, modelId)
+                            },
+                            onOpenOfflineSpeech = onOpenOfflineSpeech,
                             onSelectVoice = onSelectVoice,
                         )
                     }

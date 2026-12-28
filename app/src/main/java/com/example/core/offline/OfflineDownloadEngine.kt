@@ -34,6 +34,8 @@ import java.util.zip.ZipInputStream
 enum class OfflineDownloadKind(val wire: String) {
     GGUF("gguf"),
     VOSK("vosk"),
+    VISION("vision"),
+    OCR("ocr"),
 }
 
 enum class OfflineDownloadStatus {
@@ -58,14 +60,8 @@ data class OfflineDownloadState(
 )
 
 /**
- * Resumable WorkManager downloader for offline GGUF brain models and Vosk speech models.
- * Enforces:
- * - Free-space check with safety buffer before writing
- * - HTTP Range resume using `.part` files
- * - Pause/Cancel preserving `.part` for instant resume (or full cleanup on delete/corruption)
- * - Optional Wi-Fi-only constraint (`NetworkType.UNMETERED`)
- * - Streaming SHA-256 checksum verification when checksum is provided
- * - Safe zip extraction blocking traversal, absolute paths, and oversized output
+ * Resumable WorkManager downloader for offline GGUF brain models, Vosk speech models,
+ * SmolVLM vision pair (GGUF + mmproj), and Tesseract OCR traineddata (`eng` + `hin`).
  */
 class OfflineAssetDownloadWorker(
     appContext: Context,
@@ -81,11 +77,14 @@ class OfflineAssetDownloadWorker(
         when (kind) {
             OfflineDownloadKind.GGUF -> downloadGguf(itemId)
             OfflineDownloadKind.VOSK -> downloadVosk(itemId)
+            OfflineDownloadKind.VISION -> downloadVision(itemId)
+            OfflineDownloadKind.OCR -> downloadOcr(itemId)
         }
     }
 
     private suspend fun downloadGguf(modelId: String): Result {
-        val spec = OfflineModelCatalog.findSpec(modelId)
+        val hfOverrides = OfflineModeStore.current(applicationContext).hfMetadataOverrides
+        val spec = OfflineModelCatalog.findSpec(modelId, hfOverrides)
             ?: return failure(modelId, OfflineDownloadKind.GGUF.wire, "Unknown GGUF model: $modelId")
 
         val root = OfflineModelCatalog.modelsRootDir(applicationContext)
@@ -140,6 +139,13 @@ class OfflineAssetDownloadWorker(
 
             if (OfflineModeStore.current(applicationContext).selectedModelId == null) {
                 OfflineModeStore.selectModel(applicationContext, modelId)
+            }
+
+            // Best-effort quick local benchmark right after download to rank models on this device.
+            runCatching {
+                val engine = OfflineLlmEngine(applicationContext)
+                engine.benchmark(spec)
+                engine.unload()
             }
 
             Result.success(
@@ -228,6 +234,138 @@ class OfflineAssetDownloadWorker(
         } catch (t: Throwable) {
             runCatching { stagingDir.deleteRecursively() }
             failure(modelId, OfflineDownloadKind.VOSK.wire, t.localizedMessage ?: "Vosk download failed.")
+        }
+    }
+
+    private suspend fun downloadVision(visionId: String): Result {
+        val spec = OfflineModelCatalog.VISION_MODEL_SPEC
+        if (visionId != spec.id) {
+            return failure(visionId, OfflineDownloadKind.VISION.wire, "Unknown vision model: $visionId")
+        }
+        val hw = OfflineModelCatalog.readDeviceSpecs(applicationContext)
+        if (!OfflineModelCatalog.isVisionCompatible(hw)) {
+            return failure(visionId, OfflineDownloadKind.VISION.wire, "Screen vision requires arm64-v8a and 6 GB+ RAM.")
+        }
+        val root = OfflineModelCatalog.visionRootDir(applicationContext)
+        if (!root.exists() && !root.mkdirs()) {
+            return failure(visionId, OfflineDownloadKind.VISION.wire, "Cannot create vision storage directory.")
+        }
+        val hfOverrides = OfflineModeStore.current(applicationContext).hfMetadataOverrides
+        val totalRemaining = spec.files.sumOf { fileSpec ->
+            val target = OfflineModelCatalog.visionFile(applicationContext, fileSpec)
+            if (target.isFile && OfflineModelCatalog.hasGgufMagic(target)) 0L
+            else {
+                val liveSize = hfOverrides[fileSpec.metadataKey(spec.repoId)]?.sizeBytes ?: 0L
+                val expected = if (liveSize > 0L) liveSize else fileSpec.fallbackSizeBytes
+                val partial = OfflineModelCatalog.visionPartialFile(applicationContext, fileSpec).length().coerceAtLeast(0L)
+                (expected - partial).coerceAtLeast(0L)
+            }
+        }
+        val freeBytes = runCatching { StatFs(root.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        if (!OfflineModelCatalog.hasEnoughSpaceFor(freeBytes, totalRemaining)) {
+            return failure(visionId, OfflineDownloadKind.VISION.wire, "Not enough free storage for SmolVLM Vision (+150 MB headroom).")
+        }
+
+        return try {
+            val fileCount = spec.files.size
+            spec.files.forEachIndexed { idx, fileSpec ->
+                val targetFile = OfflineModelCatalog.visionFile(applicationContext, fileSpec)
+                if (targetFile.isFile && OfflineModelCatalog.hasGgufMagic(targetFile)) return@forEachIndexed
+
+                val meta = hfOverrides[fileSpec.metadataKey(spec.repoId)]
+                val expectedSize = if (meta != null && meta.sizeBytes > 0L) meta.sizeBytes else fileSpec.fallbackSizeBytes
+                val expectedSha = meta?.sha256?.takeIf { it.length == 64 } ?: fileSpec.fallbackSha256
+                val partFile = OfflineModelCatalog.visionPartialFile(applicationContext, fileSpec)
+
+                downloadResumable(
+                    url = fileSpec.downloadUrl,
+                    partFile = partFile,
+                    expectedSizeBytes = expectedSize,
+                    itemId = visionId,
+                    kind = OfflineDownloadKind.VISION,
+                    maxProgressPct = (((idx + 1) * 90) / fileCount).coerceIn(10, 90),
+                )
+
+                if (!OfflineModelCatalog.hasGgufMagic(partFile)) {
+                    runCatching { partFile.delete() }
+                    throw IOException("Downloaded vision file ${fileSpec.fileName} is invalid.")
+                }
+                if (expectedSha.length == 64) {
+                    setProgress(
+                        workDataOf(
+                            KEY_ITEM_ID to visionId,
+                            KEY_KIND to OfflineDownloadKind.VISION.wire,
+                            KEY_STAGE to STAGE_VERIFYING,
+                            KEY_PROGRESS to 94,
+                            KEY_BYTES_READ to partFile.length(),
+                            KEY_TOTAL_BYTES to expectedSize,
+                        ),
+                    )
+                    val actual = computeSha256(partFile) { isStopped }
+                    if (!actual.equals(expectedSha, ignoreCase = true)) {
+                        runCatching { partFile.delete() }
+                        throw IOException("SHA-256 mismatch on ${fileSpec.fileName}.")
+                    }
+                }
+                if (targetFile.exists()) targetFile.delete()
+                if (!partFile.renameTo(targetFile)) {
+                    partFile.copyTo(targetFile, overwrite = true)
+                    partFile.delete()
+                }
+            }
+
+            Result.success(
+                workDataOf(
+                    KEY_ITEM_ID to visionId,
+                    KEY_KIND to OfflineDownloadKind.VISION.wire,
+                ),
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            failure(visionId, OfflineDownloadKind.VISION.wire, t.localizedMessage ?: "Vision download failed.")
+        }
+    }
+
+    private suspend fun downloadOcr(bundleId: String): Result {
+        val tessDir = OfflineModelCatalog.ocrTessdataDir(applicationContext)
+        if (!tessDir.exists() && !tessDir.mkdirs()) {
+            return failure(bundleId, OfflineDownloadKind.OCR.wire, "Cannot create OCR tessdata directory.")
+        }
+        return try {
+            val langs = OfflineModelCatalog.OCR_LANGUAGE_SPECS
+            langs.forEachIndexed { idx, lang ->
+                val target = OfflineModelCatalog.ocrFile(applicationContext, lang)
+                if (target.isFile && target.length() > 100_000L) return@forEachIndexed
+                val part = OfflineModelCatalog.ocrPartialFile(applicationContext, lang)
+                downloadResumable(
+                    url = lang.downloadUrl,
+                    partFile = part,
+                    expectedSizeBytes = lang.fallbackSizeBytes,
+                    itemId = bundleId,
+                    kind = OfflineDownloadKind.OCR,
+                    maxProgressPct = (((idx + 1) * 95) / langs.size).coerceIn(20, 95),
+                )
+                if (part.length() < 100_000L) {
+                    runCatching { part.delete() }
+                    throw IOException("OCR file ${lang.fileName} is incomplete.")
+                }
+                if (target.exists()) target.delete()
+                if (!part.renameTo(target)) {
+                    part.copyTo(target, overwrite = true)
+                    part.delete()
+                }
+            }
+            Result.success(
+                workDataOf(
+                    KEY_ITEM_ID to bundleId,
+                    KEY_KIND to OfflineDownloadKind.OCR.wire,
+                ),
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            failure(bundleId, OfflineDownloadKind.OCR.wire, t.localizedMessage ?: "OCR download failed.")
         }
     }
 
@@ -492,6 +630,12 @@ object OfflineDownloadManager {
             }
             OfflineDownloadKind.VOSK -> VoskCatalog.findSpec(itemId)?.let {
                 runCatching { VoskCatalog.partialZipFile(context, it).delete() }
+            }
+            OfflineDownloadKind.VISION -> OfflineModelCatalog.VISION_MODEL_SPEC.files.forEach { f ->
+                runCatching { OfflineModelCatalog.visionPartialFile(context, f).delete() }
+            }
+            OfflineDownloadKind.OCR -> OfflineModelCatalog.OCR_LANGUAGE_SPECS.forEach { lang ->
+                runCatching { OfflineModelCatalog.ocrPartialFile(context, lang).delete() }
             }
         }
     }

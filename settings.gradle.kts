@@ -21,7 +21,10 @@ dependencyResolutionManagement {
     mavenCentral()
     maven {
       url = uri("https://jitpack.io")
-      content { includeGroup("com.github.k2-fsa") }
+      content {
+        includeGroup("com.github.k2-fsa")
+        includeGroup("cz.adaptech.tesseract4android")
+      }
     }
   }
 }

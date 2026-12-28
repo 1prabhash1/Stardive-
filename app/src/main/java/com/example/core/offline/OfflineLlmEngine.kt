@@ -17,7 +17,7 @@ data class OfflineLlmResponse(
 
 /**
  * Local on-device `llama.cpp` GGUF engine running strictly offline via `dev.ffmpegkit.llama`.
- * Supports `arm64-v8a` devices and gracefully reports if the device ABI is unsupported.
+ * Supports `arm64-v8a` devices, automatic post-download tok/s benchmarking, and graceful ABI checks.
  */
 class OfflineLlmEngine(context: Context) {
 
@@ -62,6 +62,55 @@ class OfflineLlmEngine(context: Context) {
         }
     }
 
+    /**
+     * Runs a short deterministic local benchmark and persists measured tokens/sec to re-rank models.
+     * Returns null when unsupported (e.g., non-arm64 ABI or model unavailable).
+     */
+    suspend fun benchmark(modelSpec: OfflineModelSpec): Float? = withContext(Dispatchers.IO) {
+        runCatching {
+            val specs = OfflineModelCatalog.readDeviceSpecs(appContext)
+            if (!specs.isArm64) return@runCatching null
+            val modelFile = OfflineModelCatalog.modelFile(appContext, modelSpec)
+            if (!modelFile.isFile || !OfflineModelCatalog.hasGgufMagic(modelFile)) return@runCatching null
+            mutex.withLock {
+                val model = ensureLoaded(modelSpec, modelFile.absolutePath)
+                val startNs = System.nanoTime()
+                val res = Llama.complete(
+                    model = model,
+                    prompt = "Reply in one short sentence: Offline benchmark check.",
+                    systemPrompt = "You are a concise on-device assistant.",
+                    maxTokens = 24,
+                )
+                val elapsedSec = ((System.nanoTime() - startNs).coerceAtLeast(1L)).toDouble() / 1_000_000_000.0
+                val tokPerSec = if (res.tokensPerSecond > 0f) {
+                    res.tokensPerSecond
+                } else {
+                    (res.tokensGenerated.coerceAtLeast(1) / elapsedSec).toFloat()
+                }
+                if (tokPerSec > 0f) {
+                    OfflineModeStore.recordModelBenchmark(appContext, modelSpec.id, tokPerSec)
+                    tokPerSec
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * SmolVLM vision capability hook for Android 11+ screenshots when Accessibility + OCR are unclear.
+     * Currently `dev.ffmpegkit-maintained:llama-android:0.1.1` exposes text-only `Llama.complete` without
+     * multimodal `mmproj` image embedding bindings, so this honestly returns null so the scanner falls
+     * back cleanly to Accessibility + Tesseract OCR without fabricating descriptions.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun describeScreenshotWithVision(jpegBytes: ByteArray): String? = withContext(Dispatchers.IO) {
+        val specs = OfflineModelCatalog.readDeviceSpecs(appContext)
+        if (!OfflineModelCatalog.isVisionCompatible(specs)) return@withContext null
+        if (!OfflineModelCatalog.isVisionInstalled(appContext)) return@withContext null
+        null
+    }
+
     suspend fun unload() = withContext(Dispatchers.IO) {
         mutex.withLock {
             loadedModel?.let { runCatching { Llama.releaseModel(it) } }
@@ -84,7 +133,7 @@ class OfflineLlmEngine(context: Context) {
             contextSize = spec.recommendedContextSize,
             threads = threads,
             gpuLayers = 0,
-            temperature = 0.35f,
+            temperature = 0.25f,
             topP = 0.9f,
             topK = 40,
             seed = -1,

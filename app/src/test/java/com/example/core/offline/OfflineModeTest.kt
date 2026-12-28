@@ -34,7 +34,7 @@ class OfflineModeTest {
 
     @Test
     fun modelAndVoskCatalogUrlsSizesAndChecksumsAreExact() {
-        assertEquals(3, OfflineModelCatalog.SUPPORTED_MODELS.size)
+        assertEquals(4, OfflineModelCatalog.SUPPORTED_MODELS.size)
 
         val qwen = OfflineModelCatalog.findSpec(OfflineModelCatalog.MODEL_ID_QWEN_05B)!!
         assertEquals(
@@ -237,5 +237,142 @@ class OfflineModeTest {
         assertEquals(ReadinessStatus.FAIL, report.items.first { it.id == "model" }.status)
         assertEquals(ReadinessStatus.FAIL, report.items.first { it.id == "speech_input" }.status)
         assertEquals(ReadinessStatus.PASS, report.items.first { it.id == "safety" }.status)
+    }
+
+    @Test
+    fun hfTreeJsonParserExtractsLfsSizeAndSha256() {
+        val sampleJson = """
+            [
+              {
+                "type": "file",
+                "path": "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
+                "size": 123,
+                "lfs": {
+                  "oid": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                  "size": 986049344
+                }
+              },
+              {
+                "type": "file",
+                "path": "README.md",
+                "size": 4500
+              }
+            ]
+        """.trimIndent()
+        val parsed = HuggingFaceCatalogClient.parseTreeJson(
+            repoId = "bartowski/Qwen2.5-1.5B-Instruct-GGUF",
+            jsonText = sampleJson,
+            targetFiles = setOf("Qwen2.5-1.5B-Instruct-Q4_K_M.gguf"),
+        )
+        val gguf = parsed["bartowski/Qwen2.5-1.5B-Instruct-GGUF/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf"]
+        assertNotNull(gguf)
+        assertEquals(986_049_344L, gguf!!.sizeBytes)
+        assertEquals("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", gguf.sha256)
+        assertNull(parsed["bartowski/Qwen2.5-1.5B-Instruct-GGUF/README.md"])
+    }
+
+    @Test
+    fun compatibilityFilterVisionGateAndBenchmarkRerankingWork() {
+        val gb = 1024L * 1024L * 1024L
+        val lowRam = DeviceHardwareSpecs(
+            totalRamBytes = 4L * gb,
+            availableRamBytes = 2L * gb,
+            freeStorageBytes = 10L * gb,
+            isArm64 = true,
+            primaryAbi = "arm64-v8a",
+        )
+        assertFalse(OfflineModelCatalog.isVisionCompatible(lowRam))
+        val lowModels = OfflineModelCatalog.compatibleBrainModels(lowRam)
+        assertTrue(lowModels.isNotEmpty())
+        assertTrue(lowModels.size <= 3)
+        assertFalse(lowModels.any { it.id == OfflineModelCatalog.MODEL_ID_LLAMA_3B })
+
+        val highRam = DeviceHardwareSpecs(
+            totalRamBytes = 8L * gb,
+            availableRamBytes = 5L * gb,
+            freeStorageBytes = 20L * gb,
+            isArm64 = true,
+            primaryAbi = "arm64-v8a",
+        )
+        assertTrue(OfflineModelCatalog.isVisionCompatible(highRam))
+        val highModels = OfflineModelCatalog.compatibleBrainModels(highRam)
+        assertTrue(highModels.size <= 3)
+
+        // Benchmark re-ranking puts the fastest measured model first and marks it recommended.
+        val benchmarks = mapOf(
+            OfflineModelCatalog.MODEL_ID_QWEN_05B to 42.0f,
+            OfflineModelCatalog.MODEL_ID_LLAMA_1B to 28.0f,
+        )
+        val reranked = OfflineModelCatalog.compatibleBrainModels(
+            specs = highRam,
+            benchmarksTokPerSec = benchmarks,
+        )
+        assertEquals(OfflineModelCatalog.MODEL_ID_QWEN_05B, reranked.first().id)
+        assertEquals(
+            OfflineModelCatalog.MODEL_ID_QWEN_05B,
+            OfflineModelCatalog.recommendedVisibleModelId(reranked, 8.0, benchmarks),
+        )
+        // Non-arm64 hides all brain and vision models.
+        val x86 = highRam.copy(primaryAbi = "x86_64", isArm64 = false)
+        assertTrue(OfflineModelCatalog.compatibleBrainModels(x86).isEmpty())
+        assertFalse(OfflineModelCatalog.isVisionCompatible(x86))
+    }
+
+    @Test
+    fun jsonActionParserAllowsSafeActionsAndRejectsRawCoordinates() {
+        val validElements = setOf(1, 2, 3)
+
+        val tap = OfflineJsonActionParser.parse("""{"action":"tap","element":2}""", validElements)
+        assertTrue(tap is JsonActionParseResult.Valid && tap.command == OfflineActionCommand.Tap(2))
+
+        val type = OfflineJsonActionParser.parse("""{"action":"type","element":1,"text":"hello"}""", validElements)
+        assertTrue(type is JsonActionParseResult.Valid && type.command == OfflineActionCommand.Type(1, "hello"))
+
+        val scroll = OfflineJsonActionParser.parse("""{"action":"scroll","direction":"down"}""", validElements)
+        assertTrue(scroll is JsonActionParseResult.Valid && scroll.command == OfflineActionCommand.Scroll(ScrollDirection.DOWN))
+
+        val openApp = OfflineJsonActionParser.parse("""{"action":"open_app","app":"Settings"}""", validElements)
+        assertTrue(openApp is JsonActionParseResult.Valid && openApp.command == OfflineActionCommand.OpenApp("Settings"))
+
+        val back = OfflineJsonActionParser.parse("""{"action":"back"}""", validElements)
+        assertTrue(back is JsonActionParseResult.Valid && back.command == OfflineActionCommand.Back)
+
+        val home = OfflineJsonActionParser.parse("""{"action":"home"}""", validElements)
+        assertTrue(home is JsonActionParseResult.Valid && home.command == OfflineActionCommand.Home)
+
+        // Reject raw coordinates
+        assertTrue(OfflineJsonActionParser.parse("""{"action":"tap","x":120,"y":400}""", validElements) is JsonActionParseResult.Rejected)
+        assertTrue(OfflineJsonActionParser.parse("""{"action":"tap","element":2,"coordinates":[10,20]}""", validElements) is JsonActionParseResult.Rejected)
+        // Reject out-of-range element numbers
+        assertTrue(OfflineJsonActionParser.parse("""{"action":"tap","element":99}""", validElements) is JsonActionParseResult.Rejected)
+        // Reject disallowed actions
+        assertTrue(OfflineJsonActionParser.parse("""{"action":"shell","cmd":"rm -rf /"}""", validElements) is JsonActionParseResult.Rejected)
+    }
+
+    @Test
+    fun safetyGuardConfirmsInstallAndPermissionsSummaryCountsEight() {
+        assertTrue(OfflineSafetyGuard.requiresConfirmation("install WhatsApp APK"))
+        assertTrue(OfflineSafetyGuard.requiresConfirmation("ऐप इनस्टॉल करो"))
+
+        val empty = com.example.ui.SessionUiState()
+        val s0 = com.example.ui.screens.summarizePermissions(empty)
+        assertEquals(8, s0.total)
+        assertTrue(s0.completed in 0..8)
+
+        val allOn = empty.copy(
+            accessibilityConnected = true,
+            micPermissionGranted = true,
+            overlayPermissionGranted = true,
+            mediaProjectionReady = true,
+            notificationAccessEnabled = true,
+            clipboardPermissionEnabled = true,
+            wakeWordEnabled = true,
+            wakeWordReady = true,
+            personalizationEnabled = true,
+        )
+        val s8 = com.example.ui.screens.summarizePermissions(allOn)
+        assertEquals(8, s8.completed)
+        assertEquals("8/8", s8.fractionLabel)
+        assertTrue(s8.allComplete)
     }
 }

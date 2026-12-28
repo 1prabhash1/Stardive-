@@ -4,9 +4,16 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.os.StatFs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 data class DeviceHardwareSpecs(
     val totalRamBytes: Long,
@@ -30,8 +37,20 @@ enum class OfflineModelFamily {
     LLAMA32,
 }
 
+data class HfFileMetadata(
+    val repoId: String,
+    val fileName: String,
+    val sizeBytes: Long,
+    val sha256: String,
+    val fetchedAtMs: Long = System.currentTimeMillis(),
+) {
+    val key: String get() = "$repoId/$fileName"
+    val hasValidSha256: Boolean get() = sha256.length == 64
+}
+
 data class OfflineModelSpec(
     val id: String,
+    val repoId: String,
     val displayName: String,
     val shortName: String,
     val fileName: String,
@@ -40,6 +59,7 @@ data class OfflineModelSpec(
     val approxSizeLabel: String,
     val sha256Checksum: String,
     val license: String,
+    val minRamGb: Double,
     val ramTierLabel: String,
     val expectedAbility: String,
     val disclaimer: String = OfflineModelCatalog.UNIVERSAL_DISCLAIMER,
@@ -48,78 +68,388 @@ data class OfflineModelSpec(
 ) {
     val isChecksumAvailable: Boolean
         get() = sha256Checksum.length == 64
+
+    val metadataKey: String
+        get() = "$repoId/$fileName"
+
+    fun withLiveMetadata(override: HfFileMetadata?): OfflineModelSpec {
+        if (override == null) return this
+        val size = if (override.sizeBytes > 0L) override.sizeBytes else exactSizeBytes
+        val sha = if (override.hasValidSha256) override.sha256 else sha256Checksum
+        val approx = if (size > 0L) formatApproxSize(size) else approxSizeLabel
+        return copy(exactSizeBytes = size, approxSizeLabel = approx, sha256Checksum = sha)
+    }
+
+    private fun formatApproxSize(bytes: Long): String {
+        val mb = bytes.toDouble() / (1024.0 * 1024.0)
+        return if (mb >= 1024.0) {
+            String.format(Locale.US, "~%.2f GB", mb / 1024.0)
+        } else {
+            String.format(Locale.US, "~%.0f MB", mb)
+        }
+    }
+}
+
+data class VisionFileSpec(
+    val fileName: String,
+    val downloadUrl: String,
+    val fallbackSizeBytes: Long,
+    val fallbackSha256: String = "",
+) {
+    fun metadataKey(repoId: String): String = "$repoId/$fileName"
+}
+
+data class OfflineVisionModelSpec(
+    val id: String,
+    val repoId: String,
+    val displayName: String,
+    val minRamGb: Double,
+    val license: String,
+    val files: List<VisionFileSpec>,
+    val description: String,
+) {
+    fun totalSizeBytes(metadataOverrides: Map<String, HfFileMetadata>): Long =
+        files.sumOf { f ->
+            val live = metadataOverrides[f.metadataKey(repoId)]?.sizeBytes ?: 0L
+            if (live > 0L) live else f.fallbackSizeBytes
+        }
+
+    fun approxSizeLabel(metadataOverrides: Map<String, HfFileMetadata>): String {
+        val total = totalSizeBytes(metadataOverrides)
+        val mb = total.toDouble() / (1024.0 * 1024.0)
+        return String.format(Locale.US, "~%.0f MB", mb)
+    }
+}
+
+data class OfflineOcrLangSpec(
+    val code: String,
+    val displayName: String,
+    val fileName: String,
+    val downloadUrl: String,
+    val fallbackSizeBytes: Long,
+    val approxSizeLabel: String,
+)
+
+/**
+ * Approved-only Hugging Face catalog client that fetches exact file size and SHA-256 (`lfs.oid`)
+ * from `https://huggingface.co/api/models/{repo}/tree/main`. Never supports open search.
+ */
+object HuggingFaceCatalogClient {
+
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+
+    /** Pure parser for the Hugging Face `/api/models/{repo}/tree/main` JSON array. */
+    fun parseTreeJson(repoId: String, jsonText: String, targetFiles: Set<String>): Map<String, HfFileMetadata> {
+        val out = linkedMapOf<String, HfFileMetadata>()
+        val arr = JSONArray(jsonText)
+        val now = System.currentTimeMillis()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val path = obj.optString("path", "").trim()
+            if (path.isEmpty() || (targetFiles.isNotEmpty() && path !in targetFiles)) continue
+            val lfs = obj.optJSONObject("lfs")
+            val size = when {
+                lfs != null && lfs.optLong("size", 0L) > 0L -> lfs.optLong("size", 0L)
+                obj.optLong("size", 0L) > 0L -> obj.optLong("size", 0L)
+                else -> 0L
+            }
+            val sha = lfs?.optString("oid", "").orEmpty().trim().lowercase(Locale.ROOT)
+                .takeIf { it.length == 64 }
+                .orEmpty()
+            val entry = HfFileMetadata(
+                repoId = repoId,
+                fileName = path,
+                sizeBytes = size,
+                sha256 = sha,
+                fetchedAtMs = now,
+            )
+            out[entry.key] = entry
+        }
+        return out
+    }
+
+    suspend fun fetchApprovedMetadata(): Result<Map<String, HfFileMetadata>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val merged = linkedMapOf<String, HfFileMetadata>()
+            val reposAndFiles = buildMap<String, MutableSet<String>> {
+                OfflineModelCatalog.SUPPORTED_MODELS.forEach { spec ->
+                    getOrPut(spec.repoId) { linkedSetOf() }.add(spec.fileName)
+                }
+                val vision = OfflineModelCatalog.VISION_MODEL_SPEC
+                vision.files.forEach { file ->
+                    getOrPut(vision.repoId) { linkedSetOf() }.add(file.fileName)
+                }
+            }
+            for ((repoId, files) in reposAndFiles) {
+                if (repoId !in OfflineModelCatalog.APPROVED_REPOS) continue
+                val url = "https://huggingface.co/api/models/$repoId/tree/main"
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "Stardive-Android-Offline")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("Hugging Face API returned HTTP ${resp.code} for $repoId")
+                    }
+                    val body = resp.body?.string().orEmpty()
+                    if (body.isNotBlank()) {
+                        merged.putAll(parseTreeJson(repoId, body, files))
+                    }
+                }
+            }
+            merged
+        }
+    }
+
+    fun encodeCache(map: Map<String, HfFileMetadata>): String {
+        val arr = JSONArray()
+        map.values.forEach { entry ->
+            arr.put(
+                JSONObject()
+                    .put("repo", entry.repoId)
+                    .put("file", entry.fileName)
+                    .put("size", entry.sizeBytes)
+                    .put("sha", entry.sha256)
+                    .put("ts", entry.fetchedAtMs),
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodeCache(raw: String?): Map<String, HfFileMetadata> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val map = linkedMapOf<String, HfFileMetadata>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val repo = o.optString("repo", "").trim()
+                val file = o.optString("file", "").trim()
+                if (repo.isEmpty() || file.isEmpty() || repo !in OfflineModelCatalog.APPROVED_REPOS) continue
+                val entry = HfFileMetadata(
+                    repoId = repo,
+                    fileName = file,
+                    sizeBytes = o.optLong("size", 0L),
+                    sha256 = o.optString("sha", "").trim(),
+                    fetchedAtMs = o.optLong("ts", 0L),
+                )
+                map[entry.key] = entry
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
 }
 
 /**
- * Catalog and hardware-based recommendation engine for local `llama.cpp` GGUF models.
- * All downloaded GGUF files live under `noBackupFilesDir/offline_models/gguf/`.
+ * Approved-list catalog and hardware compatibility engine for local `llama.cpp` GGUF brain models,
+ * SmolVLM-500M screen vision (6 GB+ RAM only), and Tesseract offline OCR (`eng` + `hin`).
  */
 object OfflineModelCatalog {
 
     const val UNIVERSAL_DISCLAIMER = "Can make mistakes; no live information."
     const val SAFETY_STORAGE_BUFFER_BYTES = 150L * 1024L * 1024L // 150 MB headroom
+    const val MAX_VISIBLE_BRAIN_MODELS = 3
+    const val VISION_MIN_RAM_GB = 6.0
 
     const val MODEL_ID_QWEN_05B = "qwen2_5_0_5b"
     const val MODEL_ID_LLAMA_1B = "llama_3_2_1b"
+    const val MODEL_ID_QWEN_15B = "qwen2_5_1_5b"
     const val MODEL_ID_LLAMA_3B = "llama_3_2_3b"
 
-    private const val HF_BASE = "https://huggingface.co/bartowski"
+    const val VISION_MODEL_ID_SMOLVLM_500M = "smolvlm_500m_q8"
+    const val OCR_BUNDLE_ID = "eng_hin"
+
+    private const val HF_BARTOWSKI_BASE = "https://huggingface.co/bartowski"
+    private const val HF_GGML_ORG_BASE = "https://huggingface.co/ggml-org"
+    private const val TESSDATA_FAST_BASE = "https://github.com/tesseract-ocr/tessdata_fast/raw/main"
+
+    val APPROVED_REPOS: Set<String> = setOf(
+        "bartowski/Qwen2.5-0.5B-Instruct-GGUF",
+        "bartowski/Qwen2.5-1.5B-Instruct-GGUF",
+        "bartowski/Llama-3.2-1B-Instruct-GGUF",
+        "bartowski/Llama-3.2-3B-Instruct-GGUF",
+        "ggml-org/SmolVLM-500M-Instruct-GGUF",
+    )
 
     val SUPPORTED_MODELS: List<OfflineModelSpec> = listOf(
         OfflineModelSpec(
             id = MODEL_ID_QWEN_05B,
+            repoId = "bartowski/Qwen2.5-0.5B-Instruct-GGUF",
             displayName = "Qwen2.5 0.5B Instruct",
             shortName = "Qwen2.5 0.5B",
             fileName = "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
-            downloadUrl = "$HF_BASE/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
+            downloadUrl = "$HF_BARTOWSKI_BASE/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
             exactSizeBytes = 397_808_192L,
             approxSizeLabel = "~400 MB",
             sha256Checksum = "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653",
             license = "Apache 2.0",
-            ramTierLabel = "Under 5.5 GB RAM",
+            minRamGb = 2.0,
+            ramTierLabel = "2+ GB RAM",
             expectedAbility = "Short English replies; weak Hindi",
             family = OfflineModelFamily.QWEN25,
             recommendedContextSize = 1024,
         ),
         OfflineModelSpec(
             id = MODEL_ID_LLAMA_1B,
+            repoId = "bartowski/Llama-3.2-1B-Instruct-GGUF",
             displayName = "Llama 3.2 1B Instruct",
             shortName = "Llama 3.2 1B",
             fileName = "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
-            downloadUrl = "$HF_BASE/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+            downloadUrl = "$HF_BARTOWSKI_BASE/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf",
             exactSizeBytes = 807_694_464L,
             approxSizeLabel = "~808 MB",
             sha256Checksum = "6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83",
             license = "Llama 3.2 Community",
-            ramTierLabel = "5.5 to 7.5 GB RAM",
+            minRamGb = 3.5,
+            ramTierLabel = "3.5+ GB RAM",
             expectedAbility = "Chat, short summaries, basic Hindi",
             family = OfflineModelFamily.LLAMA32,
             recommendedContextSize = 1536,
         ),
         OfflineModelSpec(
+            id = MODEL_ID_QWEN_15B,
+            repoId = "bartowski/Qwen2.5-1.5B-Instruct-GGUF",
+            displayName = "Qwen2.5 1.5B Instruct",
+            shortName = "Qwen2.5 1.5B",
+            fileName = "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
+            downloadUrl = "$HF_BARTOWSKI_BASE/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
+            exactSizeBytes = 986_049_824L,
+            approxSizeLabel = "~986 MB",
+            sha256Checksum = "",
+            license = "Apache 2.0",
+            minRamGb = 4.5,
+            ramTierLabel = "4.5+ GB RAM",
+            expectedAbility = "Stronger JSON actions, English & basic Hindi",
+            family = OfflineModelFamily.QWEN25,
+            recommendedContextSize = 1536,
+        ),
+        OfflineModelSpec(
             id = MODEL_ID_LLAMA_3B,
+            repoId = "bartowski/Llama-3.2-3B-Instruct-GGUF",
             displayName = "Llama 3.2 3B Instruct",
             shortName = "Llama 3.2 3B",
             fileName = "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
-            downloadUrl = "$HF_BASE/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+            downloadUrl = "$HF_BARTOWSKI_BASE/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
             exactSizeBytes = 2_019_377_696L,
             approxSizeLabel = "~2 GB",
             sha256Checksum = "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff",
             license = "Llama 3.2 Community",
-            ramTierLabel = "Over 7.5 GB RAM",
+            minRamGb = 6.5,
+            ramTierLabel = "6.5+ GB RAM",
             expectedAbility = "Better drafts & short multi-step tasks",
             family = OfflineModelFamily.LLAMA32,
             recommendedContextSize = 2048,
         ),
     )
 
-    fun findSpec(modelId: String?): OfflineModelSpec? =
-        if (modelId.isNullOrBlank()) null else SUPPORTED_MODELS.firstOrNull { it.id == modelId }
+    val VISION_MODEL_SPEC = OfflineVisionModelSpec(
+        id = VISION_MODEL_ID_SMOLVLM_500M,
+        repoId = "ggml-org/SmolVLM-500M-Instruct-GGUF",
+        displayName = "SmolVLM 500M Vision",
+        minRamGb = VISION_MIN_RAM_GB,
+        license = "Apache 2.0",
+        files = listOf(
+            VisionFileSpec(
+                fileName = "SmolVLM-500M-Instruct-Q8_0.gguf",
+                downloadUrl = "$HF_GGML_ORG_BASE/SmolVLM-500M-Instruct-GGUF/resolve/main/SmolVLM-500M-Instruct-Q8_0.gguf",
+                fallbackSizeBytes = 436_809_344L,
+            ),
+            VisionFileSpec(
+                fileName = "mmproj-SmolVLM-500M-Instruct-Q8_0.gguf",
+                downloadUrl = "$HF_GGML_ORG_BASE/SmolVLM-500M-Instruct-GGUF/resolve/main/mmproj-SmolVLM-500M-Instruct-Q8_0.gguf",
+                fallbackSizeBytes = 109_000_000L,
+            ),
+        ),
+        description = "Fallback screen understanding on Android 11+ when accessibility labels and OCR are unclear. Requires 6 GB+ RAM.",
+    )
+
+    val OCR_LANGUAGE_SPECS: List<OfflineOcrLangSpec> = listOf(
+        OfflineOcrLangSpec(
+            code = "eng",
+            displayName = "English OCR",
+            fileName = "eng.traineddata",
+            downloadUrl = "$TESSDATA_FAST_BASE/eng.traineddata",
+            fallbackSizeBytes = 4_113_088L,
+            approxSizeLabel = "~4 MB",
+        ),
+        OfflineOcrLangSpec(
+            code = "hin",
+            displayName = "Hindi OCR",
+            fileName = "hin.traineddata",
+            downloadUrl = "$TESSDATA_FAST_BASE/hin.traineddata",
+            fallbackSizeBytes = 941_826L,
+            approxSizeLabel = "~1 MB",
+        ),
+    )
+
+    fun findSpec(modelId: String?, metadataOverrides: Map<String, HfFileMetadata> = emptyMap()): OfflineModelSpec? {
+        if (modelId.isNullOrBlank()) return null
+        val base = SUPPORTED_MODELS.firstOrNull { it.id == modelId } ?: return null
+        return base.withLiveMetadata(metadataOverrides[base.metadataKey])
+    }
 
     fun recommendModelId(totalRamGb: Double): String = when {
         totalRamGb < 5.5 -> MODEL_ID_QWEN_05B
         totalRamGb <= 7.5 -> MODEL_ID_LLAMA_1B
         else -> MODEL_ID_LLAMA_3B
+    }
+
+    fun isVisionCompatible(specs: DeviceHardwareSpecs): Boolean =
+        specs.isArm64 && specs.totalRamGb >= VISION_MIN_RAM_GB
+
+    /**
+     * Filters to models that fit the device's RAM, free storage (+ headroom), and arm64-v8a ABI.
+     * Hides incompatible models, caps the list at [MAX_VISIBLE_BRAIN_MODELS] (3), and re-ranks
+     * downloaded models fastest-first using persisted local benchmark tok/s scores.
+     */
+    fun compatibleBrainModels(
+        specs: DeviceHardwareSpecs,
+        installedIds: Set<String> = emptySet(),
+        benchmarksTokPerSec: Map<String, Float> = emptyMap(),
+        metadataOverrides: Map<String, HfFileMetadata> = emptyMap(),
+    ): List<OfflineModelSpec> {
+        if (!specs.isArm64) return emptyList()
+
+        val resolved = SUPPORTED_MODELS.map { it.withLiveMetadata(metadataOverrides[it.metadataKey]) }
+        val fitting = resolved.filter { model ->
+            val installed = model.id in installedIds
+            val fitsRam = specs.totalRamGb >= model.minRamGb
+            val fitsStorage = installed || hasEnoughSpaceFor(specs.freeStorageBytes, model.exactSizeBytes)
+            fitsRam && fitsStorage
+        }
+        if (fitting.isEmpty()) return emptyList()
+
+        val hwRecommended = recommendModelId(specs.totalRamGb)
+        // Prefer keeping the hardware-recommended model and downloaded models inside the top 3.
+        val sorted = fitting.sortedWith(
+            compareByDescending<OfflineModelSpec> { it.id in installedIds }
+                .thenByDescending { benchmarksTokPerSec[it.id] ?: -1f }
+                .thenByDescending { it.id == hwRecommended }
+                .thenByDescending { it.minRamGb },
+        )
+        return sorted.take(MAX_VISIBLE_BRAIN_MODELS)
+    }
+
+    /** Picks the single "Recommended" badge ID among the visible compatible models. */
+    fun recommendedVisibleModelId(
+        visibleModels: List<OfflineModelSpec>,
+        totalRamGb: Double,
+        benchmarksTokPerSec: Map<String, Float> = emptyMap(),
+    ): String? {
+        if (visibleModels.isEmpty()) return null
+        val hwRec = recommendModelId(totalRamGb)
+        val benchmarked = visibleModels
+            .filter { (benchmarksTokPerSec[it.id] ?: 0f) > 0f }
+            .maxByOrNull { benchmarksTokPerSec[it.id] ?: 0f }
+        return benchmarked?.id
+            ?: visibleModels.firstOrNull { it.id == hwRec }?.id
+            ?: visibleModels.first().id
     }
 
     fun readDeviceSpecs(context: Context): DeviceHardwareSpecs {
@@ -146,6 +476,8 @@ object OfflineModelCatalog {
 
     fun hasEnoughSpaceFor(freeBytes: Long, remainingBytes: Long): Boolean =
         freeBytes >= (remainingBytes.coerceAtLeast(0L) + SAFETY_STORAGE_BUFFER_BYTES)
+
+    // --- GGUF Brain Storage ---
 
     fun modelsRootDir(context: Context): File =
         File(context.applicationContext.noBackupFilesDir, "offline_models/gguf")
@@ -183,6 +515,76 @@ object OfflineModelCatalog {
             OfflineModeStore.selectModel(context, downloadedModelIds(context).firstOrNull())
         }
         return ok
+    }
+
+    // --- SmolVLM Vision Storage ---
+
+    fun visionRootDir(context: Context): File =
+        File(context.applicationContext.noBackupFilesDir, "offline_models/vision")
+
+    fun visionFile(context: Context, fileSpec: VisionFileSpec): File =
+        File(visionRootDir(context), fileSpec.fileName)
+
+    fun visionPartialFile(context: Context, fileSpec: VisionFileSpec): File =
+        File(visionRootDir(context), "${fileSpec.fileName}.part")
+
+    fun isVisionInstalled(context: Context): Boolean =
+        VISION_MODEL_SPEC.files.all { spec ->
+            val f = visionFile(context, spec)
+            f.isFile && f.length() > 0L && hasGgufMagic(f)
+        }
+
+    fun visionPartialBytes(context: Context): Long =
+        VISION_MODEL_SPEC.files.sumOf { spec ->
+            val part = visionPartialFile(context, spec)
+            if (part.isFile) part.length().coerceAtLeast(0L) else 0L
+        }
+
+    fun deleteVisionModel(context: Context) {
+        runCatching { visionRootDir(context).deleteRecursively() }
+    }
+
+    // --- Tesseract Offline OCR (`eng` + `hin`) Storage ---
+
+    fun ocrRootDir(context: Context): File =
+        File(context.applicationContext.noBackupFilesDir, "offline_ocr")
+
+    fun ocrTessdataDir(context: Context): File =
+        File(ocrRootDir(context), "tessdata")
+
+    fun ocrFile(context: Context, lang: OfflineOcrLangSpec): File =
+        File(ocrTessdataDir(context), lang.fileName)
+
+    fun ocrPartialFile(context: Context, lang: OfflineOcrLangSpec): File =
+        File(ocrTessdataDir(context), "${lang.fileName}.part")
+
+    fun isOcrInstalled(context: Context): Boolean =
+        OCR_LANGUAGE_SPECS.all { lang ->
+            val f = ocrFile(context, lang)
+            f.isFile && f.length() > 100_000L
+        }
+
+    fun installedOcrLangCodes(context: Context): List<String> =
+        OCR_LANGUAGE_SPECS.filter { lang ->
+            val f = ocrFile(context, lang)
+            f.isFile && f.length() > 100_000L
+        }.map { it.code }
+
+    fun deleteOcrData(context: Context) {
+        runCatching { ocrRootDir(context).deleteRecursively() }
+    }
+
+    /** Deletes any leftover temporary screenshot files inside app cache / offline temp folder. */
+    fun clearTempScreenshotsAndCache(context: Context): Long {
+        var reclaimed = 0L
+        val tempDir = File(context.applicationContext.cacheDir, "offline_scan_tmp")
+        if (tempDir.exists()) {
+            tempDir.walkBottomUp().forEach { f ->
+                if (f.isFile) reclaimed += f.length()
+                runCatching { f.delete() }
+            }
+        }
+        return reclaimed
     }
 
     fun hasGgufMagic(file: File): Boolean {

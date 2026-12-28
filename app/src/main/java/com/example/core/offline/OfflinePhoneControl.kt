@@ -176,8 +176,9 @@ object OfflineSafetyGuard {
     private val confirmKeywords = listOf(
         "call", "dial", "phone", "send", "reply", "post", "email", "sms", "message",
         "delete", "remove", "erase", "uninstall", "wipe", "clear all",
+        "install", "apk", "download app", "sideload",
         "pay", "payment", "transfer", "upi", "buy", "order", "purchase", "checkout",
-        "कॉल", "भेजो", "मैसेज", "डिलीट", "हटाओ", "पैसे", "पेमेंट", "खरीदो",
+        "कॉल", "भेजो", "मैसेज", "डिलीट", "हटाओ", "इनस्टॉल", "पैसे", "पेमेंट", "खरीदो",
     )
 
     private val otpOrPasswordRegex = Regex(
@@ -215,6 +216,115 @@ object OfflineSafetyGuard {
                 else "${el.index}: $clean"
             }
             .take(40)
+}
+
+sealed interface OfflineActionCommand {
+    data class Tap(val elementNumber: Int) : OfflineActionCommand
+    data class Type(val elementNumber: Int, val text: String) : OfflineActionCommand
+    data class Scroll(val direction: ScrollDirection) : OfflineActionCommand
+    data object Back : OfflineActionCommand
+    data object Home : OfflineActionCommand
+    data class OpenApp(val appName: String) : OfflineActionCommand
+    data class Reply(val text: String) : OfflineActionCommand
+}
+
+sealed interface JsonActionParseResult {
+    data class Valid(val command: OfflineActionCommand) : JsonActionParseResult
+    data class Rejected(val reason: String) : JsonActionParseResult
+}
+
+/**
+ * Strict JSON validator for offline model outputs.
+ * - Allows ONLY: `tap`, `type`, `scroll`, `back`, `home`, `open_app` (and `reply`).
+ * - Rejects raw screen coordinates (`x`, `y`, `cx`, `cy`, `coord`, `coordinates`, `point`).
+ * - Requires element numbers strictly within `1..maxElement` (when elements exist).
+ */
+object OfflineJsonActionParser {
+
+    private val allowedActions = setOf("tap", "type", "scroll", "back", "home", "open_app", "reply")
+    private val forbiddenCoordinateKeys = setOf("x", "y", "cx", "cy", "px", "py", "coord", "coords", "coordinates", "point")
+
+    fun parse(rawOutput: String, validElementNumbers: Set<Int>): JsonActionParseResult {
+        val jsonText = extractFirstJsonObject(rawOutput)
+            ?: return JsonActionParseResult.Rejected("Model did not return a JSON object.")
+        val obj = runCatching { JSONObject(jsonText) }.getOrNull()
+            ?: return JsonActionParseResult.Rejected("Invalid JSON syntax.")
+
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next().lowercase(Locale.ROOT)
+            if (key in forbiddenCoordinateKeys) {
+                return JsonActionParseResult.Rejected("Raw coordinates ('$key') are not allowed. Use an element number.")
+            }
+        }
+
+        val action = obj.optString("action", "").trim().lowercase(Locale.ROOT)
+        if (action !in allowedActions) {
+            return JsonActionParseResult.Rejected("Disallowed action '$action'. Allowed: tap, type, scroll, back, home, open_app.")
+        }
+
+        return when (action) {
+            "back" -> JsonActionParseResult.Valid(OfflineActionCommand.Back)
+            "home" -> JsonActionParseResult.Valid(OfflineActionCommand.Home)
+            "open_app" -> {
+                val app = obj.optString("app", obj.optString("target", "")).trim()
+                if (app.isEmpty()) JsonActionParseResult.Rejected("open_app requires 'app'.")
+                else JsonActionParseResult.Valid(OfflineActionCommand.OpenApp(app))
+            }
+            "scroll" -> {
+                val dirRaw = obj.optString("direction", "down").trim()
+                val dir = ScrollDirection.parse(dirRaw) ?: ScrollDirection.DOWN
+                JsonActionParseResult.Valid(OfflineActionCommand.Scroll(dir))
+            }
+            "tap" -> {
+                val elem = obj.optInt("element", -1)
+                if (elem <= 0 || (validElementNumbers.isNotEmpty() && elem !in validElementNumbers)) {
+                    JsonActionParseResult.Rejected("tap requires a valid visible 'element' number.")
+                } else {
+                    JsonActionParseResult.Valid(OfflineActionCommand.Tap(elem))
+                }
+            }
+            "type" -> {
+                val elem = obj.optInt("element", -1)
+                val text = obj.optString("text", "")
+                if (elem <= 0 || (validElementNumbers.isNotEmpty() && elem !in validElementNumbers)) {
+                    JsonActionParseResult.Rejected("type requires a valid visible 'element' number.")
+                } else if (text.isEmpty()) {
+                    JsonActionParseResult.Rejected("type requires non-empty 'text'.")
+                } else {
+                    JsonActionParseResult.Valid(OfflineActionCommand.Type(elem, text))
+                }
+            }
+            "reply" -> {
+                val text = obj.optString("text", "").trim()
+                if (text.isEmpty()) JsonActionParseResult.Rejected("reply requires non-empty 'text'.")
+                else JsonActionParseResult.Valid(OfflineActionCommand.Reply(text))
+            }
+            else -> JsonActionParseResult.Rejected("Unsupported action '$action'.")
+        }
+    }
+
+    private fun extractFirstJsonObject(raw: String): String? {
+        val start = raw.indexOf('{')
+        if (start < 0) return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until raw.length) {
+            val ch = raw[i]
+            when {
+                escaped -> escaped = false
+                ch == '\\' && inString -> escaped = true
+                ch == '"' -> inString = !inString
+                !inString && ch == '{' -> depth++
+                !inString && ch == '}' -> {
+                    depth--
+                    if (depth == 0) return raw.substring(start, i + 1)
+                }
+            }
+        }
+        return null
+    }
 }
 
 data class OfflineActionLogEntry(

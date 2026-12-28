@@ -135,6 +135,7 @@ fun SettingsScreen(
     onSetAssistantFeatureNotNeeded: (AssistantFeature, Boolean) -> Unit = { _, _ -> },
     onSetAssistantFeatureModelOverride: (AssistantFeature, String?) -> Unit = { _, _ -> },
     onOpenOfflineMode: (OfflineModeTab) -> Unit = {},
+    onOpenPermissions: () -> Unit = {},
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showingWarning by remember { mutableStateOf(false) }
@@ -247,36 +248,24 @@ fun SettingsScreen(
                         val myVoiceReady = remember(context, voiceOutputSettings) {
                             com.example.speech.MyVoiceCatalog.isReadyToSpeak(context)
                         }
-                        val readiness = remember(context, offlineSettings, state.accessibilityConnected, state.micPermissionGranted) {
-                            com.example.core.offline.OfflineReadinessChecker.check(context)
-                        }
-                        val steps = state.neuralLearning.stepsTrained
-                        val rules = state.learnedLessonsCount
-                        val learningBadge = when {
-                            steps > 0 && rules > 0 -> "$steps steps · $rules rules"
-                            steps > 0 -> "$steps steps"
-                            rules > 0 -> "$rules rules"
-                            else -> "Ready"
-                        }
+                        val permSummary = remember(state) { summarizePermissions(state) }
                         OfflineSettingsDashboard(
                             activeModelLabel = activeLabel,
                             activeModelReady = activeSpec != null,
                             voskInstalledCount = voskCount,
                             piperInstalledCount = piperCount,
                             myVoiceReady = myVoiceReady,
-                            accessibilityEnabled = state.accessibilityConnected,
-                            readinessReport = readiness,
+                            skipCountdowns = offlineSettings.skipActionCountdowns,
+                            permissionsCompleted = permSummary.completed,
+                            permissionsTotal = permSummary.total,
                             actionLogCount = offlineLogEntries.size,
-                            recentTapsCount = state.recentTaps.size,
-                            learningBadgeText = learningBadge,
+                            onToggleSkipCountdowns = { skip ->
+                                com.example.core.offline.OfflineModeStore.setSkipActionCountdowns(context, skip)
+                            },
                             onOpenModels = { onOpenOfflineMode(OfflineModeTab.MODELS) },
                             onOpenSpeech = { onOpenOfflineMode(OfflineModeTab.SPEECH) },
-                            onOpenVoiceOutput = onOpenVoiceOutput,
-                            onOpenReadiness = { onOpenOfflineMode(OfflineModeTab.READINESS) },
+                            onOpenPermissions = onOpenPermissions,
                             onOpenControlLog = { onOpenOfflineMode(OfflineModeTab.CONTROL) },
-                            onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-                            onOpenLearning = onOpenLearning,
-                            onOpenRecentTaps = onOpenRecentTaps,
                         )
                     }
                 } else {
@@ -649,117 +638,88 @@ fun SettingsScreen(
                     }
                 }
 
-                // Permissions & Control
+                // Permissions & Control (opens dedicated X/8 checklist page) + Online Voice Output
                 item(key = "permissions_section", contentType = "permissions") {
+                    val permSummary = remember(state) { summarizePermissions(state) }
+                    val permAccent = if (permSummary.allComplete) SignalEmerald else SignalAmber
                     SectionBlock(
                         title = stringResource(R.string.section_system),
-                        accent = SignalEmerald,
-                        footer = "Enable Stardive Voice Control so Stardive can read the screen and perform taps, swipes, and typing.",
+                        accent = permAccent,
+                        footer = "Tap Permissions & Control to complete all 8 system & safety items.",
                         modifier = Modifier.padding(horizontal = 20.dp),
                     ) {
-                        NeonGlassCard(
-                            cornerRadius = 20.dp,
-                            accent = SignalEmerald,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column {
-                                SystemRow(
-                                    icon = Icons.Rounded.AccessibilityNew,
-                                    title = "Accessibility Control",
-                                    status = if (state.accessibilityConnected) "Enabled" else "Turn On",
-                                    ready = state.accessibilityConnected,
-                                    onClick = onOpenAccessibilitySettings,
-                                    testTag = "settings_accessibility_row",
-                                )
-                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
-                                SystemRow(
-                                    icon = Icons.Rounded.Mic,
-                                    title = "Microphone",
-                                    status = if (state.micPermissionGranted) "Allowed" else "Allow",
-                                    ready = state.micPermissionGranted,
-                                    onClick = onRequestMicPermission,
-                                    testTag = "settings_mic_row",
-                                )
-                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
-                                SystemRow(
-                                    icon = Icons.Rounded.Layers,
-                                    title = "Floating Stop Button",
-                                    status = if (state.overlayPermissionGranted) "Enabled" else "Optional",
-                                    ready = state.overlayPermissionGranted,
-                                    onClick = onOpenOverlaySettings,
-                                    testTag = "settings_overlay_row",
-                                )
-                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
-                                FallbackCaptureRow(
-                                    captureReady = state.mediaProjectionReady,
-                                    onToggleCapture = onToggleMediaProjectionFallback,
-                                )
-                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
-                                SystemRow(
-                                    icon = Icons.Rounded.NotificationsActive,
-                                    title = stringResource(R.string.label_notification_access),
-                                    status = if (state.notificationAccessEnabled) "Enabled" else "Turn On",
-                                    ready = state.notificationAccessEnabled,
-                                    onClick = onOpenNotificationAccessSettings,
-                                    testTag = "settings_notification_access_row",
-                                )
-                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
-                                PermissionToggleRow(
-                                    icon = Icons.Rounded.ContentPaste,
-                                    title = stringResource(R.string.label_clipboard_access),
-                                    subtitle = stringResource(R.string.desc_clipboard_access),
-                                    enabled = state.clipboardPermissionEnabled,
-                                    onToggle = onSetClipboardEnabled,
-                                    rowTestTag = "settings_clipboard_row",
-                                    switchTestTag = "settings_clipboard_switch",
-                                )
-                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
-                                CustomWakeWordSettingsRow(
-                                    enabled = state.wakeWordEnabled &&
-                                        state.wakeTriggerMode == WakeTriggerMode.OFFLINE_MIC,
-                                    status = when {
-                                        state.wakeTriggerMode == WakeTriggerMode.NO_MIC_TRIGGERS &&
-                                            state.zeroMicModeSupported ->
-                                            "Zero-mic · Hey Google"
-                                        state.wakeWordEnabled && state.wakeWordBurstListening ->
-                                            "Burst listening · \"${state.wakeWordPhrase}\""
-                                        state.wakeWordEnabled && state.wakeWordWaitingForShake ->
-                                            "Shake to wake · mic off"
-                                        state.wakeWordEnabled && state.wakeWordListening ->
-                                            "Listening · \"${state.wakeWordPhrase}\""
-                                        state.wakeWordEnabled && !state.micPermissionGranted ->
-                                            "Allow mic to start listening"
-                                        state.wakeWordEnabled -> "Starting · \"${state.wakeWordPhrase}\""
-                                        !state.wakeWordLastError.isNullOrBlank() ->
-                                            state.wakeWordLastError
-                                        state.wakeWordReady -> "Off · \"${state.wakeWordPhrase}\""
-                                        else -> "Off · Record a sample first"
-                                    },
-                                    ready = (state.wakeTriggerMode == WakeTriggerMode.NO_MIC_TRIGGERS &&
-                                        state.zeroMicModeSupported) ||
-                                        (state.wakeWordEnabled && state.wakeWordListening),
-                                    onRowClick = onOpenWakeWord,
-                                    onToggle = { wantOn ->
-                                        if (wantOn && !state.wakeWordReady) {
-                                            onOpenWakeWord()
-                                        } else {
-                                            onToggleWakeWord(wantOn)
-                                        }
-                                    },
-                                )
-                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
-                                PersonalizationSettingsRow(
-                                    enabled = state.personalizationEnabled,
-                                    count = state.personalizationCount,
-                                    onRowClick = onOpenPersonalization,
-                                    onToggle = onTogglePersonalization,
-                                )
-                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            NeonGlassCard(
+                                cornerRadius = 20.dp,
+                                accent = permAccent,
+                                highlighted = !permSummary.allComplete,
+                                onClick = onOpenPermissions,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_permissions_card"),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 68.dp)
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(permAccent.copy(alpha = 0.18f)),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AccessibilityNew,
+                                            contentDescription = null,
+                                            tint = permAccent,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Permissions & Control",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StarlightWhite,
+                                        )
+                                        Text(
+                                            text = if (permSummary.allComplete) {
+                                                "All permissions complete"
+                                            } else {
+                                                "${permSummary.total - permSummary.completed} incomplete item(s)"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = StarlightMuted,
+                                        )
+                                    }
+                                    NeonGlowBadge(
+                                        text = permSummary.fractionLabel,
+                                        accent = permAccent,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = "Open Permissions & Control",
+                                        tint = StarlightMuted,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+
+                            NeonGlassCard(
+                                cornerRadius = 20.dp,
+                                accent = HorizonCyan,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
                                 SystemRow(
                                     icon = Icons.Rounded.RecordVoiceOver,
                                     title = stringResource(R.string.label_voice_output),
-                                    status = "${voiceOutputSettings.activeVoiceLabel} · ${voiceOutputSettings.geminiLiveVoice}",
-                                    ready = voiceOutputSettings.activeVoiceId != null,
+                                    status = "Gemini Live · ${voiceOutputSettings.geminiLiveVoice}",
+                                    ready = true,
                                     onClick = onOpenVoiceOutput,
                                     testTag = "settings_voice_output_row",
                                 )

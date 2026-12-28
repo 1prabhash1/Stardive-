@@ -1441,6 +1441,53 @@ class SessionController(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * Builds a one-shot [LiveTransport] using the user's configured Gemini Live auth mode
+     * so Settings → Voice Output can preview Gemini Live speaker voices with real audio.
+     */
+    fun createGeminiPreviewTransport(scope: kotlinx.coroutines.CoroutineScope): LiveTransport? {
+        val state = _uiState.value
+        val effective = LiveAuthMode.resolveEffective(
+            selected = state.liveAuthMode,
+            firebaseConfigured = state.firebaseLiveAvailable,
+            userKeySaved = state.geminiKeySaved,
+        )
+        return when (effective) {
+            LiveAuthMode.FIREBASE_NO_KEY -> {
+                val (ready, _) = checkFirebaseStatus()
+                when {
+                    ready -> FirebaseGeminiLiveTransport(scope = scope)
+                    secretStore.hasKey(SecretStore.Name.GEMINI) -> GeminiLiveClient(
+                        tokenProvider = DirectGeminiKeyTokenProvider { secretStore.get(SecretStore.Name.GEMINI) },
+                        scope = scope,
+                    )
+                    else -> null
+                }
+            }
+            LiveAuthMode.USER_API_KEY -> {
+                when {
+                    secretStore.hasKey(SecretStore.Name.GEMINI) -> GeminiLiveClient(
+                        tokenProvider = DirectGeminiKeyTokenProvider { secretStore.get(SecretStore.Name.GEMINI) },
+                        scope = scope,
+                    )
+                    checkFirebaseStatus().first -> FirebaseGeminiLiveTransport(scope = scope)
+                    else -> null
+                }
+            }
+            LiveAuthMode.BACKEND_RELAY -> {
+                val backendUrl = runCatching { LiveBackendClient.normalizedBaseUrl(state.liveBackendUrl) }
+                    .getOrNull() ?: return null
+                GeminiLiveClient(
+                    tokenProvider = LiveBackendClient(
+                        backendBaseUrlProvider = { backendUrl },
+                        clientAuthTokenProvider = { secretStore.get(SecretStore.Name.BACKEND_TOKEN) },
+                    ),
+                    scope = scope,
+                )
+            }
+        }
+    }
+
     private suspend fun startGeminiLiveSession(
         state: SessionUiState,
         accessibility: StardiveAccessibilityService,

@@ -24,9 +24,7 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Icon
@@ -45,11 +43,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.core.offline.OfflineReadinessReport
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonGlassDivider
 import com.example.ui.components.NeonGlowBadge
 import com.example.ui.components.NeonSectionHeader
+import com.example.ui.components.StardiveSliderSwitch
 import com.example.ui.theme.AuroraIndigo
 import com.example.ui.theme.DeepSpace
 import com.example.ui.theme.HorizonCyan
@@ -182,19 +180,15 @@ internal fun OfflineSettingsDashboard(
     voskInstalledCount: Int,
     piperInstalledCount: Int,
     myVoiceReady: Boolean,
-    accessibilityEnabled: Boolean,
-    readinessReport: OfflineReadinessReport,
+    skipCountdowns: Boolean,
+    permissionsCompleted: Int,
+    permissionsTotal: Int,
     actionLogCount: Int,
-    recentTapsCount: Int,
-    learningBadgeText: String,
+    onToggleSkipCountdowns: (Boolean) -> Unit,
     onOpenModels: () -> Unit,
     onOpenSpeech: () -> Unit,
-    onOpenVoiceOutput: () -> Unit,
-    onOpenReadiness: () -> Unit,
+    onOpenPermissions: () -> Unit,
     onOpenControlLog: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
-    onOpenLearning: () -> Unit,
-    onOpenRecentTaps: () -> Unit,
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -308,7 +302,7 @@ internal fun OfflineSettingsDashboard(
                             color = StarlightWhite,
                         )
                         Text(
-                            text = "Qwen2.5 0.5B · Llama 3.2 1B / 3B (GGUF)",
+                            text = "Approved Hugging Face catalog, Vision & OCR",
                             style = MaterialTheme.typography.bodySmall,
                             color = StarlightMuted,
                             maxLines = 1,
@@ -321,7 +315,7 @@ internal fun OfflineSettingsDashboard(
             }
         }
 
-        // VOICE PACKAGES (Vosk Speech + Piper/My Voice Output)
+        // VOICE PACKAGES (All offline speech lives inside Offline Mode)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             NeonSectionHeader(title = stringResource(R.string.section_voice_packages), accent = AuroraIndigo)
             NeonGlassCard(
@@ -336,7 +330,7 @@ internal fun OfflineSettingsDashboard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 66.dp)
-                            .clickable(onClick = onOpenVoiceOutput)
+                            .clickable(onClick = onOpenSpeech)
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                             .testTag("offline_settings_voice_package_row"),
                     ) {
@@ -399,15 +393,61 @@ internal fun OfflineSettingsDashboard(
             }
         }
 
-        // SAFETY
+        // PERMISSIONS (all permissions as in Online mode)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            NeonSectionHeader(title = stringResource(R.string.section_safety), accent = SignalEmerald)
-            val safeAccent = if (accessibilityEnabled) SignalEmerald else SignalAmber
+            NeonSectionHeader(title = stringResource(R.string.section_system), accent = SignalEmerald)
+            val permDone = permissionsCompleted == permissionsTotal
+            NeonGlassCard(
+                cornerRadius = 20.dp,
+                accent = if (permDone) SignalEmerald else HorizonCyan,
+                onClick = onOpenPermissions,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("offline_settings_permissions_card"),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = null,
+                        tint = if (permDone) SignalEmerald else HorizonCyan,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Permissions & Control",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = StarlightWhite,
+                        )
+                        Text(
+                            text = "Complete all required permissions for offline control",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StarlightMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    CompactActionPill(
+                        label = "$permissionsCompleted/$permissionsTotal",
+                        accent = if (permDone) SignalEmerald else SignalAmber,
+                    )
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = StarlightMuted)
+                }
+            }
+        }
+
+        // SAFETY — Toggle to skip action countdown (matching Online mode)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NeonSectionHeader(title = stringResource(R.string.section_safety), accent = if (skipCountdowns) SignalAmber else SignalEmerald)
+            val safeAccent = if (skipCountdowns) SignalAmber else SignalEmerald
             NeonGlassCard(
                 cornerRadius = 22.dp,
                 accent = safeAccent,
-                highlighted = true,
-                onClick = onOpenAccessibilitySettings,
+                highlighted = skipCountdowns,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("offline_settings_safety_card"),
@@ -415,7 +455,11 @@ internal fun OfflineSettingsDashboard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 68.dp)
+                        .clickable { onToggleSkipCountdowns(!skipCountdowns) }
+                        .padding(16.dp),
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -434,59 +478,22 @@ internal fun OfflineSettingsDashboard(
                             color = StarlightWhite,
                         )
                         Text(
-                            text = "Required for offline control & safe operation",
+                            text = if (skipCountdowns) "Action countdown skipped · Runs immediately" else "Skip action countdown before offline steps",
                             style = MaterialTheme.typography.bodySmall,
                             color = StarlightMuted,
                         )
                     }
-                    CompactActionPill(
-                        label = if (accessibilityEnabled) "✓ Granted" else "Turn On",
-                        accent = safeAccent,
+                    StardiveSliderSwitch(
+                        checked = skipCountdowns,
+                        onCheckedChange = onToggleSkipCountdowns,
+                        checkedAccent = SignalAmber,
+                        modifier = Modifier.testTag("offline_skip_countdowns_switch"),
                     )
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = StarlightMuted)
                 }
             }
         }
 
-        // OFFLINE READINESS
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            NeonSectionHeader(title = stringResource(R.string.section_offline_readiness), accent = HorizonCyan)
-            val readyAccent = if (readinessReport.failedItems.isEmpty()) SignalEmerald else SignalAmber
-            NeonGlassCard(
-                cornerRadius = 20.dp,
-                accent = readyAccent,
-                onClick = onOpenReadiness,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("offline_settings_readiness_card"),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = readyAccent, modifier = Modifier.size(24.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Offline Readiness Check",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = StarlightWhite,
-                        )
-                        Text(
-                            text = "${readinessReport.passedCount}/${readinessReport.items.size} ready" +
-                                if (readinessReport.isAirplaneModeOn) " · Airplane mode ON" else " · Tap to verify",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StarlightMuted,
-                        )
-                    }
-                    CompactActionPill(label = "Check", accent = readyAccent)
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = StarlightMuted)
-                }
-            }
-        }
-
-        // DIAGNOSTICS
+        // DIAGNOSTICS (Learning & Memory and Recent taps removed per user request)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             NeonSectionHeader(title = stringResource(R.string.section_diagnostics), accent = NeonBlue)
             NeonGlassCard(
@@ -494,81 +501,27 @@ internal fun OfflineSettingsDashboard(
                 accent = HorizonCyan,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 60.dp)
-                            .clickable(onClick = onOpenControlLog)
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                            .testTag("offline_settings_action_log_row"),
-                    ) {
-                        Icon(Icons.Rounded.Shield, contentDescription = null, tint = SignalEmerald, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = stringResource(R.string.label_local_action_log),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = StarlightWhite,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (actionLogCount > 0) {
-                            NeonGlowBadge(text = "$actionLogCount", accent = SignalEmerald, modifier = Modifier.padding(end = 6.dp))
-                        }
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = StarlightMuted)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 60.dp)
+                        .clickable(onClick = onOpenControlLog)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("offline_settings_action_log_row"),
+                ) {
+                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = SignalEmerald, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = stringResource(R.string.label_local_action_log),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = StarlightWhite,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (actionLogCount > 0) {
+                        NeonGlowBadge(text = "$actionLogCount", accent = SignalEmerald, modifier = Modifier.padding(end = 6.dp))
                     }
-                    NeonGlassDivider(modifier = Modifier.padding(start = 52.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 60.dp)
-                            .clickable(onClick = onOpenLearning)
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                            .testTag("offline_settings_learning_row"),
-                    ) {
-                        Icon(Icons.Rounded.Psychology, contentDescription = null, tint = AuroraIndigo, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.label_learning_memory),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = StarlightWhite,
-                            )
-                            Text(
-                                text = "Neural step weights & saved correction data",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StarlightMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        NeonGlowBadge(text = learningBadgeText, accent = AuroraIndigo, modifier = Modifier.padding(end = 6.dp))
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = StarlightMuted)
-                    }
-                    NeonGlassDivider(modifier = Modifier.padding(start = 52.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 58.dp)
-                            .clickable(onClick = onOpenRecentTaps)
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                            .testTag("offline_settings_recent_taps_row"),
-                    ) {
-                        Icon(Icons.Rounded.History, contentDescription = null, tint = NeonBlue, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = stringResource(R.string.label_recent_taps),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = StarlightWhite,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (recentTapsCount > 0) {
-                            NeonGlowBadge(text = "$recentTapsCount", accent = NeonBlue, modifier = Modifier.padding(end = 6.dp))
-                        }
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = StarlightMuted)
-                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = StarlightMuted)
                 }
             }
         }

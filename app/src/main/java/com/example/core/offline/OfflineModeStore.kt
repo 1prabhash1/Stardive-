@@ -4,12 +4,17 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 
 data class OfflineModeSettings(
     val selectedModelId: String? = null,
     val activeVoskModelId: String? = null,
     val wifiOnlyDownloads: Boolean = true,
+    val skipActionCountdowns: Boolean = false,
     val lastOnlineEngineWire: String = "gemini_live",
+    val modelBenchmarksTokPerSec: Map<String, Float> = emptyMap(),
+    val hfMetadataOverrides: Map<String, HfFileMetadata> = emptyMap(),
+    val lastCatalogRefreshMs: Long = 0L,
 )
 
 /**
@@ -22,7 +27,11 @@ object OfflineModeStore {
     private const val KEY_SELECTED_MODEL = "selected_gguf_model_id"
     private const val KEY_ACTIVE_VOSK = "active_vosk_model_id"
     private const val KEY_WIFI_ONLY = "wifi_only_downloads"
+    private const val KEY_SKIP_COUNTDOWNS = "skip_action_countdowns"
     private const val KEY_LAST_ONLINE_ENGINE = "last_online_engine_wire"
+    private const val KEY_BENCHMARKS_JSON = "model_benchmarks_tok_s_json"
+    private const val KEY_HF_CACHE_JSON = "hf_metadata_cache_json"
+    private const val KEY_HF_CACHE_TS = "hf_metadata_cache_ts"
 
     private val _state = MutableStateFlow(OfflineModeSettings())
     val state: StateFlow<OfflineModeSettings> = _state.asStateFlow()
@@ -37,15 +46,23 @@ object OfflineModeStore {
         val rawVosk = prefs.getString(KEY_ACTIVE_VOSK, null)?.trim()?.takeIf { it.isNotEmpty() }
         val validVosk = rawVosk?.takeIf { VoskCatalog.isModelInstalled(context, it) }
         val wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, true)
+        val skipCountdowns = prefs.getBoolean(KEY_SKIP_COUNTDOWNS, false)
         val lastOnline = prefs.getString(KEY_LAST_ONLINE_ENGINE, "gemini_live")
             ?.takeIf { it.isNotBlank() && it != "offline" }
             ?: "gemini_live"
+        val benchmarks = decodeBenchmarks(prefs.getString(KEY_BENCHMARKS_JSON, null))
+        val hfCache = HuggingFaceCatalogClient.decodeCache(prefs.getString(KEY_HF_CACHE_JSON, null))
+        val hfTs = prefs.getLong(KEY_HF_CACHE_TS, 0L)
 
         val next = OfflineModeSettings(
             selectedModelId = validModel,
             activeVoskModelId = validVosk,
             wifiOnlyDownloads = wifiOnly,
+            skipActionCountdowns = skipCountdowns,
             lastOnlineEngineWire = lastOnline,
+            modelBenchmarksTokPerSec = benchmarks,
+            hfMetadataOverrides = hfCache,
+            lastCatalogRefreshMs = hfTs,
         )
         loaded = true
         _state.value = next
@@ -72,10 +89,60 @@ object OfflineModeStore {
         persist(context, next)
     }
 
+    fun setSkipActionCountdowns(context: Context, skip: Boolean) {
+        val next = current(context).copy(skipActionCountdowns = skip)
+        persist(context, next)
+    }
+
+    fun recordModelBenchmark(context: Context, modelId: String, tokPerSec: Float) {
+        if (modelId.isBlank() || tokPerSec <= 0f) return
+        val cur = current(context)
+        val updated = cur.modelBenchmarksTokPerSec.toMutableMap().apply {
+            put(modelId, tokPerSec)
+        }
+        persist(context, cur.copy(modelBenchmarksTokPerSec = updated))
+    }
+
+    fun saveHfMetadata(context: Context, metadata: Map<String, HfFileMetadata>) {
+        if (metadata.isEmpty()) return
+        val cur = current(context)
+        val merged = cur.hfMetadataOverrides.toMutableMap().apply {
+            putAll(metadata)
+        }
+        persist(
+            context,
+            cur.copy(
+                hfMetadataOverrides = merged,
+                lastCatalogRefreshMs = System.currentTimeMillis(),
+            ),
+        )
+    }
+
     fun rememberLastOnlineEngine(context: Context, engineWire: String) {
         if (engineWire.isBlank() || engineWire == "offline") return
         val next = current(context).copy(lastOnlineEngineWire = engineWire)
         persist(context, next)
+    }
+
+    private fun decodeBenchmarks(raw: String?): Map<String, Float> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val out = linkedMapOf<String, Float>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optDouble(k, 0.0).toFloat()
+                if (v > 0f) out[k] = v
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeBenchmarks(map: Map<String, Float>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> if (v > 0f) obj.put(k, v.toDouble()) }
+        return obj.toString()
     }
 
     private fun persist(context: Context, settings: OfflineModeSettings) {
@@ -89,7 +156,11 @@ object OfflineModeStore {
                 else putString(KEY_ACTIVE_VOSK, settings.activeVoskModelId)
 
                 putBoolean(KEY_WIFI_ONLY, settings.wifiOnlyDownloads)
+                putBoolean(KEY_SKIP_COUNTDOWNS, settings.skipActionCountdowns)
                 putString(KEY_LAST_ONLINE_ENGINE, settings.lastOnlineEngineWire)
+                putString(KEY_BENCHMARKS_JSON, encodeBenchmarks(settings.modelBenchmarksTokPerSec))
+                putString(KEY_HF_CACHE_JSON, HuggingFaceCatalogClient.encodeCache(settings.hfMetadataOverrides))
+                putLong(KEY_HF_CACHE_TS, settings.lastCatalogRefreshMs)
             }
             .apply()
         loaded = true
