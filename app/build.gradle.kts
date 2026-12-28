@@ -45,14 +45,36 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      ndk {
+        // Offline llama.cpp requires arm64-v8a; dropping x86/x86_64/armeabi-v7a cuts ~45 MB compressed (~118 MB raw).
+        abiFilters += listOf("arm64-v8a")
+      }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      ndk {
+        // Keep x86_64 for emulator previews while dropping legacy x86 and armeabi-v7a (~74 MB raw saved).
+        abiFilters += listOf("arm64-v8a", "x86_64")
+      }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+    }
+  }
+  packaging {
+    jniLibs {
+      // Compress native .so libraries inside the APK (cuts arm64-v8a libs from ~45 MB to ~16 MB).
+      useLegacyPackaging = true
+    }
+    resources {
+      // Strip desktop-only JNA binaries unused on Android.
+      excludes += listOf(
+        "com/sun/jna/aix-*/**",
+        "com/sun/jna/win32-*/**",
+        "com/sun/jna/darwin-*/**",
+      )
     }
   }
   compileOptions {
