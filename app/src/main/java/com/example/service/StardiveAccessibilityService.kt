@@ -268,19 +268,92 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
     }
 
     override suspend fun submitActiveInput(queryText: String): Boolean {
-        // 1. Try native IME Enter action on the focused / target editable node (API 30+).
+        val focusedNode = findFocusedEditableNode()
+        val liveNodes = collectLiveCandidates()
+        val candidates = liveNodes.map { it.second }
+        val focusedCandidate = focusedNode?.let { node ->
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            InputTargetResolver.LiveCandidate(
+                identifier = node.viewIdResourceName?.substringAfterLast("/")?.orEmpty() ?: "",
+                label = sequenceOf(node.text, node.contentDescription, node.hintText)
+                    .mapNotNull { it?.toString()?.trim() }
+                    .firstOrNull { it.isNotEmpty() }
+                    .orEmpty(),
+                left = rect.left.toDouble(),
+                top = rect.top.toDouble(),
+                right = rect.right.toDouble(),
+                bottom = rect.bottom.toDouble(),
+                isEditable = node.isEditable,
+                isClickable = node.isClickable,
+                isFocused = node.isFocused,
+                packageName = node.packageName?.toString().orEmpty(),
+                isMultiLine = node.isMultiLine,
+            )
+        }
+        val activePackage = focusedCandidate?.packageName?.takeIf { it.isNotBlank() }
+            ?: rootInActiveWindow?.packageName?.toString().orEmpty()
+        val isMessagingComposer = if (focusedCandidate != null) {
+            InputTargetResolver.isLikelyMessagingComposer(
+                packageName = activePackage,
+                identifier = focusedCandidate.identifier,
+                label = focusedCandidate.label,
+                isEditable = focusedCandidate.isEditable,
+                isMultiLine = focusedCandidate.isMultiLine,
+            )
+        } else {
+            InputTargetResolver.isMessagingAppPackage(activePackage) &&
+                candidates.any {
+                    it.isEditable &&
+                        !InputTargetResolver.isSearchInput(it.identifier, it.label, it.packageName) &&
+                        !it.isBrowserAddressBar()
+                }
+        }
+
+        // 1. ALWAYS prefer an explicit Send button first (especially WhatsApp, Telegram, Signal, SMS, DMs)
+        //    so we click the real Send button instead of sending Enter (which creates a new paragraph).
+        val sendIdx = InputTargetResolver.findBestSendButtonIndex(
+            candidates = candidates,
+            composer = focusedCandidate,
+        )
+        if (sendIdx != null) {
+            val (node, cand) = liveNodes[sendIdx]
+            if (clickLiveNodeOrGesture(node, cand)) {
+                return true
+            }
+        }
+
+        // 2. For messaging/chat composers, NEVER call ACTION_IME_ENTER or press the keyboard Enter/Done key,
+        //    because multi-line chat boxes turn Enter into a newline instead of sending.
+        if (isMessagingComposer) {
+            return clickKeyboardSubmitKey(sendOnly = true)
+        }
+
+        // 3. For non-messaging Search / URL / single-line inputs, try native IME Enter action (API 30+).
         if (performImeEnter()) {
             return true
         }
-        // 2. Fallback: find and click the Search / Go / Enter key on the soft keyboard window.
-        if (clickKeyboardSubmitKey()) {
+        // 4. Fallback: find and click the Search / Go / Enter key on the soft keyboard window.
+        if (clickKeyboardSubmitKey(sendOnly = false)) {
             return true
         }
-        // 3. Fallback: click a visible Search / Go button or matching autocomplete suggestion.
-        if (clickOnScreenSubmitOrSuggestion(queryText)) {
+        // 5. Fallback: click a visible Search / Go button or matching autocomplete suggestion.
+        if (clickOnScreenSubmitOrSuggestion(queryText, liveNodes)) {
             return true
         }
         return false
+    }
+
+    private suspend fun clickLiveNodeOrGesture(
+        node: AccessibilityNodeInfo,
+        cand: InputTargetResolver.LiveCandidate,
+    ): Boolean {
+        StardiveSessionService.showPointerTap(cand.centerX.toFloat(), cand.centerY.toFloat())
+        val clickableNode = if (node.isClickable) node else findClickableAncestor(node) ?: node
+        if (runCatching { clickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)) {
+            return true
+        }
+        return dispatchTapBoolean(cand.centerX.toFloat(), cand.centerY.toFloat())
     }
 
     override suspend fun performTaps(taps: List<Action>, decidedFrom: Observation) {
@@ -444,6 +517,7 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
                 isClickable = node.isClickable,
                 isFocused = node.isFocused,
                 packageName = node.packageName?.toString().orEmpty(),
+                isMultiLine = node.isMultiLine,
             )
         }
         for (i in 0 until node.childCount) {
@@ -746,7 +820,7 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
         return resolvedIdx?.let { liveNodes[it].first }
     }
 
-    private suspend fun clickKeyboardSubmitKey(): Boolean {
+    private suspend fun clickKeyboardSubmitKey(sendOnly: Boolean = false): Boolean {
         val activeWindows = runCatching { windows }.getOrNull().orEmpty()
         val imeWindows = activeWindows.filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
         val imeCandidates = mutableListOf<Pair<AccessibilityNodeInfo, InputTargetResolver.LiveCandidate>>()
@@ -755,29 +829,38 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
         }
         if (imeCandidates.isEmpty()) return false
 
-        val imeActionTokens = listOf("search", "go", "enter", "done", "next", "send", "ime_action")
+        val imeActionTokens = if (sendOnly) {
+            listOf("send", "send message", "भेजें")
+        } else {
+            listOf("search", "go", "enter", "done", "next", "send", "ime_action")
+        }
         val (screenW, screenH) = currentDisplayBoundsPx()
         val match = imeCandidates.filter { (_, c) ->
             val id = c.identifier.lowercase()
-            val lbl = c.label.lowercase()
-            val isActionKey = imeActionTokens.any { lbl == it || id.contains("ime_action") || id.contains("enter") || id.contains("search") }
+            val lbl = c.label.lowercase().trim()
+            val isActionKey = if (sendOnly) {
+                lbl in imeActionTokens || id.contains("ime_action_send") || (id.contains("send") && !id.contains("newline") && !id.contains("enter"))
+            } else {
+                imeActionTokens.any { lbl == it || id.contains("ime_action") || id.contains("enter") || id.contains("search") }
+            }
             isActionKey && c.right > screenW * 0.65 && c.bottom > screenH * 0.6
         }.maxByOrNull { (_, c) -> c.centerX + c.centerY }
 
         if (match != null) {
             val (node, cand) = match
-            StardiveSessionService.showPointerTap(cand.centerX.toFloat(), cand.centerY.toFloat())
-            if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-            return dispatchTapBoolean(cand.centerX.toFloat(), cand.centerY.toFloat())
+            return clickLiveNodeOrGesture(node, cand)
         }
         return false
     }
 
-    private suspend fun clickOnScreenSubmitOrSuggestion(queryText: String): Boolean {
-        val liveNodes = collectLiveCandidates()
+    private suspend fun clickOnScreenSubmitOrSuggestion(
+        queryText: String,
+        preCollected: List<Pair<AccessibilityNodeInfo, InputTargetResolver.LiveCandidate>>? = null,
+    ): Boolean {
+        val liveNodes = preCollected ?: collectLiveCandidates()
         val q = queryText.trim().lowercase()
 
-        // Prefer explicit Search/Go submit buttons first.
+        // Prefer explicit Search/Go/Send submit buttons first.
         val buttonMatch = liveNodes.firstOrNull { (_, c) ->
             if (!c.isClickable || c.isEditable) return@firstOrNull false
             val id = c.identifier.lowercase()
@@ -785,15 +868,14 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
             id.contains("search_go_btn") ||
                 id.contains("search_submit") ||
                 id.contains("submit") ||
+                InputTargetResolver.isSendButton(c.identifier, c.label) ||
                 lbl == "search" ||
                 lbl == "go" ||
                 lbl == "google search"
         }
         if (buttonMatch != null) {
             val (node, cand) = buttonMatch
-            StardiveSessionService.showPointerTap(cand.centerX.toFloat(), cand.centerY.toFloat())
-            if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-            return dispatchTapBoolean(cand.centerX.toFloat(), cand.centerY.toFloat())
+            return clickLiveNodeOrGesture(node, cand)
         }
 
         // Next, look for an autocomplete suggestion row matching the query (Google Search / Chrome omnibox).
@@ -805,9 +887,7 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
             }
             if (suggestionMatch != null) {
                 val (node, cand) = suggestionMatch
-                StardiveSessionService.showPointerTap(cand.centerX.toFloat(), cand.centerY.toFloat())
-                if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-                return dispatchTapBoolean(cand.centerX.toFloat(), cand.centerY.toFloat())
+                return clickLiveNodeOrGesture(node, cand)
             }
         }
         return false

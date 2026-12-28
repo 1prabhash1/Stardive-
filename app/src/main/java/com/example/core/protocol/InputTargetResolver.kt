@@ -84,6 +84,85 @@ object InputTargetResolver {
         "send a message",
     )
 
+    private val MESSAGING_APP_PACKAGES = listOf(
+        "com.whatsapp",
+        "com.whatsapp.w4b",
+        "org.telegram.messenger",
+        "org.thoughtcrime.securesms",
+        "com.google.android.apps.messaging",
+        "com.samsung.android.messaging",
+        "com.facebook.orca",
+        "com.instagram.android",
+        "com.discord",
+        "com.slack",
+        "com.viber.voip",
+        "jp.naver.line.android",
+        "com.snapchat.android",
+        "com.android.mms",
+        "com.google.android.gm",
+    )
+
+    private val SEND_BUTTON_EXCLUDED_TOKENS = listOf(
+        "voice",
+        "mic",
+        "record",
+        "audio",
+        "attach",
+        "emoji",
+        "sticker",
+        "camera",
+        "gif",
+        "gallery",
+        "photo",
+        "video",
+        "plus",
+        "schedule",
+        "cancel",
+        "delete",
+        "clear",
+        "search",
+        "feedback",
+        "resend",
+        "unsubscribe",
+        "otp",
+        "code",
+        "back",
+        "call",
+    )
+
+    private val SEND_BUTTON_EXACT_LABELS = setOf(
+        "send",
+        "send message",
+        "send now",
+        "send sms",
+        "send mms",
+        "send reply",
+        "send chat",
+        "send note",
+        "भेजें",
+        "संदेश भेजें",
+    )
+
+    private val COMPOSER_PLACEHOLDER_LABELS = setOf(
+        "message",
+        "type a message",
+        "write a message",
+        "enter message",
+        "text message",
+        "send a message",
+        "chat message",
+        "reply",
+        "add a comment",
+        "comment",
+        "संदेश",
+        "संदेश लिखें",
+    )
+
+    fun isMessagingAppPackage(packageName: String): Boolean {
+        val pkg = packageName.lowercase()
+        return MESSAGING_APP_PACKAGES.any { pkg == it || pkg.startsWith("$it.") }
+    }
+
     fun isSearchInput(identifier: String, label: String, packageName: String): Boolean {
         val id = identifier.lowercase()
         val lbl = label.lowercase()
@@ -105,6 +184,130 @@ object InputTargetResolver {
         val lbl = element.label.lowercase()
         return MESSAGING_TOKENS.any { id.contains(it) || lbl.contains(it) }
     }
+
+    /**
+     * Returns true when an editable input belongs to a messaging/chat composer (e.g. WhatsApp,
+     * Telegram, Signal, SMS, Instagram DM) where pressing Enter inserts a newline instead of sending.
+     */
+    fun isLikelyMessagingComposer(
+        packageName: String,
+        identifier: String,
+        label: String,
+        isEditable: Boolean,
+        isMultiLine: Boolean = false,
+    ): Boolean {
+        if (!isEditable) return false
+        if (isAddressBar(identifier, label, packageName)) return false
+        if (isSearchInput(identifier, label, packageName)) return false
+        val id = identifier.lowercase()
+        val lbl = label.lowercase()
+        if (isMessagingAppPackage(packageName)) return true
+        if (MESSAGING_TOKENS.any { id.contains(it) || lbl.contains(it) }) return true
+        if (id == "entry" || id.endsWith("_entry")) return true
+        return isMultiLine
+    }
+
+    /**
+     * Matches explicit Send buttons (e.g. WhatsApp `com.whatsapp:id/send`, "Send message", "भेजें")
+     * while strictly excluding Voice message/Mic/Attach/Emoji/Camera controls.
+     */
+    fun isSendButton(identifier: String, label: String): Boolean {
+        val id = identifier.substringAfterLast('/').trim().lowercase()
+        val lbl = label.trim().lowercase()
+        if (id.isEmpty() && lbl.isEmpty()) return false
+        if (SEND_BUTTON_EXCLUDED_TOKENS.any { token ->
+                id.contains(token) || lbl == token || lbl.startsWith("$token ") || lbl.contains(" $token")
+            }
+        ) {
+            return false
+        }
+        val idMatches = id == "send" ||
+            id == "ib_send" ||
+            id == "btn_send" ||
+            id.endsWith("_send") ||
+            id.startsWith("send_btn") ||
+            id.startsWith("send_button") ||
+            id.contains("send_message") ||
+            id.contains("send_container") ||
+            id.contains("compose_send") ||
+            id.contains("chat_send") ||
+            id.contains("send_icon") ||
+            id.contains("action_send")
+        val labelMatches = lbl in SEND_BUTTON_EXACT_LABELS ||
+            (lbl.startsWith("send ") && lbl.length <= 18)
+        return idMatches || labelMatches
+    }
+
+    fun findBestSendButtonIndex(
+        candidates: List<LiveCandidate>,
+        composer: LiveCandidate? = null,
+    ): Int? {
+        var bestIdx: Int? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+        candidates.forEachIndexed { idx, c ->
+            if (c.isEditable) return@forEachIndexed
+            if (c.packageName.contains("inputmethod", ignoreCase = true)) return@forEachIndexed
+            if (!isSendButton(c.identifier, c.label)) return@forEachIndexed
+
+            var score = 0.0
+            val id = c.identifier.substringAfterLast('/').trim().lowercase()
+            val lbl = c.label.trim().lowercase()
+            if (id == "send" || id == "ib_send" || id == "btn_send") score += 120.0
+            if (lbl in SEND_BUTTON_EXACT_LABELS) score += 100.0
+            if (c.isClickable) score += 60.0
+            if (composer != null) {
+                val verticalDist = kotlin.math.abs(c.centerY - composer.centerY)
+                if (verticalDist <= 220.0) score += 90.0 else score -= (verticalDist / 10.0)
+                if (c.centerX >= composer.right - 80.0) score += 70.0
+                if (c.centerX > composer.centerX) score += 25.0
+            } else {
+                // Without a composer reference, prefer lower-right Send buttons over top header icons.
+                score += (c.centerY / 40.0) + (c.centerX / 40.0)
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestIdx = idx
+            }
+        }
+        return bestIdx
+    }
+
+    fun findDraftComposerText(elements: List<ScreenElement>): String? {
+        val candidate = elements.firstOrNull { el ->
+            if (!el.isEditable || el.isPassword || el.isKeypadOrKeyboard) return@firstOrNull false
+            if (isAddressBar(el.identifier, el.label, el.packageName)) return@firstOrNull false
+            if (isSearchInput(el.identifier, el.label, el.packageName)) return@firstOrNull false
+            val norm = normalizeMessageText(el.label)
+            norm.isNotEmpty() && norm !in COMPOSER_PLACEHOLDER_LABELS
+        } ?: return null
+        return candidate.label.trim()
+    }
+
+    /**
+     * Returns true if [typedText] appears to still be sitting unsent inside an editable messaging
+     * compose box (for example when Enter inserted a newline instead of tapping Send).
+     */
+    fun didMessageTextRemainUnsent(typedText: String, afterElements: List<ScreenElement>): Boolean {
+        val normalizedTyped = normalizeMessageText(typedText)
+        if (normalizedTyped.isEmpty()) return false
+        val prefix = normalizedTyped.take(18)
+        return afterElements.any { el ->
+            if (!el.isEditable || el.isPassword || el.isKeypadOrKeyboard) return@any false
+            if (isAddressBar(el.identifier, el.label, el.packageName)) return@any false
+            if (isSearchInput(el.identifier, el.label, el.packageName)) return@any false
+            val normalizedElem = normalizeMessageText(el.label)
+            if (normalizedElem.isEmpty() || normalizedElem in COMPOSER_PLACEHOLDER_LABELS) return@any false
+            if (normalizedTyped.length <= 5) {
+                normalizedElem == normalizedTyped ||
+                    normalizedElem.split(' ').contains(normalizedTyped) && el.label.contains('\n')
+            } else {
+                normalizedElem.contains(normalizedTyped) || normalizedElem.contains(prefix)
+            }
+        }
+    }
+
+    private fun normalizeMessageText(raw: String): String =
+        raw.trim().lowercase().replace(Regex("\\s+"), " ")
 
     fun isFormInputElement(element: ScreenElement): Boolean {
         if (element.isKeypadOrKeyboard) return false
@@ -145,6 +348,7 @@ object InputTargetResolver {
         val isClickable: Boolean,
         val isFocused: Boolean,
         val packageName: String,
+        val isMultiLine: Boolean = false,
     ) {
         val width: Double get() = (right - left).coerceAtLeast(0.0)
         val height: Double get() = (bottom - top).coerceAtLeast(0.0)

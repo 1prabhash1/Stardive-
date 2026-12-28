@@ -266,7 +266,10 @@ class AgentLoop(
                                         )
                                         continue
                                     }
+                                    val honest = "Not done yet: ${outcome.summary} Next: ${outcome.nextStep}"
                                     onUtterance("Photo check (${outcome.modelUsed}): ${outcome.summary} Next: ${outcome.nextStep}")
+                                    onStatus(AgentStatus.failed("Not Done", honest.take(48)))
+                                    break
                                 }
                                 is WorkCompletionVerifier.Outcome.VerifiedComplete -> {
                                     onUtterance("Verified (${outcome.modelUsed}): ${outcome.summary}")
@@ -324,7 +327,12 @@ class AgentLoop(
                             continue
                         }
                         if (action is Action.Done) {
-                            if (!unfinished && actionsTaken > 0 && workVerifier != null && postWorkChecks < 2) {
+                            var verificationIncomplete: String? = null
+                            val shouldCheckDone = !unfinished &&
+                                workVerifier != null &&
+                                postWorkChecks < 2 &&
+                                (actionsTaken > 0 || GeminiLiveSessionRunner.claimsWorkDone(action.summary))
+                            if (shouldCheckDone) {
                                 postWorkChecks++
                                 onStatus(AgentStatus(AgentPhase.THINKING, "Checking work photo…", instruction.take(40)))
                                 when (val outcome = workVerifier.invoke(instruction)) {
@@ -339,6 +347,7 @@ class AgentLoop(
                                             continueWithVerifierStep = true
                                             break
                                         }
+                                        verificationIncomplete = "Not done yet: ${outcome.summary} Next: ${outcome.nextStep}"
                                         onUtterance("Photo check (${outcome.modelUsed}): ${outcome.summary} Next: ${outcome.nextStep}")
                                     }
                                     is WorkCompletionVerifier.Outcome.VerifiedComplete -> {
@@ -350,10 +359,15 @@ class AgentLoop(
                                     is WorkCompletionVerifier.Outcome.Skipped -> Unit
                                 }
                             }
-                            if (!unfinished && !saidInTask && action.summary.isNotBlank()) {
-                                onUtterance("Stardive [${model.name}]: ${action.summary}")
+                            if (verificationIncomplete != null) {
+                                onUtterance("Stardive [${model.name}]: $verificationIncomplete")
+                                onStatus(AgentStatus.failed("Not Done", verificationIncomplete.take(48)))
+                            } else {
+                                if (!unfinished && !saidInTask && action.summary.isNotBlank()) {
+                                    onUtterance("Stardive [${model.name}]: ${action.summary}")
+                                }
+                                onStatus(AgentStatus.done(action.summary.ifEmpty { instruction }))
                             }
-                            onStatus(AgentStatus.done(action.summary.ifEmpty { instruction }))
                             finished = true
                             break
                         }

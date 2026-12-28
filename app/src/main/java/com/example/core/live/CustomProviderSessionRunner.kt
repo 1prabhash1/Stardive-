@@ -228,7 +228,7 @@ class CustomProviderSessionRunner(
                         verifier != null &&
                         !lastToolBlockedOrDeclined &&
                         interactionModeProvider() == InteractionMode.ACT &&
-                        GeminiLiveSessionRunner.shouldVerifyCompletedWork(userText, executedTools)
+                        GeminiLiveSessionRunner.shouldVerifyCompletedWork(userText, executedTools, reply)
                     ) {
                         onStatus(AgentStatus(AgentPhase.THINKING, "Checking work photo…", userText.take(40)))
                         when (val verification = verifier.invoke(userText, unrestricted)) {
@@ -250,6 +250,8 @@ class CustomProviderSessionRunner(
                                     trimHistory()
                                     continue
                                 } else {
+                                    val honestMsg = "Not done yet: ${verification.summary} Next step needed: ${verification.nextStep}"
+                                    lastAssistantText = honestMsg
                                     onUtterance("Photo check (${verification.modelUsed}): ${verification.summary} Next: ${verification.nextStep}")
                                 }
                             }
@@ -430,7 +432,7 @@ class CustomProviderSessionRunner(
             append(userText)
             if (obs != null) {
                 val obsSummary = LivePhoneTools.observationJson(obs, interactionModeProvider())
-                append("\n\nCurrent screen context:\n")
+                append("\n\nINITIAL SCREEN SNAPSHOT (analyze this current screen FIRST before calling home or open_app; if the target app/chat is already open, continue from here instead of restarting from Home):\n")
                 append(obsSummary.toString())
             }
         }

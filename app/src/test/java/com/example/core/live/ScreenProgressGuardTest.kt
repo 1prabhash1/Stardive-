@@ -388,6 +388,13 @@ class ScreenProgressGuardTest {
         assertTrue(subscribed == true)
 
         runner.sendText("play a video on yt")
+        val initialSent = kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+            while (sentTexts.isEmpty()) {
+                kotlinx.coroutines.delay(10L)
+            }
+            true
+        }
+        assertTrue("Expected initial command text with screen context", initialSent == true)
         eventsFlow.emit(LiveServerEvent.OutputTranscription("Which video would you like to watch?", finished = false))
         eventsFlow.emit(LiveServerEvent.TurnComplete)
 

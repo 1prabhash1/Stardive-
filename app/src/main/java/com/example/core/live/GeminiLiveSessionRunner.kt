@@ -12,6 +12,7 @@ import com.example.core.protocol.ScreenDrawingShape
 import com.example.core.protocol.ScreenElement
 import com.example.core.protocol.ScreenHintBox
 import com.example.core.protocol.ScreenProgressGuard
+import com.example.core.safety.ScreenPrivacyGuard
 import com.example.core.safety.VoiceConfirmationParser
 import com.example.speech.EchoGuard
 import com.example.speech.LiveAudioPlayer
@@ -68,6 +69,7 @@ class GeminiLiveSessionRunner(
     private val onAskApiAssistant: (suspend (ApiAssistantRequest) -> ApiAssistantResult)? = null,
 ) {
     private var eventJob: Job? = null
+    private var commandContextJob: Job? = null
     private var postWorkCheckJob: Job? = null
     private val activeToolJobs = ConcurrentHashMap<String, Job>()
     @Volatile
@@ -130,6 +132,8 @@ class GeminiLiveSessionRunner(
 
     suspend fun start(config: LiveSetupConfig) {
         isConnected.set(false)
+        commandContextJob?.cancel()
+        commandContextJob = null
         postWorkCheckJob?.cancel()
         postWorkCheckJob = null
         commandEpoch++
@@ -200,10 +204,65 @@ class GeminiLiveSessionRunner(
     }
 
     fun sendText(text: String): Boolean {
-        if (!isInternalNudge(text)) {
-            onNewUserCommand(text)
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        if (isInternalNudge(clean)) {
+            return client.sendText(clean)
         }
-        return client.sendText(text)
+        val localCmd = LocalCommand.parse(clean)
+        if (localCmd == LocalCommand.STOP || localCmd == LocalCommand.REST) {
+            onNewUserCommand(clean, captureScreenshot = false)
+            return client.sendText(clean)
+        }
+        onNewUserCommand(clean, captureScreenshot = false)
+        if (!isConnected.get()) {
+            return false
+        }
+        val epochSnapshot = commandEpoch
+        commandContextJob?.cancel()
+        commandContextJob = scope.launch(Dispatchers.IO) {
+            try {
+                val safeObs = captureSafeInitialObservation()
+                if (!isConnected.get() || commandEpoch != epochSnapshot) return@launch
+                if (safeObs != null) {
+                    if (!toolCalledThisTurn || lastObservation == null) {
+                        lastObservation = safeObs
+                    }
+                    if (safeObs.privacyBlockedReason == null) {
+                        safeObs.jpegBytes?.takeIf { it.isNotEmpty() }?.let { client.sendScreenImage(it) }
+                    }
+                    client.sendText(buildCommandWithScreenContext(clean, safeObs))
+                } else {
+                    client.sendText(clean)
+                }
+            } catch (_: CancellationException) {
+                // Superseded by a newer command or stop.
+            }
+        }
+        return true
+    }
+
+    private suspend fun captureSafeInitialObservation(): Observation? {
+        val raw = runCatching { phone.observe(includeImage = true) }.getOrNull() ?: return null
+        return ScreenPrivacyGuard.sanitizeObservation(raw, allowSensitiveApproved = false)
+    }
+
+    private fun launchInitialScreenshotCapture(epochSnapshot: Long) {
+        commandContextJob?.cancel()
+        commandContextJob = scope.launch(Dispatchers.IO) {
+            try {
+                val safeObs = captureSafeInitialObservation() ?: return@launch
+                if (!isConnected.get() || commandEpoch != epochSnapshot) return@launch
+                if (!toolCalledThisTurn || lastObservation == null) {
+                    lastObservation = safeObs
+                }
+                if (safeObs.privacyBlockedReason == null) {
+                    safeObs.jpegBytes?.takeIf { it.isNotEmpty() }?.let { client.sendScreenImage(it) }
+                }
+            } catch (_: CancellationException) {
+                // Superseded by a newer command or stop.
+            }
+        }
     }
 
     private fun isInternalNudge(text: String): Boolean =
@@ -212,9 +271,11 @@ class GeminiLiveSessionRunner(
             text.startsWith("CONTINUE REMAINING STEPS:") ||
             text.startsWith("POST-WORK PHOTO CHECK:")
 
-    private fun onNewUserCommand(command: String) {
+    private fun onNewUserCommand(command: String, captureScreenshot: Boolean = true) {
         val clean = command.trim()
         if (clean.isEmpty() || isInternalNudge(clean)) return
+        commandContextJob?.cancel()
+        commandContextJob = null
         postWorkCheckJob?.cancel()
         postWorkCheckJob = null
         commandEpoch++
@@ -238,6 +299,10 @@ class GeminiLiveSessionRunner(
         executedToolsThisCommand.clear()
         turnAssistantReplyBuffer.clear()
         progressGuard.reset()
+        val localCmd = LocalCommand.parse(clean)
+        if (captureScreenshot && isConnected.get() && localCmd != LocalCommand.STOP && localCmd != LocalCommand.REST) {
+            launchInitialScreenshotCapture(commandEpoch)
+        }
     }
 
     fun activeResponderLabel(defaultModelName: String): String {
@@ -251,6 +316,8 @@ class GeminiLiveSessionRunner(
     }
 
     fun cancelActiveTools() {
+        commandContextJob?.cancel()
+        commandContextJob = null
         postWorkCheckJob?.cancel()
         postWorkCheckJob = null
         commandEpoch++
@@ -262,6 +329,8 @@ class GeminiLiveSessionRunner(
 
     fun stop() {
         isConnected.set(false)
+        commandContextJob?.cancel()
+        commandContextJob = null
         postWorkCheckJob?.cancel()
         postWorkCheckJob = null
         commandEpoch++
@@ -550,9 +619,9 @@ class GeminiLiveSessionRunner(
                             activeToolJobs.isEmpty() &&
                             isConnected.get() &&
                             !lastToolBlockedOrDeclined &&
-                            progressGuard.lastUnresolvedDiagnosis == null &&
                             interactionModeProvider() == InteractionMode.ACT &&
-                            shouldVerifyCompletedWork(lastUserCommand, toolsSnapshot)
+                            (progressGuard.lastUnresolvedDiagnosis == null || claimsWorkDone(replySnapshot)) &&
+                            shouldVerifyCompletedWork(lastUserCommand, toolsSnapshot, replySnapshot)
                         ) {
                             launchPostWorkPhotoCheck(
                                 verifier = verifier,
@@ -899,15 +968,48 @@ class GeminiLiveSessionRunner(
             "read_notifications",
         )
 
+        private val COMPLETION_CLAIM_REGEX = Regex(
+            """\b(done|sent|already sent|completed|finished|message sent|posted|submitted|delivered|deleted|turned on|turned off|i've sent|i have sent|has been sent|work is done)\b|भेज दिया|हो गया|पूरा हो गया|सेंड हो गया""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        internal fun claimsWorkDone(assistantReply: String): Boolean {
+            val clean = assistantReply.trim()
+            if (clean.isEmpty()) return false
+            val lower = clean.lowercase()
+            if (lower.contains("not sent") || lower.contains("not done") || lower.contains("couldn't") || lower.contains("failed")) {
+                return false
+            }
+            return COMPLETION_CLAIM_REGEX.containsMatchIn(clean)
+        }
+
+        internal fun buildCommandWithScreenContext(command: String, obs: Observation): String {
+            val pkg = obs.appPackage.ifBlank { "unknown" }
+            if (obs.privacyBlockedReason != null) {
+                return "$command\n\n[Initial screen context: app=$pkg; screenshot omitted by privacy guard (${obs.privacyBlockedReason}).]"
+            }
+            val visible = obs.elements
+                .filter { !it.isKey && (it.label.isNotBlank() || it.identifier.isNotBlank()) }
+                .take(15)
+                .joinToString("; ") { el -> "${el.kind}:\"${el.label.ifBlank { el.identifier }.take(32)}\"" }
+            val safeSummary = ScreenPrivacyGuard.wrapUntrustedData("app=$pkg; keyboard=${obs.keyboardVisible}; visible=[$visible]")
+            return "$command\n\n" +
+                "[INITIAL SCREEN SNAPSHOT ATTACHED — Analyze the attached screenshot and current screen state FIRST before calling home or open_app. " +
+                "If the target app/chat/page is already open, continue directly from here instead of restarting from Home.]\n" +
+                safeSummary
+        }
+
         internal fun shouldVerifyCompletedWork(
             userCommand: String,
             executedTools: List<String>,
+            assistantReply: String = "",
         ): Boolean {
             val clean = userCommand.trim()
             if (clean.isEmpty()) return false
             val localCmd = LocalCommand.parse(clean)
             if (localCmd == LocalCommand.STOP || localCmd == LocalCommand.REST) return false
-            return executedTools.any { it !in PASSIVE_ONLY_TOOLS }
+            if (executedTools.any { it !in PASSIVE_ONLY_TOOLS }) return true
+            return claimsWorkDone(assistantReply)
         }
     }
 
@@ -940,8 +1042,8 @@ class GeminiLiveSessionRunner(
                                     "Next step needed: ${outcome.nextStep}. Complete it now using your tools."
                             )
                         } else {
-                            onOutputTranscript("Photo check (${outcome.modelUsed}): ${outcome.summary} Next: ${outcome.nextStep}", true)
-                            onStatus(AgentStatus.Listening)
+                            onOutputTranscript("Not done yet (${outcome.modelUsed}): ${outcome.summary} Next step needed: ${outcome.nextStep}", true)
+                            onStatus(AgentStatus.failed("Not Done", outcome.summary.take(48)))
                             onTurnIdleCallback?.invoke(replySnapshot)
                         }
                     }

@@ -3,6 +3,7 @@ package com.example.core.live
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import com.example.core.protocol.InputTargetResolver
 import com.example.core.protocol.Observation
 import com.example.core.protocol.PhoneControl
 import com.example.core.protocol.ScreenLoadingDetector
@@ -183,6 +184,8 @@ class WorkCompletionVerifier(
                         rawJson = rawJson,
                         modelUsed = attempt.modelName,
                         promptUsed = prompt,
+                        work = cleanWork,
+                        observation = safeObs,
                     )
                 } catch (timeout: TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
@@ -221,6 +224,8 @@ class WorkCompletionVerifier(
         rawJson: String,
         modelUsed: String,
         promptUsed: String,
+        work: String = "",
+        observation: Observation? = null,
     ): Outcome {
         return try {
             val json = JSONObject(rawJson)
@@ -228,7 +233,26 @@ class WorkCompletionVerifier(
             val nextStep = json.optString("nextActionNeeded", "").trim()
             val summary = json.optString("statusSummary", "").trim()
                 .ifBlank { if (completed) "Work verified complete on screen." else "Remaining work detected on screen." }
-            if (completed || nextStep.isEmpty()) {
+
+            // Guard against falsely marking a message "sent" when the UI tree proves the draft text
+            // is still sitting inside the messaging compose box with a visible Send button.
+            if (observation != null && isMessagingSendWork(work) && hasVisibleUnsentMessageDraft(work, observation)) {
+                val draftPreview = InputTargetResolver.findDraftComposerText(observation.elements)?.take(40).orEmpty()
+                return Outcome.NeedsNextStep(
+                    modelUsed = modelUsed,
+                    summary = if (draftPreview.isNotBlank()) {
+                        "Message is still unsent inside the input box (\"$draftPreview\")."
+                    } else {
+                        "Message text is still sitting unsent inside the input box."
+                    },
+                    nextStep = nextStep.ifBlank {
+                        "Tap the Send button directly (do NOT press Enter/newline) to send the message."
+                    },
+                    promptUsed = promptUsed,
+                )
+            }
+
+            if (completed) {
                 Outcome.VerifiedComplete(
                     modelUsed = modelUsed,
                     summary = summary,
@@ -238,7 +262,9 @@ class WorkCompletionVerifier(
                 Outcome.NeedsNextStep(
                     modelUsed = modelUsed,
                     summary = summary,
-                    nextStep = nextStep,
+                    nextStep = nextStep.ifBlank {
+                        "Inspect the current screen and complete the remaining step for \"$work\"."
+                    },
                     promptUsed = promptUsed,
                 )
             }
@@ -296,6 +322,34 @@ class WorkCompletionVerifier(
             return false
         }
 
+        private val MESSAGING_WORK_REGEX = Regex(
+            """\b(send|sent|message|msg|text|reply|whatsapp|wa|telegram|dm|chat|sms|भेजो|भेजें)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        private val QUOTED_TEXT_REGEX = Regex("""["'“”‘’]([^"'“”‘’]{1,120})["'“”‘’]""")
+
+        internal fun isMessagingSendWork(work: String): Boolean =
+            MESSAGING_WORK_REGEX.containsMatchIn(work) &&
+                !work.trim().lowercase().startsWith("read ") &&
+                !work.trim().lowercase().startsWith("open ") &&
+                !work.trim().lowercase().startsWith("check ")
+
+        internal fun hasVisibleUnsentMessageDraft(work: String, observation: Observation): Boolean {
+            val hasSendButton = observation.elements.any {
+                !it.isEditable && !it.isKeypadOrKeyboard && InputTargetResolver.isSendButton(it.identifier, it.label)
+            }
+            val inMessagingApp = InputTargetResolver.isMessagingAppPackage(observation.appPackage)
+            if (!inMessagingApp && !hasSendButton) return false
+
+            val quoted = QUOTED_TEXT_REGEX.find(work)?.groupValues?.getOrNull(1)?.trim()
+            if (!quoted.isNullOrEmpty() && InputTargetResolver.didMessageTextRemainUnsent(quoted, observation.elements)) {
+                return true
+            }
+            val draft = InputTargetResolver.findDraftComposerText(observation.elements)
+            return !draft.isNullOrBlank() && hasSendButton
+        }
+
         internal fun buildVerificationPrompt(work: String, observation: Observation): String {
             val cleanWork = work.trim()
             val elementSummary = observation.elements
@@ -304,6 +358,15 @@ class WorkCompletionVerifier(
                 .joinToString("\n") { el ->
                     "- [${el.index}] ${el.kind}: \"${el.label.take(40)}\""
                 }
+            val messagingWork = isMessagingSendWork(cleanWork)
+            val draftText = if (messagingWork || InputTargetResolver.isMessagingAppPackage(observation.appPackage)) {
+                InputTargetResolver.findDraftComposerText(observation.elements)
+            } else {
+                null
+            }
+            val hasSendButton = observation.elements.any {
+                !it.isEditable && !it.isKeypadOrKeyboard && InputTargetResolver.isSendButton(it.identifier, it.label)
+            }
             return buildString {
                 appendLine("Check this fresh photo of the phone screen at the end of the assistant's work.")
                 appendLine("Original work requested: \"$cleanWork\"")
@@ -311,6 +374,15 @@ class WorkCompletionVerifier(
                 if (elementSummary.isNotBlank()) {
                     appendLine("Visible UI summary:")
                     appendLine(ScreenPrivacyGuard.wrapUntrustedData(elementSummary))
+                }
+                if (messagingWork || (InputTargetResolver.isMessagingAppPackage(observation.appPackage) && !draftText.isNullOrBlank())) {
+                    appendLine()
+                    appendLine("CRITICAL MESSAGING SELF-CHECK:")
+                    appendLine("- Only set workCompleted=true if the message visibly appears as a SENT message bubble in the chat thread (with timestamp/tick) and the bottom input box is empty.")
+                    appendLine("- If the typed message is still sitting unsent inside the bottom input box (even with a newline/new paragraph added from pressing Enter!) or a Send button is still waiting next to draft text, set workCompleted=false and set nextActionNeeded=\"Tap the Send button directly (do NOT press Enter/newline) to send the message.\"")
+                    if (!draftText.isNullOrBlank() && hasSendButton) {
+                        appendLine("- WARNING: UI tree still shows unsent text in the input box (\"${draftText.take(60)}\") AND a visible Send button!")
+                    }
                 }
                 appendLine()
                 appendLine("Prompt: what should I do next for $cleanWork")

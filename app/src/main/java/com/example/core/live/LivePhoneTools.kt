@@ -92,11 +92,13 @@ object LivePhoneTools {
           * NEVER stall on open-ended or broad requests like "play a video on yt", "watch a video", "play music", or "open news" by asking "Which video would you like to watch?". Immediately call open_app (e.g. open_app(app="YouTube")), read_screen, and tap/play the top featured or first recommended video on screen right away (or in Hint mode, circle the app icon / top video with "Click")!
           * When the user gives a multi-step request (e.g. "go home and search today's weather", "open WhatsApp and call Gaurav", "open Chrome and go to Downloads", "open Settings and turn on Bluetooth"), keep calling tools back-to-back until the final result is actually loaded on screen. Opening the app is ONLY step 1 — NEVER stop, say done, or forget the rest of the task after calling open_app or open_url!
           * If a native app is not installed (for example WhatsApp or YouTube), open_app AUTOMATICALLY falls back to its web version (such as WhatsApp Web or YouTube Web in Chrome) and returns status "opened_web" with the URL and note. Do NOT stop or apologize that the app isn't installed—continue directly in the web app (and enable Chrome's Desktop site if prompted).
+          * ANALYZE THE CURRENT SCREEN FIRST: When the user gives a command, inspect the attached screenshot/screen context BEFORE calling home or open_app. If the target app, chat, or page is already open on screen, continue directly from the current screen instead of starting over from Home.
           * Whenever typing a search query in Google, Chrome, or any search box, set "submit": true so it searches immediately.
+          * WHATSAPP & MESSAGING APPS (SEND BUTTON, NEVER ENTER): In WhatsApp, Telegram, Signal, SMS, Instagram DM, or any chat app, NEVER press Enter/newline to send a message (it creates a new paragraph instead of sending!). Call type_text(element=..., text=..., submit=true) which clicks the actual Send button, OR tap the visible Send button directly. If type_text returns status "typed_not_sent", the message is still sitting unsent in the input box — tap the Send button directly before saying it was sent.
           * Never ask the user for confirmation or manual taps on routine actions (going home, opening Chrome/Google/YouTube, scrolling, typing searches, playing a public video). Only wait for approval if a tool explicitly returns status "user_declined" or a destructive/payment/messaging confirmation prompt.
           * VERIFY TWICE & NEVER FAKE COMPLETION:
           * Tools return a "verification" object with 2 automated screen checks (checksCompleted: 2, verified: true/false, errorDetected: true/false).
-          * NEVER say "Done", "Playing", or "I've completed that" if verification.verified is false, errorDetected is true, stuckDetected is true, or mediaPlaybackDetected is false after trying to play a video.
+          * NEVER say "Done", "Sent", "Already sent", "Playing", or "I've completed that" if verification.verified is false, status is "typed_not_sent", errorDetected is true, stuckDetected is true, or mediaPlaybackDetected is false after trying to play a video.
           * When ANY tool returns stuckDetected=true, errorDetected=true, or a loop/error alert, STOP repeating the failing step and immediately try the suggested alternative option (for example, if the YouTube app shows an error or fails to play, call open_app with app="YouTube Web", force_web=true, query="<video title>" to open and play it in Chrome!).
           * Do NOT double-click buttons on the same screen when they didn't change the screen — double-click protection is active. Only set allow_multiple=true on tap for genuine multi-click controls (+ / - steppers, keypad digits, zoom, skip) when NOT stuck.
           * If alternatives also fail, tell the user honestly that it did NOT work and offer the remaining alternatives.
@@ -260,7 +262,7 @@ object LivePhoneTools {
         add(
             LiveFunctionDeclaration(
                 name = "type_text",
-                description = "Type text into a specific editable input element (preferred) or the currently focused field. Set submit=true for search boxes so it searches immediately. Verifies twice after typing. In Hint mode, circles the field labeled 'Type'.",
+                description = "Type text into a specific editable input element (preferred) or the currently focused field. Set submit=true for search boxes to search, or for chat/WhatsApp message boxes to tap the actual Send button (NEVER Enter/newline). Verifies twice that searches loaded or message text left the input box.",
                 parametersSchema = JSONObject()
                     .put("type", "object")
                     .put(
@@ -269,7 +271,7 @@ object LivePhoneTools {
                             .put("text", JSONObject().put("type", "string").put("description", "Text to type"))
                             .put("element", JSONObject().put("type", "integer").put("description", "Target editable element index from read_screen"))
                             .put("replace", JSONObject().put("type", "boolean").put("description", "Replace existing text (default true)"))
-                            .put("submit", JSONObject().put("type", "boolean").put("description", "Press Enter / Search after typing (auto-enabled for search & URL bars)")),
+                            .put("submit", JSONObject().put("type", "boolean").put("description", "For search/URL bars presses Search/Enter; for WhatsApp/messaging apps taps the explicit Send button (never Enter/newline).")),
                     )
                     .put("required", JSONArray().put("text")),
             )
@@ -1634,7 +1636,12 @@ object LivePhoneTools {
                         progressGuard?.approvePersonalEntry(obs.appPackage)
                     }
 
-                    val isSearchTarget = targetEl != null && InputTargetResolver.isSearchInput(targetEl)
+                    val resolvedTargetEl = targetEl ?: obs.elements.firstOrNull { it.isFocused && it.isEditable }
+                    val isSearchTarget = resolvedTargetEl != null && InputTargetResolver.isSearchInput(resolvedTargetEl)
+                    val isMessagingTarget = !isSearchTarget && (
+                        (resolvedTargetEl != null && InputTargetResolver.isMessagingInput(resolvedTargetEl)) ||
+                            InputTargetResolver.isMessagingAppPackage(obs.appPackage)
+                        )
                     val shouldSubmit = if (call.args.has("submit")) {
                         call.args.optBoolean("submit", false)
                     } else {
@@ -1645,6 +1652,7 @@ object LivePhoneTools {
                     onStatus(AgentStatus.acting(typeAction, text.take(24)))
                     phone.perform(typeAction, obs)
 
+                    var submitCallSucceeded = false
                     if (shouldSubmit) {
                         val enterRisk = RiskGate.risk(Action.Enter, obs)
                         if (enterRisk != null && effectiveRequireConfirmation) {
@@ -1652,28 +1660,44 @@ object LivePhoneTools {
                             if (!approved) return cancelledByUserJson(enterRisk)
                         }
                         delay(180L)
-                        onStatus(AgentStatus(AgentPhase.ACTING, "Searching", text.take(24)))
-                        phone.submitActiveInput(text)
+                        onStatus(AgentStatus(AgentPhase.ACTING, if (isMessagingTarget) "Sending" else "Searching", text.take(24)))
+                        submitCallSucceeded = phone.submitActiveInput(text)
                     }
 
                     val (updated, verification) = verifyTwice(
                         phone = phone,
                         before = obs,
-                        actionDescription = if (shouldSubmit) "search \"$text\"" else "type \"$text\"",
+                        actionDescription = when {
+                            shouldSubmit && isMessagingTarget -> "send \"$text\""
+                            shouldSubmit -> "search \"$text\""
+                            else -> "type \"$text\""
+                        },
                         onObservationUpdated = onObservationUpdated,
                         allowSensitiveApproved = readyObs.sensitiveApproved,
                         progressGuard = progressGuard,
                         onStatus = onStatus,
                         onImageCaptured = onImageCaptured,
-                        expectAsyncLoad = shouldSubmit,
+                        expectAsyncLoad = shouldSubmit && !isMessagingTarget,
                         watchTiming = watchTiming,
                         retryAfterFirstCheck = if (shouldSubmit) {
-                            { phone.submitActiveInput(text) }
+                            {
+                                val retried = phone.submitActiveInput(text)
+                                submitCallSucceeded = retried || submitCallSucceeded
+                                retried
+                            }
                         } else {
                             null
                         },
                         checkChanged = { after ->
-                            if (shouldSubmit) {
+                            if (shouldSubmit && isMessagingTarget) {
+                                // A newline inside the compose box changes screenSignature, so require the
+                                // typed message text to actually clear out of the input box!
+                                val stillInBox = InputTargetResolver.didMessageTextRemainUnsent(text, after.elements)
+                                !stillInBox && (
+                                    after.appPackage != obs.appPackage ||
+                                        screenSignature(after) != screenSignature(obs)
+                                    )
+                            } else if (shouldSubmit) {
                                 // Search succeeded if keyboard closed, page changed, or new non-input results appeared.
                                 !after.keyboardVisible ||
                                     after.appPackage != obs.appPackage ||
@@ -1687,12 +1711,33 @@ object LivePhoneTools {
                     if (updated.privacyBlockedReason != null) {
                         return privacyBlockedJson(updated.privacyBlockedReason)
                     }
+                    val stillUnsent = shouldSubmit && isMessagingTarget &&
+                        InputTargetResolver.didMessageTextRemainUnsent(text, updated.elements)
+                    val actuallySubmitted = when {
+                        !shouldSubmit -> false
+                        isMessagingTarget -> !stillUnsent && (submitCallSucceeded || verification.optBoolean("verified", false))
+                        else -> submitCallSucceeded || verification.optBoolean("verified", false)
+                    }
+                    val statusStr = when {
+                        !shouldSubmit -> "typed"
+                        isMessagingTarget && !actuallySubmitted -> "typed_not_sent"
+                        isMessagingTarget -> "typed_and_sent"
+                        !actuallySubmitted -> "typed_submit_failed"
+                        else -> "typed_and_submitted"
+                    }
+                    if (shouldSubmit && isMessagingTarget && !actuallySubmitted) {
+                        verification.put("verified", false)
+                        verification.put(
+                            "errorText",
+                            "Message text is still in the input box (not sent). Do NOT press Enter — tap the Send button directly.",
+                        )
+                    }
                     val res = observationJson(updated, interactionMode)
-                        .put("status", if (shouldSubmit) "typed_and_submitted" else "typed")
-                        .put("submitted", shouldSubmit)
+                        .put("status", statusStr)
+                        .put("submitted", actuallySubmitted)
                         .put("length", text.length)
                         .put("verification", verification)
-                    val verifiedOk = verification.optBoolean("verified", false)
+                    val verifiedOk = verification.optBoolean("verified", false) && (!shouldSubmit || actuallySubmitted)
                     val diag = progressGuard?.recordStep(
                         toolName = "type_text",
                         targetKey = "${elementIdx ?: "focus"}:$text",
@@ -3157,6 +3202,7 @@ object LivePhoneTools {
                 "screen_changed",
                 "tapped",
                 "typed",
+                "typed_and_sent",
                 "typed_and_submitted",
                 "scrolled",
                 "reloaded",
