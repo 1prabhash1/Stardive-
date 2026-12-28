@@ -7,7 +7,10 @@ import kotlin.math.roundToInt
 
 /** Builds the system and user prompts for vision action models. */
 object ActionPrompt {
-    fun system(coordinates: ModelCoordinates = ModelCoordinates.POINTS): String {
+    fun system(
+        coordinates: ModelCoordinates = ModelCoordinates.POINTS,
+        replyLanguageGuidance: String = "",
+    ): String {
         val tapPoint = when (coordinates) {
             ModelCoordinates.POINTS -> "tap pixel x,y only when no listed element fits"
             ModelCoordinates.NORMALIZED_1000 -> "tap x,y on a 0-1000 grid across and down when no listed element fits"
@@ -50,7 +53,7 @@ object ActionPrompt {
             - Answer questions with say, from what is on the screen.
             - An instruction marked unfinished is cut off mid-sentence: the user is still speaking, and you will be asked again as they say more. Emit only the steps that are already certain whatever they say next, such as opening the app they named, then stop. If nothing is certain yet, reply with just: wait
             - When the instruction is complete, or your actions will complete it, end with done.
-            - Steps already taken were performed on earlier screens. Their numbers refer to those screens, not this one; the name in brackets is what was tapped. For a tap, ok means the touch was sent, not that it worked. Check the current screen before continuing. If the expected result is missing, try a different control or explain the problem. Never repeat a send, post, payment or deletion to check whether it worked.
+            - Steps already taken were performed on earlier screens. Their numbers refer to those screens, not this one; the name in brackets is what was tapped. For a tap, ok means the touch was sent, not that it worked. Check the current screen before continuing. If the expected result is missing, try a different control or explain the problem. Never repeat a send, post, payment or deletion to check whether it worked.${if (replyLanguageGuidance.isNotBlank()) "\n            - ${replyLanguageGuidance.trim()} Put all user-facing spoken text inside say \"...\", confirm \"...\", and done \"...\" in Hindi Devanagari script while keeping action command keywords (tap, type, scroll, open, say, done, confirm) in English." else ""}
         """.trimIndent()
     }
 

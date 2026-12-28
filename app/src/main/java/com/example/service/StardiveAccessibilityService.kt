@@ -149,6 +149,9 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
         }
 
         val privacyBlock = ScreenPrivacyGuard.blockReason(activePackage, elements)
+        val isProtected = privacyBlock != null
+        StardiveSessionService.updateProtected(this, isProtected, privacyBlock.orEmpty())
+
         val jpeg = if (includeImage && privacyBlock == null) {
             val a11yShot = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 captureScreenshotJpeg()

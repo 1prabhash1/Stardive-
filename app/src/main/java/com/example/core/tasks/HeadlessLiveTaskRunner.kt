@@ -1,6 +1,7 @@
 package com.example.core.tasks
 
 import android.content.Context
+import com.example.speech.VoiceOutputStore
 import com.example.core.actionmodels.ActionChoice
 import com.example.core.actionmodels.ActionPreset
 import com.example.core.actionmodels.ChatCompletionsActionModel
@@ -81,6 +82,33 @@ class AndroidHeadlessAiRunner(
         val prefs = context.getSharedPreferences("stardive_prefs", Context.MODE_PRIVATE)
         val engineMode = EngineMode.fromWire(prefs.getString("engine_mode", null))
         val secretStore = SecretStore(context)
+
+        if (engineMode == EngineMode.OFFLINE) {
+            return if (steps.isNotEmpty()) {
+                OfflineStepRunner.run(context, task, steps, onConfirmRisk)
+            } else {
+                val llm = com.example.core.offline.OfflineLlmEngine(context)
+                val out = StringBuilder()
+                val controller = com.example.core.offline.OfflineAgentController(
+                    context = context,
+                    phone = accessibility,
+                    llmEngine = llm,
+                    confirmAction = onConfirmRisk,
+                    onSpeak = {},
+                    onCaption = { msg -> out.append(msg) },
+                    onStatus = { _, _ -> },
+                )
+                try {
+                    controller.handleUtterance(task.fullInstruction)
+                    val msg = out.toString().trim().ifBlank { "Offline task completed." }
+                    StepExecutionResult(true, msg)
+                } catch (t: Throwable) {
+                    StepExecutionResult(false, t.localizedMessage ?: "Offline task failed.")
+                } finally {
+                    llm.unload()
+                }
+            }
+        }
 
         if (engineMode == EngineMode.CUSTOM_PROVIDER) {
             val customCfg = CustomProviderStore(context).load()
@@ -200,7 +228,10 @@ class AndroidHeadlessAiRunner(
             runner.start(
                 LiveSetupConfig(
                     model = selectedLiveModel,
-                    systemInstruction = LivePhoneTools.systemInstruction(allowScheduleCreation = false),
+                    systemInstruction = LivePhoneTools.systemInstruction(
+                        allowScheduleCreation = false,
+                        replyLanguageGuidance = VoiceOutputStore.buildReplyLanguageGuidance(context),
+                    ),
                     tools = LivePhoneTools.declarations(includeScheduleTools = false),
                 )
             )
@@ -253,6 +284,7 @@ class AndroidHeadlessAiRunner(
             routing = catalog.routing.value,
             effort = catalog.effort(choice),
             providerTag = catalog.provider(choice),
+            replyLanguageGuidanceProvider = { VoiceOutputStore.buildReplyLanguageGuidance(context) },
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val done = CompletableDeferred<StepExecutionResult>()
@@ -316,6 +348,7 @@ class AndroidHeadlessAiRunner(
             },
             externalAssistantSettingsProvider = { ExternalAssistantPrefs.current(context) },
             onAskApiAssistant = AndroidExternalAssistantApiRunner(context)::ask,
+            replyLanguageGuidanceProvider = { VoiceOutputStore.buildReplyLanguageGuidance(context) },
         )
         return try {
             val prompt = buildString {

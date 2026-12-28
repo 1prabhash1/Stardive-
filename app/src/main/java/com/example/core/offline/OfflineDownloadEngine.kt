@@ -1,0 +1,575 @@
+package com.example.core.offline
+
+import android.content.Context
+import android.os.StatFs
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import com.example.speech.SherpaVoiceDownloadWorker
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipInputStream
+
+enum class OfflineDownloadKind(val wire: String) {
+    GGUF("gguf"),
+    VOSK("vosk"),
+}
+
+enum class OfflineDownloadStatus {
+    IDLE,
+    QUEUED,
+    DOWNLOADING,
+    VERIFYING,
+    EXTRACTING,
+    PAUSED,
+    FAILED,
+    CANCELLED,
+}
+
+data class OfflineDownloadState(
+    val itemId: String,
+    val kind: OfflineDownloadKind,
+    val status: OfflineDownloadStatus,
+    val progressPercent: Int = 0,
+    val bytesRead: Long = 0L,
+    val totalBytes: Long = -1L,
+    val errorMessage: String? = null,
+)
+
+/**
+ * Resumable WorkManager downloader for offline GGUF brain models and Vosk speech models.
+ * Enforces:
+ * - Free-space check with safety buffer before writing
+ * - HTTP Range resume using `.part` files
+ * - Pause/Cancel preserving `.part` for instant resume (or full cleanup on delete/corruption)
+ * - Optional Wi-Fi-only constraint (`NetworkType.UNMETERED`)
+ * - Streaming SHA-256 checksum verification when checksum is provided
+ * - Safe zip extraction blocking traversal, absolute paths, and oversized output
+ */
+class OfflineAssetDownloadWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val kindWire = inputData.getString(KEY_KIND).orEmpty()
+        val itemId = inputData.getString(KEY_ITEM_ID).orEmpty()
+        val kind = OfflineDownloadKind.entries.firstOrNull { it.wire == kindWire }
+            ?: return@withContext failure(itemId, kindWire, "Unknown offline asset type.")
+
+        when (kind) {
+            OfflineDownloadKind.GGUF -> downloadGguf(itemId)
+            OfflineDownloadKind.VOSK -> downloadVosk(itemId)
+        }
+    }
+
+    private suspend fun downloadGguf(modelId: String): Result {
+        val spec = OfflineModelCatalog.findSpec(modelId)
+            ?: return failure(modelId, OfflineDownloadKind.GGUF.wire, "Unknown GGUF model: $modelId")
+
+        val root = OfflineModelCatalog.modelsRootDir(applicationContext)
+        if (!root.exists() && !root.mkdirs()) {
+            return failure(modelId, OfflineDownloadKind.GGUF.wire, "Cannot create model storage directory.")
+        }
+
+        val partFile = OfflineModelCatalog.partialFile(applicationContext, spec)
+        val targetFile = OfflineModelCatalog.modelFile(applicationContext, spec)
+
+        return try {
+            downloadResumable(
+                url = spec.downloadUrl,
+                partFile = partFile,
+                expectedSizeBytes = spec.exactSizeBytes,
+                itemId = modelId,
+                kind = OfflineDownloadKind.GGUF,
+                maxProgressPct = 90,
+            )
+
+            setProgress(
+                workDataOf(
+                    KEY_ITEM_ID to modelId,
+                    KEY_KIND to OfflineDownloadKind.GGUF.wire,
+                    KEY_STAGE to STAGE_VERIFYING,
+                    KEY_PROGRESS to 92,
+                    KEY_BYTES_READ to partFile.length(),
+                    KEY_TOTAL_BYTES to spec.exactSizeBytes,
+                ),
+            )
+
+            if (!OfflineModelCatalog.hasGgufMagic(partFile)) {
+                runCatching { partFile.delete() }
+                throw IOException("Downloaded file is not a valid GGUF model.")
+            }
+
+            if (spec.isChecksumAvailable) {
+                val actualSha = computeSha256(partFile) { isStopped }
+                if (!actualSha.equals(spec.sha256Checksum, ignoreCase = true)) {
+                    runCatching { partFile.delete() }
+                    throw IOException("SHA-256 checksum mismatch. File removed for safety.")
+                }
+            }
+
+            if (targetFile.exists()) {
+                targetFile.delete()
+            }
+            if (!partFile.renameTo(targetFile)) {
+                partFile.copyTo(targetFile, overwrite = true)
+                partFile.delete()
+            }
+
+            if (OfflineModeStore.current(applicationContext).selectedModelId == null) {
+                OfflineModeStore.selectModel(applicationContext, modelId)
+            }
+
+            Result.success(
+                workDataOf(
+                    KEY_ITEM_ID to modelId,
+                    KEY_KIND to OfflineDownloadKind.GGUF.wire,
+                ),
+            )
+        } catch (ce: CancellationException) {
+            // Preserve .part file so user can resume seamlessly later!
+            throw ce
+        } catch (t: Throwable) {
+            failure(modelId, OfflineDownloadKind.GGUF.wire, t.localizedMessage ?: "GGUF download failed.")
+        }
+    }
+
+    private suspend fun downloadVosk(modelId: String): Result {
+        val spec = VoskCatalog.findSpec(modelId)
+            ?: return failure(modelId, OfflineDownloadKind.VOSK.wire, "Unknown Vosk model: $modelId")
+
+        val root = VoskCatalog.modelsRootDir(applicationContext)
+        if (!root.exists() && !root.mkdirs()) {
+            return failure(modelId, OfflineDownloadKind.VOSK.wire, "Cannot create Vosk storage directory.")
+        }
+
+        val partFile = VoskCatalog.partialZipFile(applicationContext, spec)
+        val stagingDir = File(root, ".staging-${spec.id}")
+        val targetDir = VoskCatalog.modelDir(applicationContext, spec.id)
+
+        return try {
+            runCatching { stagingDir.deleteRecursively() }
+            downloadResumable(
+                url = spec.downloadUrl,
+                partFile = partFile,
+                expectedSizeBytes = spec.exactSizeBytes,
+                itemId = modelId,
+                kind = OfflineDownloadKind.VOSK,
+                maxProgressPct = 82,
+            )
+
+            setProgress(
+                workDataOf(
+                    KEY_ITEM_ID to modelId,
+                    KEY_KIND to OfflineDownloadKind.VOSK.wire,
+                    KEY_STAGE to STAGE_EXTRACTING,
+                    KEY_PROGRESS to 86,
+                    KEY_BYTES_READ to partFile.length(),
+                    KEY_TOTAL_BYTES to spec.exactSizeBytes,
+                ),
+            )
+
+            extractZipSafely(
+                zipFile = partFile,
+                destDir = stagingDir,
+                stripTopPrefix = spec.id,
+                shouldAbort = { isStopped },
+            )
+
+            if (!VoskCatalog.isValidVoskDir(stagingDir)) {
+                throw IOException("Extracted Vosk archive is missing required speech files.")
+            }
+
+            if (targetDir.exists()) {
+                targetDir.deleteRecursively()
+            }
+            if (!stagingDir.renameTo(targetDir)) {
+                stagingDir.copyRecursively(targetDir, overwrite = true)
+                stagingDir.deleteRecursively()
+            }
+            runCatching { partFile.delete() }
+
+            if (OfflineModeStore.current(applicationContext).activeVoskModelId == null) {
+                OfflineModeStore.selectVoskModel(applicationContext, modelId)
+            }
+
+            Result.success(
+                workDataOf(
+                    KEY_ITEM_ID to modelId,
+                    KEY_KIND to OfflineDownloadKind.VOSK.wire,
+                ),
+            )
+        } catch (ce: CancellationException) {
+            runCatching { stagingDir.deleteRecursively() }
+            // Keep .part file for resume!
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { stagingDir.deleteRecursively() }
+            failure(modelId, OfflineDownloadKind.VOSK.wire, t.localizedMessage ?: "Vosk download failed.")
+        }
+    }
+
+    private suspend fun downloadResumable(
+        url: String,
+        partFile: File,
+        expectedSizeBytes: Long,
+        itemId: String,
+        kind: OfflineDownloadKind,
+        maxProgressPct: Int,
+    ) {
+        var existingBytes = if (partFile.isFile) partFile.length().coerceAtLeast(0L) else 0L
+        if (expectedSizeBytes > 0L && existingBytes > expectedSizeBytes) {
+            partFile.delete()
+            existingBytes = 0L
+        }
+
+        // Pre-flight free-space check (remaining + 150 MB safety buffer)
+        val remainingEstimate = if (expectedSizeBytes > 0L) (expectedSizeBytes - existingBytes).coerceAtLeast(0L) else 256L * 1024L * 1024L
+        val freeBytes = runCatching { StatFs(partFile.parentFile!!.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        if (!OfflineModelCatalog.hasEnoughSpaceFor(freeBytes, remainingEstimate)) {
+            throw IOException("Not enough free storage. Free up space and retry.")
+        }
+
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Stardive-Android-Offline")
+        if (existingBytes > 0L) {
+            reqBuilder.header("Range", "bytes=$existingBytes-")
+        }
+
+        httpClient.newCall(reqBuilder.build()).execute().use { response ->
+            if (response.code == 416 && expectedSizeBytes > 0L && existingBytes == expectedSizeBytes) {
+                // Already fully downloaded
+                return
+            }
+            if (!response.isSuccessful && response.code != 206) {
+                throw IOException("Download failed (HTTP ${response.code}).")
+            }
+
+            val body = response.body ?: throw IOException("Empty download response.")
+            val isResumed = response.code == 206 && existingBytes > 0L
+            val offset = if (isResumed) existingBytes else 0L
+            val totalBytes = when {
+                isResumed && body.contentLength() > 0L -> offset + body.contentLength()
+                body.contentLength() > 0L -> body.contentLength()
+                expectedSizeBytes > 0L -> expectedSizeBytes
+                else -> -1L
+            }
+
+            // Re-check free space against authoritative Content-Length if server returned a larger size
+            if (totalBytes > 0L) {
+                val realRemaining = (totalBytes - offset).coerceAtLeast(0L)
+                if (!OfflineModelCatalog.hasEnoughSpaceFor(freeBytes, realRemaining)) {
+                    throw IOException("Not enough free storage for this download.")
+                }
+            }
+
+            var bytesRead = offset
+            var lastPct = -1
+            RandomAccessFile(partFile, "rw").use { raf ->
+                if (!isResumed) {
+                    raf.setLength(0L)
+                }
+                raf.seek(offset)
+                body.byteStream().use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        if (isStopped) throw CancellationException("Download paused/cancelled")
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (count == 0) continue
+                        raf.write(buffer, 0, count)
+                        bytesRead += count
+
+                        val pct = if (totalBytes > 0L) {
+                            ((bytesRead.toDouble() / totalBytes.toDouble()) * maxProgressPct).toInt().coerceIn(0, maxProgressPct)
+                        } else {
+                            ((bytesRead / (2L * 1024L * 1024L)).toInt().coerceIn(1, maxProgressPct - 1))
+                        }
+                        if (pct != lastPct) {
+                            lastPct = pct
+                            setProgress(
+                                workDataOf(
+                                    KEY_ITEM_ID to itemId,
+                                    KEY_KIND to kind.wire,
+                                    KEY_STAGE to STAGE_DOWNLOADING,
+                                    KEY_PROGRESS to pct,
+                                    KEY_BYTES_READ to bytesRead,
+                                    KEY_TOTAL_BYTES to totalBytes,
+                                ),
+                            )
+                        }
+                    }
+                    raf.fd.sync()
+                }
+            }
+
+            if (totalBytes > 0L && bytesRead < totalBytes) {
+                throw IOException("Download incomplete ($bytesRead of $totalBytes bytes). Tap Resume to continue.")
+            }
+        }
+    }
+
+    private fun failure(itemId: String, kindWire: String, message: String): Result =
+        Result.failure(
+            workDataOf(
+                KEY_ITEM_ID to itemId,
+                KEY_KIND to kindWire,
+                KEY_ERROR to message,
+            ),
+        )
+
+    companion object {
+        const val KEY_ITEM_ID = "item_id"
+        const val KEY_KIND = "kind"
+        const val KEY_STAGE = "stage"
+        const val KEY_PROGRESS = "progress"
+        const val KEY_BYTES_READ = "bytes_read"
+        const val KEY_TOTAL_BYTES = "total_bytes"
+        const val KEY_ERROR = "error"
+
+        const val STAGE_DOWNLOADING = "downloading"
+        const val STAGE_VERIFYING = "verifying"
+        const val STAGE_EXTRACTING = "extracting"
+        const val TAG_OFFLINE_DOWNLOAD = "offline_asset_download"
+        private const val MAX_ZIP_EXTRACTED_BYTES = 256L * 1024L * 1024L
+
+        private val httpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(90, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
+        }
+
+        fun computeSha256(file: File, shouldAbort: () -> Boolean = { false }): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileInputStream(file).use { fis ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    if (shouldAbort()) throw CancellationException("Checksum cancelled")
+                    val read = fis.read(buffer)
+                    if (read < 0) break
+                    if (read > 0) digest.update(buffer, 0, read)
+                }
+            }
+            return digest.digest().joinToString("") { b -> "%02x".format(b) }
+        }
+
+        fun extractZipSafely(
+            zipFile: File,
+            destDir: File,
+            stripTopPrefix: String? = null,
+            shouldAbort: () -> Boolean = { false },
+        ) {
+            if (!destDir.exists() && !destDir.mkdirs()) {
+                throw IOException("Unable to create extraction directory.")
+            }
+            val canonicalRoot = destDir.canonicalFile
+            var totalExtracted = 0L
+            var completed = false
+
+            try {
+                ZipInputStream(BufferedInputStream(FileInputStream(zipFile), 32 * 1024)).use { zis ->
+                    val buffer = ByteArray(32 * 1024)
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        if (shouldAbort()) throw CancellationException("Extraction cancelled")
+                        val relPath = SherpaVoiceDownloadWorker.sanitizeTarEntryPath(entry.name, stripTopPrefix)
+                        if (relPath != null) {
+                            val target = File(canonicalRoot, relPath).canonicalFile
+                            val prefix = canonicalRoot.path + File.separator
+                            if (target.path != canonicalRoot.path && !target.path.startsWith(prefix)) {
+                                throw SecurityException("Blocked unsafe zip entry path: ${entry.name}")
+                            }
+                            if (entry.isDirectory) {
+                                if (!target.exists() && !target.mkdirs()) {
+                                    throw IOException("Failed to create folder: ${target.name}")
+                                }
+                            } else {
+                                target.parentFile?.let { p ->
+                                    if (!p.exists() && !p.mkdirs()) {
+                                        throw IOException("Failed to create parent folder: ${p.name}")
+                                    }
+                                }
+                                FileOutputStream(target).use { out ->
+                                    while (true) {
+                                        if (shouldAbort()) throw CancellationException("Extraction cancelled")
+                                        val count = zis.read(buffer)
+                                        if (count < 0) break
+                                        totalExtracted += count
+                                        if (totalExtracted > MAX_ZIP_EXTRACTED_BYTES) {
+                                            throw IOException("Extracted archive exceeds safe size limit.")
+                                        }
+                                        out.write(buffer, 0, count)
+                                    }
+                                }
+                            }
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
+                completed = true
+            } finally {
+                if (!completed) {
+                    runCatching { destDir.deleteRecursively() }
+                }
+            }
+        }
+    }
+}
+
+object OfflineDownloadManager {
+
+    private const val TAG_ITEM_PREFIX = "offline_item_"
+
+    fun uniqueWorkName(kind: OfflineDownloadKind, itemId: String): String =
+        "offline_dl_${kind.wire}_$itemId"
+
+    fun enqueue(context: Context, kind: OfflineDownloadKind, itemId: String) {
+        val wifiOnly = OfflineModeStore.current(context).wifiOnlyDownloads
+        val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+        val request = OneTimeWorkRequestBuilder<OfflineAssetDownloadWorker>()
+            .setInputData(
+                workDataOf(
+                    OfflineAssetDownloadWorker.KEY_KIND to kind.wire,
+                    OfflineAssetDownloadWorker.KEY_ITEM_ID to itemId,
+                ),
+            )
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(networkType)
+                    .build(),
+            )
+            .addTag(OfflineAssetDownloadWorker.TAG_OFFLINE_DOWNLOAD)
+            .addTag("$TAG_ITEM_PREFIX${kind.wire}:$itemId")
+            .build()
+
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            uniqueWorkName(kind, itemId),
+            ExistingWorkPolicy.REPLACE,
+            request,
+        )
+    }
+
+    /** Pauses/cancels the active worker while keeping the `.part` file so Resume continues cleanly. */
+    fun pauseOrCancel(context: Context, kind: OfflineDownloadKind, itemId: String) {
+        WorkManager.getInstance(context.applicationContext)
+            .cancelUniqueWork(uniqueWorkName(kind, itemId))
+    }
+
+    /** Cancels AND deletes the partial `.part` file completely. */
+    fun cancelAndDiscard(context: Context, kind: OfflineDownloadKind, itemId: String) {
+        pauseOrCancel(context, kind, itemId)
+        when (kind) {
+            OfflineDownloadKind.GGUF -> OfflineModelCatalog.findSpec(itemId)?.let {
+                runCatching { OfflineModelCatalog.partialFile(context, it).delete() }
+            }
+            OfflineDownloadKind.VOSK -> VoskCatalog.findSpec(itemId)?.let {
+                runCatching { VoskCatalog.partialZipFile(context, it).delete() }
+            }
+        }
+    }
+
+    fun observeStates(context: Context): Flow<Map<String, OfflineDownloadState>> =
+        WorkManager.getInstance(context.applicationContext)
+            .getWorkInfosByTagFlow(OfflineAssetDownloadWorker.TAG_OFFLINE_DOWNLOAD)
+            .map { infos ->
+                val result = linkedMapOf<String, OfflineDownloadState>()
+                for (info in infos) {
+                    val tag = info.tags.firstOrNull { it.startsWith(TAG_ITEM_PREFIX) } ?: continue
+                    val raw = tag.removePrefix(TAG_ITEM_PREFIX)
+                    val kindWire = raw.substringBefore(':')
+                    val itemId = raw.substringAfter(':', "")
+                    val kind = OfflineDownloadKind.entries.firstOrNull { it.wire == kindWire } ?: continue
+                    if (itemId.isBlank()) continue
+
+                    val mapped = toState(itemId, kind, info)
+                    val key = "${kind.wire}:$itemId"
+                    val existing = result[key]
+                    if (existing == null || priority(mapped.status) >= priority(existing.status)) {
+                        result[key] = mapped
+                    }
+                }
+                result
+            }
+
+    private fun priority(status: OfflineDownloadStatus): Int = when (status) {
+        OfflineDownloadStatus.VERIFYING, OfflineDownloadStatus.EXTRACTING -> 6
+        OfflineDownloadStatus.DOWNLOADING -> 5
+        OfflineDownloadStatus.QUEUED -> 4
+        OfflineDownloadStatus.PAUSED -> 3
+        OfflineDownloadStatus.FAILED -> 2
+        OfflineDownloadStatus.CANCELLED -> 1
+        OfflineDownloadStatus.IDLE -> 0
+    }
+
+    private fun toState(itemId: String, kind: OfflineDownloadKind, info: WorkInfo): OfflineDownloadState =
+        when (info.state) {
+            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> OfflineDownloadState(
+                itemId = itemId,
+                kind = kind,
+                status = OfflineDownloadStatus.QUEUED,
+            )
+            WorkInfo.State.RUNNING -> {
+                val stage = info.progress.getString(OfflineAssetDownloadWorker.KEY_STAGE)
+                val status = when (stage) {
+                    OfflineAssetDownloadWorker.STAGE_VERIFYING -> OfflineDownloadStatus.VERIFYING
+                    OfflineAssetDownloadWorker.STAGE_EXTRACTING -> OfflineDownloadStatus.EXTRACTING
+                    else -> OfflineDownloadStatus.DOWNLOADING
+                }
+                OfflineDownloadState(
+                    itemId = itemId,
+                    kind = kind,
+                    status = status,
+                    progressPercent = info.progress.getInt(OfflineAssetDownloadWorker.KEY_PROGRESS, 0),
+                    bytesRead = info.progress.getLong(OfflineAssetDownloadWorker.KEY_BYTES_READ, 0L),
+                    totalBytes = info.progress.getLong(OfflineAssetDownloadWorker.KEY_TOTAL_BYTES, -1L),
+                )
+            }
+            WorkInfo.State.FAILED -> OfflineDownloadState(
+                itemId = itemId,
+                kind = kind,
+                status = OfflineDownloadStatus.FAILED,
+                errorMessage = info.outputData.getString(OfflineAssetDownloadWorker.KEY_ERROR)
+                    ?: "Download failed. Tap Retry to resume.",
+            )
+            WorkInfo.State.CANCELLED -> OfflineDownloadState(
+                itemId = itemId,
+                kind = kind,
+                status = OfflineDownloadStatus.CANCELLED,
+                errorMessage = "Paused / cancelled. Tap Resume to continue.",
+            )
+            WorkInfo.State.SUCCEEDED -> OfflineDownloadState(
+                itemId = itemId,
+                kind = kind,
+                status = OfflineDownloadStatus.IDLE,
+                progressPercent = 100,
+            )
+        }
+}

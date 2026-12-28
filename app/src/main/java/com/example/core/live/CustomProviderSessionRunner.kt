@@ -75,6 +75,7 @@ class CustomProviderSessionRunner(
     private val externalAssistantSettingsProvider: (() -> ExternalAssistantSettings)? = null,
     private val onAskApiAssistant: (suspend (ApiAssistantRequest) -> ApiAssistantResult)? = null,
     private val personalizationGuidanceProvider: () -> String = { "" },
+    private val replyLanguageGuidanceProvider: () -> String = { "" },
 ) {
     private val runMutex = Mutex()
     private val conversationHistory = mutableListOf<JSONObject>()
@@ -395,6 +396,7 @@ class CustomProviderSessionRunner(
                     unrestrictedMode = config.unrestrictedMode,
                     neuralGuidance = stepLearner?.buildPromptGuidance(lastObservation, recentUserUtterances.lastOrNull().orEmpty()).orEmpty(),
                     personalizationGuidance = personalizationGuidanceProvider(),
+                    replyLanguageGuidance = replyLanguageGuidanceProvider(),
                 )
             )
             val customExtra = config.systemPromptOverride.trim()

@@ -354,6 +354,14 @@ fun HomeScreen(
                             modifier = Modifier.testTag("status_key_chip"),
                         )
                     }
+                    EngineMode.OFFLINE -> {
+                        StatusChip(
+                            label = "Offline Mode",
+                            ready = true,
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("status_key_chip"),
+                        )
+                    }
                 }
                 StatusChip(
                     label = if (state.accessibilityConnected) "Control On" else "Enable Control",
@@ -541,8 +549,29 @@ fun HomeScreen(
                             geminiModelCategory = state.geminiModelCategory,
                             geminiLiveModel = state.geminiLiveModel,
                             geminiStaticModel = state.geminiStaticModel,
+                            sonioxSaved = state.sonioxSaved,
+                            openRouterSaved = state.openRouterSaved,
                             onSelectVoice = onSelectVoice,
                         )
+                    }
+                    if (state.engineMode == EngineMode.OFFLINE) {
+                        item(key = "offline_quick_commands") {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                            ) {
+                                listOf("Turn on torch", "Read screen", "Set alarm 7 AM", "Go home").forEach { cmd ->
+                                    StatusChip(
+                                        label = cmd,
+                                        ready = true,
+                                        onClick = { onSendTextCommand(cmd) },
+                                        modifier = Modifier.testTag("offline_quick_${cmd.lowercase().replace(' ', '_')}"),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1092,39 +1121,7 @@ private fun ExternalAiFeedbackCard(
                         .horizontalScroll(rememberScrollState()),
                 ) {
                     untriedOptions.forEach { option ->
-                        Surface(
-                            onClick = { onSelectAgent(option.displayName) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (option.isInstalled) {
-                                HorizonCyan.copy(alpha = 0.16f)
-                            } else {
-                                DeepSpace.copy(alpha = 0.72f)
-                            },
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (option.isInstalled) HorizonCyan.copy(alpha = 0.65f) else NeonBlue.copy(alpha = 0.4f),
-                            ),
-                            modifier = Modifier
-                                .testTag("external_ai_option_${option.displayName.lowercase()}"),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            ) {
-                                Text(
-                                    text = option.displayName,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = StarlightWhite,
-                                )
-                                Text(
-                                    text = if (option.isInstalled) "App" else "Web",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (option.isInstalled) HorizonCyan else StarlightMuted,
-                                )
-                            }
-                        }
+                        ExternalAiOptionChip(option = option, onSelect = { onSelectAgent(option.displayName) })
                     }
                 }
             }
@@ -1173,6 +1170,46 @@ private fun ExternalAiFeedbackCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ExternalAiOptionChip(
+    option: ExternalAiBridge.AgentOption,
+    onSelect: () -> Unit,
+) {
+    Surface(
+        onClick = onSelect,
+        shape = RoundedCornerShape(14.dp),
+        color = if (option.isInstalled) {
+            HorizonCyan.copy(alpha = 0.16f)
+        } else {
+            DeepSpace.copy(alpha = 0.72f)
+        },
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (option.isInstalled) HorizonCyan.copy(alpha = 0.65f) else NeonBlue.copy(alpha = 0.4f),
+        ),
+        modifier = Modifier
+            .testTag("external_ai_option_${option.displayName.lowercase()}"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Text(
+                text = option.displayName,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = StarlightWhite,
+            )
+            Text(
+                text = if (option.isInstalled) "App" else "Web",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (option.isInstalled) HorizonCyan else StarlightMuted,
+            )
         }
     }
 }

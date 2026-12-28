@@ -438,41 +438,62 @@ private fun CapabilitySpecificationRow(
             ) {
                 orderedItems.forEach { item ->
                     androidx.compose.runtime.key(item.key) {
-                        val isSelected = item.key == selectedKey
-                        val chipAccent = when (item) {
-                            is SpecChipItem.SelectedEngine -> HorizonCyan
-                            SpecChipItem.NotNeeded -> SignalAmber
-                            is SpecChipItem.WorkingModel -> accent
-                        }
-                        val badgeColor = when (item) {
-                            is SpecChipItem.SelectedEngine ->
-                                if (item.isLive) SignalEmerald else HorizonCyan
-                            is SpecChipItem.WorkingModel ->
-                                if (item.model.provider.startsWith("Gemini", ignoreCase = true)) HorizonCyan else SignalEmerald
-                            SpecChipItem.NotNeeded -> StarlightMuted
-                        }
-                        SelectorPillChip(
-                            label = item.label,
-                            badge = item.badge,
-                            selected = isSelected,
-                            badgeColor = badgeColor,
-                            accent = chipAccent,
-                            leadingVerified = item is SpecChipItem.WorkingModel,
-                            leadingEngine = item is SpecChipItem.SelectedEngine,
-                            onClick = {
-                                when (item) {
-                                    is SpecChipItem.SelectedEngine -> onSelectEngineDefault()
-                                    SpecChipItem.NotNeeded -> onSelectNotNeeded()
-                                    is SpecChipItem.WorkingModel -> onSelectModel(item.model.id)
-                                }
-                            },
-                            testTag = "feature_model_${feature.wire}_${item.key.replace('/', '_').replace('.', '_')}",
+                        SpecChipItemView(
+                            feature = feature,
+                            item = item,
+                            selectedKey = selectedKey,
+                            accent = accent,
+                            onSelectEngineDefault = onSelectEngineDefault,
+                            onSelectNotNeeded = onSelectNotNeeded,
+                            onSelectModel = onSelectModel,
                         )
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SpecChipItemView(
+    feature: AssistantFeature,
+    item: SpecChipItem,
+    selectedKey: String,
+    accent: Color,
+    onSelectEngineDefault: () -> Unit,
+    onSelectNotNeeded: () -> Unit,
+    onSelectModel: (String) -> Unit,
+) {
+    val isSelected = item.key == selectedKey
+    val chipAccent = when (item) {
+        is SpecChipItem.SelectedEngine -> HorizonCyan
+        SpecChipItem.NotNeeded -> SignalAmber
+        is SpecChipItem.WorkingModel -> accent
+    }
+    val badgeColor = when (item) {
+        is SpecChipItem.SelectedEngine ->
+            if (item.isLive) SignalEmerald else HorizonCyan
+        is SpecChipItem.WorkingModel ->
+            if (item.model.provider.startsWith("Gemini", ignoreCase = true)) HorizonCyan else SignalEmerald
+        SpecChipItem.NotNeeded -> StarlightMuted
+    }
+    SelectorPillChip(
+        label = item.label,
+        badge = item.badge,
+        selected = isSelected,
+        badgeColor = badgeColor,
+        accent = chipAccent,
+        leadingVerified = item is SpecChipItem.WorkingModel,
+        leadingEngine = item is SpecChipItem.SelectedEngine,
+        onClick = {
+            when (item) {
+                is SpecChipItem.SelectedEngine -> onSelectEngineDefault()
+                SpecChipItem.NotNeeded -> onSelectNotNeeded()
+                is SpecChipItem.WorkingModel -> onSelectModel(item.model.id)
+            }
+        },
+        testTag = "feature_model_${feature.wire}_${item.key.replace('/', '_').replace('.', '_')}",
+    )
 }
 
 /**
@@ -486,6 +507,11 @@ fun ExternalAssistantFallbackCard(
     onSelectAppAssistant: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val orderedChoices = remember(settings.preferredAppAssistant) {
+        val all = ExternalAssistantPrefs.appAssistantChoices
+        val selected = all.firstOrNull { it.equals(settings.preferredAppAssistant, ignoreCase = true) }
+        if (selected != null) listOf(selected) + all.filterNot { it.equals(selected, ignoreCase = true) } else all
+    }
     NeonGlassCard(
         cornerRadius = 22.dp,
         accent = NeonBlue,
@@ -525,24 +551,12 @@ fun ExternalAssistantFallbackCard(
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
             ) {
-                ExternalAssistantPrefs.appAssistantChoices.forEach { choice ->
-                    val selected = settings.preferredAppAssistant.equals(choice, ignoreCase = true)
-                    val isAuto = choice.equals("auto", ignoreCase = true)
-                    val isInstalled = !isAuto && installedAppAgents.any { it.equals(choice, ignoreCase = true) }
-                    val label = if (isAuto) "Auto Installed" else choice
-                    val badge = when {
-                        isAuto -> if (installedAppAgents.isNotEmpty()) "${installedAppAgents.size} Apps" else "Web"
-                        isInstalled -> "App"
-                        else -> "Web"
-                    }
-                    SelectorPillChip(
-                        label = label,
-                        badge = badge,
-                        selected = selected,
-                        badgeColor = if (isInstalled || (isAuto && installedAppAgents.isNotEmpty())) SignalEmerald else StarlightMuted,
-                        accent = AuroraIndigo,
-                        onClick = { onSelectAppAssistant(choice) },
-                        testTag = "app_assistant_chip_${choice.lowercase()}",
+                orderedChoices.forEach { choice ->
+                    FallbackAssistantChip(
+                        choice = choice,
+                        preferredAppAssistant = settings.preferredAppAssistant,
+                        installedAppAgents = installedAppAgents,
+                        onSelect = { onSelectAppAssistant(choice) },
                     )
                 }
             }
@@ -553,6 +567,33 @@ fun ExternalAssistantFallbackCard(
             )
         }
     }
+}
+
+@Composable
+private fun FallbackAssistantChip(
+    choice: String,
+    preferredAppAssistant: String,
+    installedAppAgents: List<String>,
+    onSelect: () -> Unit,
+) {
+    val selected = preferredAppAssistant.equals(choice, ignoreCase = true)
+    val isAuto = choice.equals("auto", ignoreCase = true)
+    val isInstalled = !isAuto && installedAppAgents.any { it.equals(choice, ignoreCase = true) }
+    val label = if (isAuto) "Auto Installed" else choice
+    val badge = when {
+        isAuto -> if (installedAppAgents.isNotEmpty()) "${installedAppAgents.size} Apps" else "Web"
+        isInstalled -> "App"
+        else -> "Web"
+    }
+    SelectorPillChip(
+        label = label,
+        badge = badge,
+        selected = selected,
+        badgeColor = if (isInstalled || (isAuto && installedAppAgents.isNotEmpty())) SignalEmerald else StarlightMuted,
+        accent = AuroraIndigo,
+        onClick = onSelect,
+        testTag = "app_assistant_chip_${choice.lowercase()}",
+    )
 }
 
 private fun featureVisuals(feature: AssistantFeature): Pair<ImageVector, Color> = when (feature) {

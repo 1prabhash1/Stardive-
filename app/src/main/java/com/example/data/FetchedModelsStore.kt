@@ -156,7 +156,10 @@ object FetchedModelsStore {
                 editor.remove(KEY_OPENROUTER)
                 editor.remove(KEY_WORKING_OPENROUTER)
             }
-            KeyProvider.SONIOX -> return
+            KeyProvider.SONIOX,
+            KeyProvider.ELEVENLABS,
+            KeyProvider.GOOGLE_CLOUD_TTS,
+            KeyProvider.MURF_AI -> return
         }
         editor.apply()
         load(context)

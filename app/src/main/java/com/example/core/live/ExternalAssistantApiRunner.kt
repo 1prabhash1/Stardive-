@@ -11,6 +11,7 @@ import com.example.core.safety.ScreenPrivacyGuard
 import com.example.data.CustomProviderClient
 import com.example.data.CustomProviderStore
 import com.example.data.SecretStore
+import com.example.speech.VoiceOutputStore
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.ai
@@ -183,7 +184,7 @@ class AndroidExternalAssistantApiRunner(
             prompt
         }
         val messages = JSONArray()
-            .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
+            .put(JSONObject().put("role", "system").put("content", effectiveSystemPrompt()))
             .put(JSONObject().put("role", "user").put("content", userContent))
 
         val outcome = customProviderClient.chatCompletion(
@@ -247,7 +248,7 @@ class AndroidExternalAssistantApiRunner(
             val payload = JSONObject()
                 .put(
                     "systemInstruction",
-                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_PROMPT))),
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", effectiveSystemPrompt()))),
                 )
                 .put(
                     "contents",
@@ -333,7 +334,7 @@ class AndroidExternalAssistantApiRunner(
             .put(
                 "messages",
                 JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
+                    .put(JSONObject().put("role", "system").put("content", effectiveSystemPrompt()))
                     .put(JSONObject().put("role", "user").put("content", userContent)),
             )
             .toString()
@@ -417,7 +418,7 @@ class AndroidExternalAssistantApiRunner(
                             maxOutputTokens = maxTokensFor(request.feature)
                             thinkingConfig = thinkingConfig { thinkingLevel = thinking }
                         },
-                        systemInstruction = content { text(SYSTEM_PROMPT) },
+                        systemInstruction = content { text(effectiveSystemPrompt()) },
                     )
                     val input = content {
                         if (bitmap != null) image(bitmap)
@@ -454,6 +455,11 @@ class AndroidExternalAssistantApiRunner(
         } finally {
             bitmap?.recycle()
         }
+    }
+
+    private fun effectiveSystemPrompt(): String {
+        val lang = VoiceOutputStore.buildReplyLanguageGuidance(appContext)
+        return if (lang.isBlank()) SYSTEM_PROMPT else "$SYSTEM_PROMPT $lang"
     }
 
     companion object {

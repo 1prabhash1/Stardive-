@@ -97,6 +97,13 @@ import com.example.speech.OpenRouterSpeechRecognizer
 import com.example.speech.SonioxSpeechRecognizer
 import com.example.speech.VoiceAudioSession
 import com.example.speech.VoiceOutputStore
+import com.example.core.offline.OfflineActionLogStore
+import com.example.core.offline.OfflineAgentController
+import com.example.core.offline.OfflineLlmEngine
+import com.example.core.offline.OfflineModeStore
+import com.example.core.offline.OfflineModelCatalog
+import com.example.core.offline.VoskCatalog
+import com.example.core.offline.VoskOfflineRecognizer
 import com.example.core.tasks.StepExecutionResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -119,7 +126,8 @@ enum class SessionLifecycle { IDLE, STARTING, RUNNING, STOPPING }
 enum class EngineMode(val wire: String, val title: String) {
     GEMINI_LIVE("gemini_live", "Gemini 4 Live"),
     OPEN_ROUTER("open_router", "OpenRouter + STT"),
-    CUSTOM_PROVIDER("custom_provider", "Custom AI Provider");
+    CUSTOM_PROVIDER("custom_provider", "Custom AI Provider"),
+    OFFLINE("offline", "Offline");
 
     companion object {
         fun fromWire(value: String?): EngineMode =
@@ -155,6 +163,9 @@ data class SessionUiState(
     val recentTaps: List<String> = emptyList(),
     val openRouterSaved: Boolean = false,
     val sonioxSaved: Boolean = false,
+    val elevenLabsSaved: Boolean = false,
+    val googleCloudTtsSaved: Boolean = false,
+    val murfAiSaved: Boolean = false,
     val accessibilityConnected: Boolean = false,
     val micPermissionGranted: Boolean = false,
     val overlayPermissionGranted: Boolean = false,
@@ -258,6 +269,9 @@ class SessionController(application: Application) : AndroidViewModel(application
             skipActionCountdowns = prefs.getBoolean(KEY_SKIP_COUNTDOWNS, false),
             openRouterSaved = secretStore.hasKey(SecretStore.Name.OPENROUTER),
             sonioxSaved = secretStore.hasKey(SecretStore.Name.SONIOX),
+            elevenLabsSaved = secretStore.hasKey(SecretStore.Name.ELEVENLABS),
+            googleCloudTtsSaved = secretStore.hasKey(SecretStore.Name.GOOGLE_CLOUD_TTS),
+            murfAiSaved = secretStore.hasKey(SecretStore.Name.MURF_AI),
             accessibilityConnected = StardiveAccessibilityService.instance.value != null,
             micPermissionGranted = hasMicPermission(),
             overlayPermissionGranted = Settings.canDrawOverlays(appContext),
@@ -295,6 +309,9 @@ class SessionController(application: Application) : AndroidViewModel(application
     private var micCapture: MicCapture? = null
     private var liveRunner: GeminiLiveSessionRunner? = null
     private var customRunner: CustomProviderSessionRunner? = null
+    private val offlineLlmEngine = OfflineLlmEngine(appContext)
+    private var offlineController: OfflineAgentController? = null
+    private var offlineUtteranceJob: Job? = null
     private var ttsSpeaker: AndroidTtsSpeaker? = null
     private val voiceAudioSession = VoiceAudioSession(appContext)
     private var pendingConfirmDeferred: CompletableDeferred<Boolean>? = null
@@ -303,6 +320,8 @@ class SessionController(application: Application) : AndroidViewModel(application
 
     init {
         VoiceOutputStore.load(appContext)
+        OfflineModeStore.load(appContext)
+        OfflineActionLogStore.load(appContext)
         StardiveSessionService.onStopRequested = {
             viewModelScope.launch { stopSession() }
         }
@@ -480,6 +499,9 @@ class SessionController(application: Application) : AndroidViewModel(application
                 customProviderKeySaved = secretStore.hasKey(SecretStore.Name.CUSTOM_PROVIDER),
                 openRouterSaved = secretStore.hasKey(SecretStore.Name.OPENROUTER),
                 sonioxSaved = secretStore.hasKey(SecretStore.Name.SONIOX),
+                elevenLabsSaved = secretStore.hasKey(SecretStore.Name.ELEVENLABS),
+                googleCloudTtsSaved = secretStore.hasKey(SecretStore.Name.GOOGLE_CLOUD_TTS),
+                murfAiSaved = secretStore.hasKey(SecretStore.Name.MURF_AI),
                 accessibilityConnected = StardiveAccessibilityService.instance.value != null,
                 micPermissionGranted = hasMicPermission(),
                 overlayPermissionGranted = Settings.canDrawOverlays(appContext),
@@ -503,6 +525,12 @@ class SessionController(application: Application) : AndroidViewModel(application
 
     fun setEngineMode(mode: EngineMode) {
         if (!_uiState.value.canConfigure) return
+        val prev = _uiState.value.engineMode
+        if (mode == EngineMode.OFFLINE && prev != EngineMode.OFFLINE) {
+            OfflineModeStore.rememberLastOnlineEngine(appContext, prev.wire)
+        } else if (mode != EngineMode.OFFLINE) {
+            OfflineModeStore.rememberLastOnlineEngine(appContext, mode.wire)
+        }
         prefs.edit().putString(KEY_ENGINE_MODE, mode.wire).apply()
         _uiState.update { it.copy(engineMode = mode, problem = "") }
     }
@@ -867,6 +895,15 @@ class SessionController(application: Application) : AndroidViewModel(application
                 activeLoop?.handleUtterance(trimmed)
                 true
             }
+            EngineMode.OFFLINE -> {
+                val ctrl = offlineController ?: return false
+                _uiState.update { s -> s.copy(utterances = (s.utterances + "You: $trimmed").takeLast(40)) }
+                offlineUtteranceJob?.cancel()
+                offlineUtteranceJob = viewModelScope.launch {
+                    ctrl.handleUtterance(trimmed)
+                }
+                true
+            }
         }
     }
 
@@ -1052,6 +1089,11 @@ class SessionController(application: Application) : AndroidViewModel(application
                         "$firedInstruction\n(Execute EVERY step right now using your tools; do NOT reschedule with create_task.)"
                     )
                 } ?: StepExecutionResult(false, "Scheduled Custom Provider task timed out.")
+            } else if (_uiState.value.engineMode == EngineMode.OFFLINE) {
+                val ctrl = offlineController ?: return null
+                ctrl.handleUtterance(firedInstruction)
+                val msg = _uiState.value.assistantCaption.trim().ifBlank { "Offline task executed." }
+                StepExecutionResult(true, msg)
             } else {
                 val loop = activeLoop ?: return null
                 val completion = CompletableDeferred<StepExecutionResult>()
@@ -1193,6 +1235,20 @@ class SessionController(application: Application) : AndroidViewModel(application
         val ok = secretStore.remove(provider.account)
         if (ok) {
             FetchedModelsStore.clearProvider(appContext, provider)
+            if (provider == KeyProvider.SONIOX && _uiState.value.voiceChoice == VoiceChoice.Soniox) {
+                setVoiceChoice(VoiceChoice.Automatic)
+            }
+            val removedCloudName = when (provider) {
+                KeyProvider.ELEVENLABS -> "ElevenLabs"
+                KeyProvider.GOOGLE_CLOUD_TTS -> "Google Cloud TTS"
+                KeyProvider.MURF_AI -> "Murf AI"
+                else -> null
+            }
+            if (removedCloudName != null &&
+                VoiceOutputStore.current(appContext).cloudTtsProvider.equals(removedCloudName, ignoreCase = true)
+            ) {
+                VoiceOutputStore.setCloudTtsProvider(appContext, "None")
+            }
             refreshEnvironmentState()
         }
         return ok
@@ -1207,6 +1263,9 @@ class SessionController(application: Application) : AndroidViewModel(application
         activeLoop?.cancel("Cancelled")
         liveRunner?.cancelActiveTools()
         customRunner?.cancelActiveCommand()
+        offlineController?.cancelActive()
+        offlineUtteranceJob?.cancel()
+        ttsSpeaker?.interrupt()
     }
 
     fun toggleSession() {
@@ -1235,6 +1294,10 @@ class SessionController(application: Application) : AndroidViewModel(application
         // Release offline wake-word listener microphone before main AI engine captures audio
         WakeWordService.stop(appContext)
 
+        if (state.engineMode == EngineMode.OFFLINE) {
+            startOfflineSession(state, accessibility)
+            return
+        }
         if (state.engineMode == EngineMode.GEMINI_LIVE) {
             startGeminiLiveSession(state, accessibility)
             return
@@ -1607,6 +1670,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                         personalizationGuidance = PersonalizationStore.buildPromptGuidance(
                             PersonalizationStore.current(appContext),
                         ),
+                        replyLanguageGuidance = VoiceOutputStore.buildReplyLanguageGuidance(appContext),
                     ),
                     tools = LivePhoneTools.declarations(),
                 )
@@ -1791,6 +1855,9 @@ class SessionController(application: Application) : AndroidViewModel(application
             personalizationGuidanceProvider = {
                 PersonalizationStore.buildPromptGuidance(PersonalizationStore.current(appContext))
             },
+            replyLanguageGuidanceProvider = {
+                VoiceOutputStore.buildReplyLanguageGuidance(appContext)
+            },
         )
         customRunner = runner
         activeRecognizer = recognizer
@@ -1854,12 +1921,149 @@ class SessionController(application: Application) : AndroidViewModel(application
         }
     }
 
+    private suspend fun startOfflineSession(
+        state: SessionUiState,
+        accessibility: StardiveAccessibilityService,
+    ) {
+        val myGen = sessionGeneration.incrementAndGet()
+        _uiState.update {
+            it.copy(
+                lifecycle = SessionLifecycle.STARTING,
+                problem = "",
+                heard = "",
+                assistantCaption = "",
+                status = AgentStatus(AgentPhase.LISTENING, "Starting Offline…"),
+            )
+        }
+
+        val installedVosk = VoskCatalog.installedModelIds(appContext)
+        val voskId = OfflineModeStore.current(appContext).activeVoskModelId
+            ?: installedVosk.firstOrNull()
+        val hasModel = OfflineModelCatalog.downloadedModelIds(appContext).isNotEmpty()
+
+        val speaker = AndroidTtsSpeaker(appContext).also { ttsSpeaker = it }
+        val ctrl = OfflineAgentController(
+            context = appContext,
+            phone = accessibility,
+            llmEngine = offlineLlmEngine,
+            confirmAction = { reason -> requestRiskConfirmation(reason) },
+            onSpeak = { msg -> speaker.speak(msg) },
+            onCaption = { msg ->
+                if (sessionGeneration.get() == myGen) {
+                    _uiState.update { s ->
+                        s.copy(
+                            assistantCaption = msg,
+                            utterances = (s.utterances + "Stardive: $msg").takeLast(40),
+                        )
+                    }
+                }
+            },
+            onStatus = { label, detail ->
+                if (sessionGeneration.get() == myGen) {
+                    val status = AgentStatus(AgentPhase.ACTING, label, detail)
+                    _uiState.update { it.copy(status = status) }
+                    StardiveSessionService.updateStatus(appContext, status)
+                }
+            },
+        )
+        offlineController = ctrl
+        StardiveSessionService.start(appContext, state.interactionMode)
+
+        val recognizer: SpeechRecognizing? = if (voskId != null) {
+            VoskOfflineRecognizer(appContext, voskId)
+        } else {
+            null
+        }
+        activeRecognizer = recognizer
+
+        if (recognizer != null) {
+            speechEventsJob = viewModelScope.launch {
+                recognizer.events.collect { event ->
+                    if (sessionGeneration.get() != myGen) return@collect
+                    when (event) {
+                        is SpeechEvent.Partial -> {
+                            val awaiting = pendingConfirmDeferred?.let { !it.isCompleted } == true
+                            val decision = if (awaiting) VoiceConfirmationParser.parse(event.text, isPartial = true) else null
+                            if (decision != null) {
+                                confirmPendingAction(decision == VoiceConfirmationParser.Decision.ACCEPT)
+                            } else {
+                                _uiState.update { it.copy(heard = event.text) }
+                            }
+                        }
+                        is SpeechEvent.Utterance -> {
+                            val awaiting = pendingConfirmDeferred?.let { !it.isCompleted } == true
+                            val decision = if (awaiting) VoiceConfirmationParser.parse(event.text, isPartial = false) else null
+                            _uiState.update { s ->
+                                s.copy(
+                                    heard = "",
+                                    utterances = (s.utterances + "You: ${event.text}").takeLast(40),
+                                )
+                            }
+                            if (decision != null) {
+                                confirmPendingAction(decision == VoiceConfirmationParser.Decision.ACCEPT)
+                            } else {
+                                offlineUtteranceJob?.cancel()
+                                offlineUtteranceJob = viewModelScope.launch {
+                                    ctrl.handleUtterance(event.text)
+                                }
+                            }
+                        }
+                        is SpeechEvent.Failed -> {
+                            OfflineActionLogStore.append(appContext, "SPEECH", event.message, "ERROR")
+                            _uiState.update { it.copy(problem = "${event.message} You can still type offline commands.") }
+                        }
+                    }
+                }
+            }
+            try {
+                recognizer.start(16_000)
+                val mic = MicCapture(
+                    sampleRate = 16_000,
+                    onPcm = { bytes -> recognizer.append(bytes) },
+                    onLevel = { lvl -> _uiState.update { it.copy(level = lvl) } },
+                )
+                if (!mic.start(viewModelScope)) {
+                    throw IllegalStateException("Couldn't open microphone for offline capture.")
+                }
+                micCapture = mic
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Couldn't start offline Vosk microphone."
+                OfflineActionLogStore.append(appContext, "SPEECH", msg, "ERROR")
+                _uiState.update { it.copy(problem = "$msg Type commands below instead.") }
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    problem = "No Vosk speech model installed. Type commands below or download Hindi / English (India) in Offline Setup.",
+                )
+            }
+        }
+
+        val readyStatus = AgentStatus(
+            phase = AgentPhase.LISTENING,
+            label = if (hasModel) "Offline Ready" else "Offline Rules Only",
+            detail = if (voskId != null) "Listening with Vosk" else "Type a command",
+        )
+        _uiState.update {
+            it.copy(
+                lifecycle = SessionLifecycle.RUNNING,
+                status = readyStatus,
+            )
+        }
+        StardiveSessionService.updateStatus(appContext, readyStatus)
+    }
+
     suspend fun stopSession() {
         sessionGeneration.incrementAndGet()
         if (_uiState.value.lifecycle == SessionLifecycle.IDLE || _uiState.value.isStopping) return
         _uiState.update { it.copy(lifecycle = SessionLifecycle.STOPPING) }
         activeLoop?.cancel("Stopped")
         activeLoop = null
+        offlineController?.cancelActive()
+        offlineController = null
+        offlineUtteranceJob?.cancel()
+        offlineUtteranceJob = null
+        viewModelScope.launch(Dispatchers.IO) { offlineLlmEngine.unload() }
         confirmPendingAction(false)
         micCapture?.stop()
         micCapture = null
@@ -1906,6 +2110,9 @@ class SessionController(application: Application) : AndroidViewModel(application
             routing = catalog.routing.value,
             effort = catalog.effort(choice),
             providerTag = catalog.provider(choice),
+            replyLanguageGuidanceProvider = {
+                VoiceOutputStore.buildReplyLanguageGuidance(appContext)
+            },
         )
     }
 

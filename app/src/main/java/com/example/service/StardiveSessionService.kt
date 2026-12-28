@@ -150,6 +150,9 @@ class StardiveSessionService : Service() {
                 val phase = runCatching {
                     AgentPhase.valueOf(intent.getStringExtra(EXTRA_PHASE) ?: AgentPhase.LISTENING.name)
                 }.getOrDefault(AgentPhase.LISTENING)
+                currentPhase = phase
+                currentLabel = label
+                currentDetail = detail
                 val countdown = intent.getIntExtra(EXTRA_COUNTDOWN, -1).takeIf { it > 0 }
                 val needsApproval = intent.getBooleanExtra(EXTRA_NEEDS_APPROVAL, false)
                 val notification = buildNotification(label, detail, countdown, needsApproval)
@@ -159,6 +162,16 @@ class StardiveSessionService : Service() {
                     notifySafe(notification)
                 }
                 updatePill(phase, label, detail, countdown, needsApproval)
+            }
+            ACTION_SET_PROTECTED -> {
+                val isProt = intent.getBooleanExtra(EXTRA_IS_PROTECTED, false)
+                val reason = intent.getStringExtra(EXTRA_DETAIL).orEmpty()
+                isScreenProtected = isProt
+                protectedReason = reason
+                if (isProt) {
+                    showPillIfPermitted()
+                }
+                updatePill(currentPhase, currentLabel, currentDetail, null, false)
             }
             else -> {
                 val notification = buildNotification("Listening", "Speak a command…", null, false)
@@ -698,33 +711,46 @@ class StardiveSessionService : Service() {
         needsApproval: Boolean,
     ) {
         val density = resources.displayMetrics.density
+        val isProtected = isScreenProtected
         val strokeColor = when {
+            isProtected -> "#E038BDF8"
             needsApproval -> "#CCF59E0B"
             phase == AgentPhase.ERROR -> "#CCF43F5E"
             phase == AgentPhase.ACTING -> "#9934D399"
             else -> "#6638BDF8"
         }
-        activeStrokeBg?.setStroke((density * if (needsApproval) 1.5f else 1f).toInt().coerceAtLeast(1), Color.parseColor(strokeColor))
+        activeStrokeBg?.setStroke((density * if (isProtected || needsApproval) 1.5f else 1f).toInt().coerceAtLeast(1), Color.parseColor(strokeColor))
+        activeStrokeBg?.setColor(Color.parseColor(if (isProtected) "#D01E293B" else "#F20B1220"))
 
-        val color = when (phase) {
-            AgentPhase.LISTENING -> "#38BDF8"
-            AgentPhase.THINKING -> "#818CF8"
-            AgentPhase.ACTING -> "#34D399"
-            AgentPhase.CONFIRMING -> "#F59E0B"
-            AgentPhase.DONE -> "#34D399"
-            AgentPhase.ERROR -> "#F43F5E"
+        val color = when {
+            isProtected -> "#38BDF8"
+            phase == AgentPhase.LISTENING -> "#38BDF8"
+            phase == AgentPhase.THINKING -> "#818CF8"
+            phase == AgentPhase.ACTING -> "#34D399"
+            phase == AgentPhase.CONFIRMING -> "#F59E0B"
+            phase == AgentPhase.DONE -> "#34D399"
+            phase == AgentPhase.ERROR -> "#F43F5E"
+            else -> "#38BDF8"
         }
         pillLabel?.apply {
-            text = if (countdown != null) "$label · ${countdown}s" else label
+            text = if (isProtected) {
+                "Stardive · Protected (Can't view)"
+            } else if (countdown != null) {
+                "$label · ${countdown}s"
+            } else {
+                label
+            }
             setTextColor(Color.parseColor(color))
         }
-        pillDetail?.text = if (needsApproval) {
+        pillDetail?.text = if (isProtected) {
+            protectedReason.ifBlank { "Secure screen — content hidden from AI" }.take(38)
+        } else if (needsApproval) {
             "Human approval required"
         } else {
             detail.ifEmpty { "Drag to move · Stop to end" }.take(34)
         }
-        confirmRow?.visibility = if (needsApproval) View.VISIBLE else View.GONE
-        if (needsApproval) {
+        confirmRow?.visibility = if (needsApproval && !isProtected) View.VISIBLE else View.GONE
+        if (needsApproval && !isProtected) {
             confirmText?.text = detail.ifBlank { "Allow this action?" }
             aiFeedbackRow?.visibility = View.GONE
         }
@@ -800,6 +826,8 @@ class StardiveSessionService : Service() {
     }
 
     private fun removePill() {
+        isScreenProtected = false
+        protectedReason = ""
         pillView?.let { v -> runCatching { windowManager?.removeView(v) } }
         pillView = null
         pillLabel = null
@@ -830,6 +858,7 @@ class StardiveSessionService : Service() {
         private const val ACTION_ENSURE_OVERLAY = "com.example.action.ENSURE_OVERLAY"
         private const val ACTION_SHOW_AI_FEEDBACK = "com.example.action.SHOW_AI_FEEDBACK"
         private const val ACTION_CLEAR_AI_FEEDBACK = "com.example.action.CLEAR_AI_FEEDBACK"
+        private const val ACTION_SET_PROTECTED = "com.example.action.SET_PROTECTED"
         private const val EXTRA_PHASE = "phase"
         private const val EXTRA_LABEL = "label"
         private const val EXTRA_DETAIL = "detail"
@@ -840,9 +869,25 @@ class StardiveSessionService : Service() {
         private const val EXTRA_AI_NEXT = "ai_next"
         private const val EXTRA_AI_CHOOSING_ONLY = "ai_choosing_only"
         private const val EXTRA_AI_OPTIONS = "ai_options"
+        private const val EXTRA_IS_PROTECTED = "is_protected"
 
         @Volatile
         private var isForegroundActive: Boolean = false
+
+        @Volatile
+        private var isScreenProtected: Boolean = false
+
+        @Volatile
+        private var protectedReason: String = ""
+
+        @Volatile
+        private var currentPhase: AgentPhase = AgentPhase.LISTENING
+
+        @Volatile
+        private var currentLabel: String = "Listening"
+
+        @Volatile
+        private var currentDetail: String = ""
 
         @Volatile
         private var currentMode: InteractionMode = InteractionMode.ACT
@@ -1071,6 +1116,18 @@ class StardiveSessionService : Service() {
             if (!isForegroundActive) return
             val intent = Intent(context, StardiveSessionService::class.java).apply {
                 action = ACTION_CLEAR_AI_FEEDBACK
+            }
+            runCatching { context.startService(intent) }
+        }
+
+        fun updateProtected(context: Context, isProtected: Boolean, reason: String = "") {
+            isScreenProtected = isProtected
+            protectedReason = reason
+            if (!isForegroundActive && !isProtected) return
+            val intent = Intent(context, StardiveSessionService::class.java).apply {
+                action = ACTION_SET_PROTECTED
+                putExtra(EXTRA_IS_PROTECTED, isProtected)
+                putExtra(EXTRA_DETAIL, reason)
             }
             runCatching { context.startService(intent) }
         }

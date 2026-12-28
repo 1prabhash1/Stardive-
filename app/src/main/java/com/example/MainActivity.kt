@@ -44,6 +44,8 @@ import com.example.ui.screens.CustomProviderScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.KeyEditorScreen
 import com.example.ui.screens.LearningScreen
+import com.example.ui.screens.OfflineModeScreen
+import com.example.ui.screens.OfflineModeTab
 import com.example.ui.screens.PersonalizationScreen
 import com.example.ui.screens.ProviderPickerScreen
 import com.example.ui.screens.RecentTapsScreen
@@ -286,6 +288,9 @@ class MainActivity : ComponentActivity() {
                             onSetAssistantFeatureModelOverride = { feature, model ->
                                 session.setAssistantFeatureModelOverride(feature, model)
                             },
+                            onOpenOfflineMode = { tab ->
+                                navController.navigate("$ROUTE_OFFLINE_MODE/${tab.name}")
+                            },
                         )
                     }
 
@@ -300,6 +305,9 @@ class MainActivity : ComponentActivity() {
                             KeyProvider.GEMINI -> state.geminiKeySaved
                             KeyProvider.OPEN_ROUTER -> state.openRouterSaved
                             KeyProvider.SONIOX -> state.sonioxSaved
+                            KeyProvider.ELEVENLABS -> state.elevenLabsSaved
+                            KeyProvider.GOOGLE_CLOUD_TTS -> state.googleCloudTtsSaved
+                            KeyProvider.MURF_AI -> state.murfAiSaved
                         }
                         KeyEditorScreen(
                             provider = provider,
@@ -403,6 +411,30 @@ class MainActivity : ComponentActivity() {
 
                     composable(ROUTE_VOICE_OUTPUT) {
                         VoiceOutputScreen(
+                            elevenLabsSaved = state.elevenLabsSaved,
+                            googleCloudTtsSaved = state.googleCloudTtsSaved,
+                            murfAiSaved = state.murfAiSaved,
+                            geminiAvailable = state.geminiKeySaved || state.firebaseLiveAvailable ||
+                                (state.liveAuthMode == com.example.core.live.LiveAuthMode.BACKEND_RELAY && state.liveBackendUrl.isNotBlank()),
+                            onOpenKeyEditor = { provider ->
+                                navController.navigate("key_editor/${provider.name}")
+                            },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable(
+                        route = "$ROUTE_OFFLINE_MODE/{tab}",
+                        arguments = listOf(navArgument("tab") { type = NavType.StringType }),
+                    ) { entry ->
+                        val rawTab = entry.arguments?.getString("tab")
+                        val initialTab = OfflineModeTab.entries.firstOrNull { it.name == rawTab }
+                            ?: OfflineModeTab.MODELS
+                        OfflineModeScreen(
+                            initialTab = initialTab,
+                            onOpenVoiceOutput = { navController.navigate(ROUTE_VOICE_OUTPUT) },
+                            onOpenAccessibilitySettings = { openAccessibilitySettings() },
+                            onRequestMicPermission = requestPermissions,
                             onBack = { navController.popBackStack() },
                         )
                     }
@@ -470,5 +502,6 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_WAKE_WORD = "wake_word"
         const val ROUTE_PERSONALIZATION = "personalization"
         const val ROUTE_VOICE_OUTPUT = "voice_output"
+        const val ROUTE_OFFLINE_MODE = "offline_mode"
     }
 }

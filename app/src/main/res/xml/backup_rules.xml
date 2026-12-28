@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="sharedpref" path="stardive_secrets.xml" />
+    <exclude domain="sharedpref" path="stardive_my_voice.xml" />
+    <exclude domain="file" path="my_voice" />
+    <exclude domain="file" path="pocket_tts" />
+    <exclude domain="root" path="no_backup/my_voice" />
+    <exclude domain="root" path="no_backup/pocket_tts" />
+    <exclude domain="sharedpref" path="stardive_offline_mode.xml" />
+    <exclude domain="root" path="no_backup/offline_models" />
+    <exclude domain="root" path="no_backup/offline_logs" />
 </full-backup-content>

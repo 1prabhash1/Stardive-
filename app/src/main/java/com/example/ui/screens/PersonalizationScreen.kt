@@ -502,31 +502,14 @@ private fun PersonalDetailEditorDialog(
                             .horizontalScroll(rememberScrollState()),
                     ) {
                         PersonalizationStore.SUGGESTED_LABELS.forEach { (preset, presetCat) ->
-                            val selected = label.equals(preset, ignoreCase = true)
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .heightIn(min = 38.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) HorizonCyan.copy(alpha = 0.2f) else Color.Transparent)
-                                    .border(
-                                        1.dp,
-                                        if (selected) HorizonCyan else BorderSubtle,
-                                        RoundedCornerShape(999.dp),
-                                    )
-                                    .clickable {
-                                        label = preset
-                                        category = presetCat
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    text = preset,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) HorizonCyan else StarlightMuted,
-                                )
-                            }
+                            SuggestedLabelChip(
+                                preset = preset,
+                                selected = label.equals(preset, ignoreCase = true),
+                                onClick = {
+                                    label = preset
+                                    category = presetCat
+                                },
+                            )
                         }
                     }
                 }
@@ -621,3 +604,33 @@ private fun categoryStyle(category: PersonalCategory): Pair<ImageVector, Color> 
     PersonalCategory.PREFERENCE -> Icons.Rounded.Tune to AuroraIndigo
     PersonalCategory.OTHER -> Icons.Rounded.Person to SignalEmerald
 }
+
+@Composable
+private fun SuggestedLabelChip(
+    preset: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 38.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) HorizonCyan.copy(alpha = 0.2f) else Color.Transparent)
+            .border(
+                1.dp,
+                if (selected) HorizonCyan else BorderSubtle,
+                RoundedCornerShape(999.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = preset,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) HorizonCyan else StarlightMuted,
+        )
+    }
+}
+

@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -159,6 +161,13 @@ fun CustomProviderScreen(
             ) {
                 // Quick presets
                 item {
+                    val quickPresets = remember {
+                        listOf(
+                            Triple("Ollama (Local)", "My Ollama", "http://10.0.2.2:11434/v1" to "qwen2.5-vl:7b"),
+                            Triple("LM Studio / vLLM", "Self-Hosted vLLM", "http://localhost:8000/v1" to null),
+                            Triple("Self-Hosted HTTPS", "Private AI Server", "https://your-ai-domain.com/v1" to null),
+                        )
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         NeonSectionHeader(title = "Quick Presets", accent = AuroraIndigo)
                         Row(
@@ -167,18 +176,13 @@ fun CustomProviderScreen(
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
                         ) {
-                            GlassPillChip("Ollama (Local)", selected = false) {
-                                providerName = "My Ollama"
-                                if (baseUrl.isBlank()) baseUrl = "http://10.0.2.2:11434/v1"
-                                if (modelId.isBlank()) modelId = "qwen2.5-vl:7b"
-                            }
-                            GlassPillChip("LM Studio / vLLM", selected = false) {
-                                providerName = "Self-Hosted vLLM"
-                                if (baseUrl.isBlank()) baseUrl = "http://localhost:8000/v1"
-                            }
-                            GlassPillChip("Self-Hosted HTTPS", selected = false) {
-                                providerName = "Private AI Server"
-                                if (baseUrl.isBlank()) baseUrl = "https://your-ai-domain.com/v1"
+                            quickPresets.forEach { (chipLabel, defaultName, urlAndModel) ->
+                                GlassPillChip(chipLabel, selected = false) {
+                                    providerName = defaultName
+                                    if (baseUrl.isBlank()) baseUrl = urlAndModel.first
+                                    val suggestedModel = urlAndModel.second
+                                    if (suggestedModel != null && modelId.isBlank()) modelId = suggestedModel
+                                }
                             }
                         }
                     }
@@ -292,13 +296,16 @@ fun CustomProviderScreen(
                             }
 
                             if (discoveredModels.isNotEmpty()) {
-                                Row(
+                                val orderedModels = remember(discoveredModels, modelId) {
+                                    val trimmed = modelId.trim()
+                                    val match = discoveredModels.firstOrNull { it == trimmed }
+                                    if (match != null) listOf(match) + discoveredModels.filterNot { it == match } else discoveredModels
+                                }
+                                LazyRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    discoveredModels.take(15).forEach { id ->
+                                    items(orderedModels, key = { it }) { id ->
                                         GlassPillChip(
                                             label = id,
                                             selected = modelId.trim() == id,

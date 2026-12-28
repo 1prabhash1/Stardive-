@@ -29,6 +29,7 @@ class ChatCompletionsActionModel(
     private val extraBody: Map<String, Any> = emptyMap(),
     private val timeoutSeconds: Long = 15,
     private val httpClient: OkHttpClient = defaultClient,
+    private val replyLanguageGuidanceProvider: () -> String = { "" },
 ) : ActionModel {
 
     override fun actions(request: ModelRequest): Flow<ModelEvent> = flow {
@@ -142,8 +143,9 @@ class ChatCompletionsActionModel(
             }
         }
 
+        val systemPrompt = ActionPrompt.system(coordinates, replyLanguageGuidanceProvider())
         val messages = JSONArray()
-            .put(JSONObject().put("role", "system").put("content", ActionPrompt.system(coordinates)))
+            .put(JSONObject().put("role", "system").put("content", systemPrompt))
             .put(JSONObject().put("role", "user").put("content", userContent))
 
         return JSONObject().apply {
@@ -173,6 +175,7 @@ class ChatCompletionsActionModel(
             routing: OpenRouterRouting? = null,
             effort: String? = null,
             providerTag: String? = null,
+            replyLanguageGuidanceProvider: () -> String = { "" },
         ): ChatCompletionsActionModel {
             val preset = ActionPreset.fromId(id)
             var name = id.substringAfter("/")
@@ -237,6 +240,7 @@ class ChatCompletionsActionModel(
                 coordinates = coordinates,
                 extraBody = extra,
                 timeoutSeconds = timeout,
+                replyLanguageGuidanceProvider = replyLanguageGuidanceProvider,
             )
         }
     }

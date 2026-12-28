@@ -29,7 +29,25 @@ enum class KeyProvider(
         displayName = "Soniox",
         account = SecretStore.Name.SONIOX,
         dashboardUrl = "https://console.soniox.com/",
-        subtitle = "Optional live transcription",
+        subtitle = "Optional live voice transcription",
+    ),
+    ELEVENLABS(
+        displayName = "ElevenLabs",
+        account = SecretStore.Name.ELEVENLABS,
+        dashboardUrl = "https://elevenlabs.io/app/settings/api-keys",
+        subtitle = "Cloud AI voice output",
+    ),
+    GOOGLE_CLOUD_TTS(
+        displayName = "Google Cloud TTS",
+        account = SecretStore.Name.GOOGLE_CLOUD_TTS,
+        dashboardUrl = "https://console.cloud.google.com/apis/library/texttospeech.googleapis.com",
+        subtitle = "Google Cloud neural voices",
+    ),
+    MURF_AI(
+        displayName = "Murf AI",
+        account = SecretStore.Name.MURF_AI,
+        dashboardUrl = "https://murf.ai/api",
+        subtitle = "Murf studio cloud voice output",
     );
 
     enum class Check(val message: String, val ok: Boolean) {
@@ -51,6 +69,15 @@ enum class KeyProvider(
             SONIOX -> Request.Builder()
                 .url("https://api.soniox.com/v1/models")
                 .header("Authorization", "Bearer $key")
+            ELEVENLABS -> Request.Builder()
+                .url("https://api.elevenlabs.io/v1/voices")
+                .header("xi-api-key", key)
+            GOOGLE_CLOUD_TTS -> Request.Builder()
+                .url("https://texttospeech.googleapis.com/v1/voices")
+                .header("x-goog-api-key", key)
+            MURF_AI -> Request.Builder()
+                .url("https://api.murf.ai/v1/speech/voices")
+                .header("api-key", key)
         }
         val req = reqBuilder
             .header("Cache-Control", "no-store")
@@ -63,12 +90,14 @@ enum class KeyProvider(
                     400, 401, 403 -> Check.REJECTED
                     429 -> Check.LIMITED
                     200 -> {
-                        val body = resp.body?.string().orEmpty()
-                        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext Check.UNAVAILABLE
+                        val body = resp.body?.string().orEmpty().trim()
                         val valid = when (this@KeyProvider) {
-                            GEMINI -> json.optJSONArray("models") != null
-                            OPEN_ROUTER -> json.optJSONObject("data") != null
-                            SONIOX -> json.optJSONArray("models") != null
+                            GEMINI -> runCatching { JSONObject(body).optJSONArray("models") != null }.getOrDefault(false)
+                            OPEN_ROUTER -> runCatching { JSONObject(body).optJSONObject("data") != null }.getOrDefault(false)
+                            SONIOX -> runCatching { JSONObject(body).optJSONArray("models") != null }.getOrDefault(false)
+                            ELEVENLABS -> runCatching { JSONObject(body).optJSONArray("voices") != null }.getOrDefault(false)
+                            GOOGLE_CLOUD_TTS -> runCatching { JSONObject(body).optJSONArray("voices") != null }.getOrDefault(false)
+                            MURF_AI -> body.startsWith("[") || body.startsWith("{")
                         }
                         if (valid) Check.ACCEPTED else Check.UNAVAILABLE
                     }

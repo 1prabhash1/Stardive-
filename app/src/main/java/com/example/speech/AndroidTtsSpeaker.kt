@@ -4,43 +4,57 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
-import java.util.Locale
+import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.atomic.AtomicBoolean
 
+sealed interface SpeakerRoute {
+    data object MyVoice : SpeakerRoute
+    data class Piper(val voiceId: String) : SpeakerRoute
+    data object DefaultTts : SpeakerRoute
+}
+
 /**
- * Lightweight wrapper around Android's built-in [TextToSpeech] for speaking
- * replies from self-hosted / custom AI providers aloud.
+ * Unified offline speech speaker:
+ * - For **Hindi (Devanagari)** text: always uses an installed Hindi Piper voice (never My Voice / Pocket TTS),
+ *   or Android default TTS if no Hindi Piper voice is installed.
+ * - For **English** text: uses "My Voice" (Pocket TTS) when selected & ready, or the selected installed
+ *   Piper voice, or falls back to Android's default [TextToSpeech].
  */
 class AndroidTtsSpeaker(context: Context) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val initialized = AtomicBoolean(false)
+    private val sherpaPlayer = SherpaOfflineTtsPlayer(appContext)
+    private val defaultTtsInitialized = AtomicBoolean(false)
     private val shutdownRequested = AtomicBoolean(false)
 
-    @Volatile
-    private var pendingUtterance: String? = null
+    val isSpeaking: StateFlow<Boolean> = sherpaPlayer.isSpeaking
 
     @Volatile
-    private var tts: TextToSpeech? = null
+    private var pendingDefaultUtterance: String? = null
 
-    init {
+    @Volatile
+    private var defaultTts: TextToSpeech? = null
+
+    private fun ensureDefaultTts() {
+        if (shutdownRequested.get() || defaultTts != null) return
         mainHandler.post {
-            if (shutdownRequested.get()) return@post
-            tts = TextToSpeech(appContext) { status ->
+            if (shutdownRequested.get() || defaultTts != null) return@post
+            defaultTtsInitialized.set(false)
+            defaultTts = TextToSpeech(appContext) { status ->
                 if (shutdownRequested.get()) {
-                    runCatching { tts?.shutdown() }
-                    tts = null
+                    runCatching { defaultTts?.shutdown() }
+                    defaultTts = null
                     return@TextToSpeech
                 }
                 if (status == TextToSpeech.SUCCESS) {
-                    tts?.let { engine ->
-                        VoiceOutputStore.applyTo(engine, VoiceOutputStore.current(appContext))
+                    defaultTts?.let { engine ->
+                        VoiceOutputStore.applyDefaultTtsSettings(engine, VoiceOutputStore.current(appContext))
                     }
-                    initialized.set(true)
-                    val queued = pendingUtterance
-                    pendingUtterance = null
+                    defaultTtsInitialized.set(true)
+                    val queued = pendingDefaultUtterance
+                    pendingDefaultUtterance = null
                     if (!queued.isNullOrBlank()) {
-                        speakInternal(queued)
+                        speakWithDefaultAndroidTts(queued)
                     }
                 }
             }
@@ -50,42 +64,175 @@ class AndroidTtsSpeaker(context: Context) {
     fun speak(text: String) {
         val clean = text.trim()
         if (clean.isEmpty() || shutdownRequested.get()) return
-        if (!initialized.get()) {
-            pendingUtterance = clean
-            return
+
+        val settings = VoiceOutputStore.current(appContext)
+        val installedHindiIds = SherpaVoiceCatalog.INDIAN_VOICES
+            .filter { it.isHindi && SherpaVoiceCatalog.isVoiceInstalled(appContext, it.id) }
+            .map { it.id }
+        val activeVoiceId = settings.activeVoiceId
+        val activePiperInstalled = activeVoiceId != null &&
+            activeVoiceId != MyVoiceCatalog.MY_VOICE_ID &&
+            SherpaVoiceCatalog.isVoiceInstalled(appContext, activeVoiceId)
+
+        val route = resolveSpeakerRoute(
+            text = clean,
+            activeVoiceId = activeVoiceId,
+            activePiperInstalled = activePiperInstalled,
+            myVoiceReady = MyVoiceCatalog.isReadyToSpeak(appContext),
+            installedHindiVoiceIds = installedHindiIds,
+            lastHindiVoiceId = VoiceOutputStore.lastHindiVoiceId(appContext),
+        )
+
+        when (route) {
+            is SpeakerRoute.MyVoice -> {
+                stopDefaultAndroidTts()
+                sherpaPlayer.speakWithMyVoice(
+                    text = clean,
+                    speed = settings.speechRate,
+                    onFallback = { speakWithDefaultAndroidTts(clean) },
+                )
+            }
+            is SpeakerRoute.Piper -> {
+                stopDefaultAndroidTts()
+                sherpaPlayer.speak(
+                    voiceId = route.voiceId,
+                    text = clean,
+                    speed = settings.speechRate,
+                    onFallback = { speakWithDefaultAndroidTts(clean) },
+                )
+            }
+            is SpeakerRoute.DefaultTts -> {
+                sherpaPlayer.interrupt()
+                speakWithDefaultAndroidTts(clean)
+            }
         }
-        speakInternal(clean)
     }
 
-    private fun speakInternal(text: String) {
+    fun speakWithVoice(voiceId: String, text: String, speed: Float = VoiceOutputStore.current(appContext).speechRate) {
+        val clean = text.trim()
+        if (clean.isEmpty() || shutdownRequested.get()) return
+        stopDefaultAndroidTts()
+        sherpaPlayer.speak(
+            voiceId = voiceId,
+            text = clean,
+            speed = speed,
+            onFallback = { speakWithDefaultAndroidTts(clean) },
+        )
+    }
+
+    fun speakWithMyVoice(
+        text: String,
+        speed: Float = VoiceOutputStore.current(appContext).speechRate,
+        onError: ((String) -> Unit)? = null,
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty() || shutdownRequested.get()) return
+
+        // My Voice is English only; route Hindi text to an installed Hindi Piper voice.
+        if (MyVoiceCatalog.containsDevanagari(clean)) {
+            val hindiVoiceId = VoiceOutputStore.resolvePreferredHindiVoiceId(appContext)
+            if (hindiVoiceId != null) {
+                speakWithVoice(hindiVoiceId, clean, speed)
+            } else {
+                onError?.invoke("My Voice is for English only. Install a Hindi Piper voice for Devanagari text.")
+                speakWithDefaultAndroidTts(clean)
+            }
+            return
+        }
+
+        stopDefaultAndroidTts()
+        sherpaPlayer.speakWithMyVoice(
+            text = clean,
+            speed = speed,
+            onFallback = null,
+            onError = onError,
+        )
+    }
+
+    fun speakWithDefaultAndroidTts(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty() || shutdownRequested.get()) return
+        if (defaultTts == null) {
+            pendingDefaultUtterance = clean
+            ensureDefaultTts()
+            return
+        }
+        if (!defaultTtsInitialized.get()) {
+            pendingDefaultUtterance = clean
+            return
+        }
         mainHandler.post {
             if (shutdownRequested.get()) return@post
             runCatching {
-                tts?.let { engine ->
-                    VoiceOutputStore.applyTo(engine, VoiceOutputStore.current(appContext))
-                    engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "stardive_tts_${System.currentTimeMillis()}")
+                defaultTts?.let { engine ->
+                    VoiceOutputStore.applyDefaultTtsSettings(engine, VoiceOutputStore.current(appContext))
+                    engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "stardive_tts_${System.currentTimeMillis()}")
                 }
             }
         }
     }
 
+    fun invalidateVoice(voiceId: String) {
+        sherpaPlayer.invalidateVoice(voiceId)
+    }
+
+    fun invalidateMyVoice() {
+        sherpaPlayer.invalidateMyVoice()
+    }
+
     fun interrupt() {
-        pendingUtterance = null
+        sherpaPlayer.interrupt()
+        stopDefaultAndroidTts()
+    }
+
+    private fun stopDefaultAndroidTts() {
+        pendingDefaultUtterance = null
         mainHandler.post {
-            runCatching { tts?.stop() }
+            runCatching { defaultTts?.stop() }
         }
     }
 
     fun shutdown() {
         shutdownRequested.set(true)
-        initialized.set(false)
-        pendingUtterance = null
+        defaultTtsInitialized.set(false)
+        pendingDefaultUtterance = null
+        sherpaPlayer.shutdown()
         mainHandler.post {
             runCatching {
-                tts?.stop()
-                tts?.shutdown()
+                defaultTts?.stop()
+                defaultTts?.shutdown()
             }
-            tts = null
+            defaultTts = null
+        }
+    }
+
+    companion object {
+        fun resolveSpeakerRoute(
+            text: String,
+            activeVoiceId: String?,
+            activePiperInstalled: Boolean,
+            myVoiceReady: Boolean,
+            installedHindiVoiceIds: List<String>,
+            lastHindiVoiceId: String?,
+        ): SpeakerRoute {
+            if (MyVoiceCatalog.containsDevanagari(text)) {
+                if (activeVoiceId != null && activePiperInstalled && installedHindiVoiceIds.contains(activeVoiceId)) {
+                    return SpeakerRoute.Piper(activeVoiceId)
+                }
+                if (lastHindiVoiceId != null && installedHindiVoiceIds.contains(lastHindiVoiceId)) {
+                    return SpeakerRoute.Piper(lastHindiVoiceId)
+                }
+                val firstHindi = installedHindiVoiceIds.firstOrNull()
+                return if (firstHindi != null) SpeakerRoute.Piper(firstHindi) else SpeakerRoute.DefaultTts
+            }
+
+            if (activeVoiceId == MyVoiceCatalog.MY_VOICE_ID && myVoiceReady) {
+                return SpeakerRoute.MyVoice
+            }
+            if (activeVoiceId != null && activeVoiceId != MyVoiceCatalog.MY_VOICE_ID && activePiperInstalled) {
+                return SpeakerRoute.Piper(activeVoiceId)
+            }
+            return SpeakerRoute.DefaultTts
         }
     }
 }

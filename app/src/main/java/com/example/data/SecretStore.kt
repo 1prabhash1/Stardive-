@@ -19,6 +19,9 @@ class SecretStore(context: Context) {
         GEMINI("key_gemini"),
         OPENROUTER("key_openrouter"),
         SONIOX("key_soniox"),
+        ELEVENLABS("key_elevenlabs"),
+        GOOGLE_CLOUD_TTS("key_google_cloud_tts"),
+        MURF_AI("key_murf_ai"),
         BACKEND_TOKEN("key_backend_token"),
         CUSTOM_PROVIDER("key_custom_provider"),
     }

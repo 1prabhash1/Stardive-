@@ -48,6 +48,7 @@ object LivePhoneTools {
         unrestrictedMode: Boolean = false,
         neuralGuidance: String = "",
         personalizationGuidance: String = "",
+        replyLanguageGuidance: String = "",
     ): String {
         val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm (EEEE, z)", Locale.getDefault()).format(Date())
         val scheduleSection = if (allowScheduleCreation) """
@@ -153,7 +154,7 @@ object LivePhoneTools {
           * NEVER just call open_app(app="Chrome") without a URL/query and tell the user "I've opened the website for you" or "You can proceed". If open_app returns bareBrowserOpened=true or websiteLoaded=false, NO website was loaded — call open_url immediately before replying!
         - ${if (unrestrictedMode) "UNRESTRICTED AUTONOMOUS MODE ENABLED" else "PRIVACY & CONFIRMATION"}:
           * ${if (unrestrictedMode) "The user has authorized full autonomous execution on their behalf without confirmation pauses. Proceed smoothly with every requested step (tapping, typing, forms, settings, messaging, drawing, web, and tasks) using your tools directly." else "Even when approved, NEVER speak passwords, PINs, OTP codes, or card numbers aloud, NEVER store personal/sensitive data in save_lesson, and NEVER share screenshots of sensitive screens."}
-          * ${if (unrestrictedMode) "Still never speak passwords/PINs/OTPs aloud unless the user explicitly asks." else "Before deleting, sending a message/email, buying/paying, installing/uninstalling, changing system settings, submitting a final form, or entering personal/sensitive info, wait for the user's explicit confirmation. During confirmation (\"Confirm Action\"), the user can either tap Allow OR speak \"OK\", \"Accepted\", \"Yes\", or \"Allow\"."}${if (neuralGuidance.isNotBlank()) "\n        - ${neuralGuidance.trim()}" else ""}${if (personalizationGuidance.isNotBlank()) "\n        - ${personalizationGuidance.trim()}" else ""}
+          * ${if (unrestrictedMode) "Still never speak passwords/PINs/OTPs aloud unless the user explicitly asks." else "Before deleting, sending a message/email, buying/paying, installing/uninstalling, changing system settings, submitting a final form, or entering personal/sensitive info, wait for the user's explicit confirmation. During confirmation (\"Confirm Action\"), the user can either tap Allow OR speak \"OK\", \"Accepted\", \"Yes\", or \"Allow\"."}${if (neuralGuidance.isNotBlank()) "\n        - ${neuralGuidance.trim()}" else ""}${if (personalizationGuidance.isNotBlank()) "\n        - ${personalizationGuidance.trim()}" else ""}${if (replyLanguageGuidance.isNotBlank()) "\n        - ${replyLanguageGuidance.trim()}" else ""}
     """.trimIndent()
     }
 

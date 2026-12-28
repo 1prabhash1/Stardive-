@@ -125,6 +125,14 @@ dependencies {
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  implementation(libs.sherpa.onnx)
+  implementation(libs.llama.android)
+  implementation(libs.vosk.android) {
+    exclude(group = "net.java.dev.jna", module = "jna")
+  }
+  implementation(libs.jna)
+  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.commons.compress)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

@@ -134,10 +134,14 @@ fun SettingsScreen(
     onSetSpecificationEnabled: (Boolean) -> Unit = {},
     onSetAssistantFeatureNotNeeded: (AssistantFeature, Boolean) -> Unit = { _, _ -> },
     onSetAssistantFeatureModelOverride: (AssistantFeature, String?) -> Unit = { _, _ -> },
+    onOpenOfflineMode: (OfflineModeTab) -> Unit = {},
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var showingWarning by remember { mutableStateOf(false) }
     var specSearchQuery by remember { mutableStateOf("") }
     val voiceOutputSettings by VoiceOutputStore.state.collectAsState()
+    val offlineSettings by com.example.core.offline.OfflineModeStore.state.collectAsState()
+    val offlineLogEntries by com.example.core.offline.OfflineActionLogStore.entries.collectAsState()
     val scope = rememberCoroutineScope()
 
     val (activeEngineName, activeEngineIsLive) = remember(
@@ -156,6 +160,11 @@ fun SettingsScreen(
             }
             EngineMode.OPEN_ROUTER -> catalog.model(state.actionChoice.id).name to false
             EngineMode.CUSTOM_PROVIDER -> state.customProviderConfig.modelId.ifBlank { "Custom AI" } to false
+            EngineMode.OFFLINE -> {
+                val id = offlineSettings.selectedModelId
+                    ?: com.example.core.offline.OfflineModelCatalog.downloadedModelIds(context).firstOrNull()
+                (com.example.core.offline.OfflineModelCatalog.findSpec(id)?.shortName ?: "Offline Model") to false
+            }
         }
     }
 
@@ -200,9 +209,80 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
+                item(key = "online_offline_toggle", contentType = "mode_toggle") {
+                    OnlineOfflineModeToggle(
+                        isOffline = state.engineMode == EngineMode.OFFLINE,
+                        onSelectOnline = {
+                            if (state.engineMode == EngineMode.OFFLINE) {
+                                val lastOnline = EngineMode.fromWire(offlineSettings.lastOnlineEngineWire)
+                                    .takeIf { it != EngineMode.OFFLINE } ?: EngineMode.GEMINI_LIVE
+                                onSelectEngineMode(lastOnline)
+                            }
+                        },
+                        onSelectOffline = {
+                            onSelectEngineMode(EngineMode.OFFLINE)
+                        },
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    )
+                }
+
+                if (state.engineMode == EngineMode.OFFLINE) {
+                    item(key = "offline_dashboard", contentType = "offline_dashboard") {
+                        val downloadedGguf = remember(context, offlineSettings) {
+                            com.example.core.offline.OfflineModelCatalog.downloadedModelIds(context)
+                        }
+                        val activeId = offlineSettings.selectedModelId ?: downloadedGguf.firstOrNull()
+                        val activeSpec = com.example.core.offline.OfflineModelCatalog.findSpec(activeId)
+                        val activeLabel = if (activeSpec != null) {
+                            "${activeSpec.shortName} (Downloaded)"
+                        } else {
+                            "No model downloaded yet"
+                        }
+                        val voskCount = remember(context, offlineSettings) {
+                            com.example.core.offline.VoskCatalog.installedModelIds(context).size
+                        }
+                        val piperCount = remember(context, voiceOutputSettings) {
+                            com.example.speech.SherpaVoiceCatalog.installedVoiceIds(context).size
+                        }
+                        val myVoiceReady = remember(context, voiceOutputSettings) {
+                            com.example.speech.MyVoiceCatalog.isReadyToSpeak(context)
+                        }
+                        val readiness = remember(context, offlineSettings, state.accessibilityConnected, state.micPermissionGranted) {
+                            com.example.core.offline.OfflineReadinessChecker.check(context)
+                        }
+                        val steps = state.neuralLearning.stepsTrained
+                        val rules = state.learnedLessonsCount
+                        val learningBadge = when {
+                            steps > 0 && rules > 0 -> "$steps steps · $rules rules"
+                            steps > 0 -> "$steps steps"
+                            rules > 0 -> "$rules rules"
+                            else -> "Ready"
+                        }
+                        OfflineSettingsDashboard(
+                            activeModelLabel = activeLabel,
+                            activeModelReady = activeSpec != null,
+                            voskInstalledCount = voskCount,
+                            piperInstalledCount = piperCount,
+                            myVoiceReady = myVoiceReady,
+                            accessibilityEnabled = state.accessibilityConnected,
+                            readinessReport = readiness,
+                            actionLogCount = offlineLogEntries.size,
+                            recentTapsCount = state.recentTaps.size,
+                            learningBadgeText = learningBadge,
+                            onOpenModels = { onOpenOfflineMode(OfflineModeTab.MODELS) },
+                            onOpenSpeech = { onOpenOfflineMode(OfflineModeTab.SPEECH) },
+                            onOpenVoiceOutput = onOpenVoiceOutput,
+                            onOpenReadiness = { onOpenOfflineMode(OfflineModeTab.READINESS) },
+                            onOpenControlLog = { onOpenOfflineMode(OfflineModeTab.CONTROL) },
+                            onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                            onOpenLearning = onOpenLearning,
+                            onOpenRecentTaps = onOpenRecentTaps,
+                        )
+                    }
+                } else {
                 // Full-width dotless Engine Slider matching width of all other cards
                 item(key = "engine_slider", contentType = "engine_slider") {
-                    val engineModes = EngineMode.entries
+                    val engineModes = remember { EngineMode.entries.filter { it != EngineMode.OFFLINE } }
                     val initialEnginePage = engineModes.indexOf(state.engineMode).coerceAtLeast(0)
                     val enginePagerState = rememberPagerState(
                         initialPage = initialEnginePage,
@@ -235,6 +315,7 @@ fun SettingsScreen(
                                         EngineMode.GEMINI_LIVE -> HorizonCyan
                                         EngineMode.OPEN_ROUTER -> NeonBlue
                                         EngineMode.CUSTOM_PROVIDER -> AuroraIndigo
+                                        EngineMode.OFFLINE -> SignalEmerald
                                     }
                                     val selectedGeminiRaw = if (state.geminiModelCategory == GeminiModelCategory.LIVE) {
                                         state.geminiLiveModel
@@ -258,6 +339,7 @@ fun SettingsScreen(
                                         } else {
                                             "Self-hosted OpenAI-compatible AI"
                                         }
+                                        EngineMode.OFFLINE -> "Works completely offline"
                                     }
                                     val pillText = when {
                                         selected && mode == EngineMode.CUSTOM_PROVIDER && !state.customProviderConfig.isConfigured -> "Setup"
@@ -536,11 +618,31 @@ fun SettingsScreen(
                                     secondaryAccent = NeonBlue,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    ProviderRow(
-                                        provider = KeyProvider.SONIOX,
-                                        saved = state.sonioxSaved,
-                                        onClick = { onOpenKeyEditor(KeyProvider.SONIOX) },
-                                    )
+                                    Column {
+                                        ProviderRow(
+                                            provider = KeyProvider.SONIOX,
+                                            saved = state.sonioxSaved,
+                                            onClick = { onOpenKeyEditor(KeyProvider.SONIOX) },
+                                        )
+                                        NeonGlassDivider(modifier = Modifier.padding(start = 66.dp))
+                                        ProviderRow(
+                                            provider = KeyProvider.ELEVENLABS,
+                                            saved = state.elevenLabsSaved,
+                                            onClick = { onOpenKeyEditor(KeyProvider.ELEVENLABS) },
+                                        )
+                                        NeonGlassDivider(modifier = Modifier.padding(start = 66.dp))
+                                        ProviderRow(
+                                            provider = KeyProvider.GOOGLE_CLOUD_TTS,
+                                            saved = state.googleCloudTtsSaved,
+                                            onClick = { onOpenKeyEditor(KeyProvider.GOOGLE_CLOUD_TTS) },
+                                        )
+                                        NeonGlassDivider(modifier = Modifier.padding(start = 66.dp))
+                                        ProviderRow(
+                                            provider = KeyProvider.MURF_AI,
+                                            saved = state.murfAiSaved,
+                                            onClick = { onOpenKeyEditor(KeyProvider.MURF_AI) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -656,8 +758,8 @@ fun SettingsScreen(
                                 SystemRow(
                                     icon = Icons.Rounded.RecordVoiceOver,
                                     title = stringResource(R.string.label_voice_output),
-                                    status = "${voiceOutputSettings.voiceLabel} · ${voiceOutputSettings.geminiLiveVoice}",
-                                    ready = voiceOutputSettings.voiceName != null,
+                                    status = "${voiceOutputSettings.activeVoiceLabel} · ${voiceOutputSettings.geminiLiveVoice}",
+                                    ready = voiceOutputSettings.activeVoiceId != null,
                                     onClick = onOpenVoiceOutput,
                                     testTag = "settings_voice_output_row",
                                 )
@@ -848,6 +950,7 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
                 item(key = "bottom_spacer") { Spacer(Modifier.height(10.dp)) }
             }
         }
@@ -929,11 +1032,17 @@ private fun ProviderRow(
         KeyProvider.GEMINI -> SignalEmerald
         KeyProvider.OPEN_ROUTER -> HorizonCyan
         KeyProvider.SONIOX -> AuroraIndigo
+        KeyProvider.ELEVENLABS -> NeonBlue
+        KeyProvider.GOOGLE_CLOUD_TTS -> HorizonCyan
+        KeyProvider.MURF_AI -> StarGold
     }
     val icon = when (provider) {
         KeyProvider.GEMINI -> Icons.Rounded.AutoAwesome
         KeyProvider.OPEN_ROUTER -> Icons.AutoMirrored.Rounded.AltRoute
         KeyProvider.SONIOX -> Icons.Rounded.GraphicEq
+        KeyProvider.ELEVENLABS,
+        KeyProvider.GOOGLE_CLOUD_TTS,
+        KeyProvider.MURF_AI -> Icons.Rounded.RecordVoiceOver
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,

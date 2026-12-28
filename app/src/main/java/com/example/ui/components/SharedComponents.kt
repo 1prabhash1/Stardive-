@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.DropdownMenu
@@ -114,6 +116,8 @@ fun ModelPickersCard(
     geminiModelCategory: GeminiModelCategory = GeminiModelCategory.LIVE,
     geminiLiveModel: String = "",
     geminiStaticModel: String = "",
+    sonioxSaved: Boolean = false,
+    openRouterSaved: Boolean = false,
     onSelectVoice: (VoiceChoice) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -121,6 +125,7 @@ fun ModelPickersCard(
         EngineMode.GEMINI_LIVE -> "Active Engine · ${geminiModelCategory.label}"
         EngineMode.OPEN_ROUTER -> "Active Engine · OpenRouter"
         EngineMode.CUSTOM_PROVIDER -> "Active Engine · Custom"
+        EngineMode.OFFLINE -> "Active Engine · Offline"
     }
     val engineDisplay = when (engineMode) {
         EngineMode.GEMINI_LIVE -> {
@@ -133,6 +138,7 @@ fun ModelPickersCard(
         }
         EngineMode.OPEN_ROUTER -> catalog.model(actionChoice.id).name
         EngineMode.CUSTOM_PROVIDER -> "Custom AI"
+        EngineMode.OFFLINE -> "Local GGUF + Fixed Rules"
     }
     var showVoiceMenu by remember { mutableStateOf(false) }
 
@@ -247,7 +253,13 @@ fun ModelPickersCard(
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.border(1.dp, BorderSubtle, RoundedCornerShape(16.dp)),
                 ) {
-                    val primaries = listOf(VoiceChoice.Automatic, VoiceChoice.Soniox, VoiceChoice.AndroidSpeech)
+                    val primaries = buildList {
+                        add(VoiceChoice.Automatic)
+                        if (sonioxSaved || voiceChoice == VoiceChoice.Soniox) {
+                            add(VoiceChoice.Soniox)
+                        }
+                        add(VoiceChoice.AndroidSpeech)
+                    }
                     primaries.forEach { choice ->
                         VoiceMenuItem(
                             label = choice.title,
@@ -258,41 +270,43 @@ fun ModelPickersCard(
                             },
                         )
                     }
-                    HorizontalDivider(color = HorizonCyan.copy(alpha = 0.18f), modifier = Modifier.padding(vertical = 4.dp))
-                    Text(
-                        text = "OPENROUTER · LIVE (ALPHA)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StarlightMuted,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                    OpenRouterSpeechModel.entries.filter { it.isLive }.forEach { model ->
-                        val choice = VoiceChoice.OpenRouter(model)
-                        VoiceMenuItem(
-                            label = choice.title,
-                            selected = choice == voiceChoice,
-                            onClick = {
-                                onSelectVoice(choice)
-                                showVoiceMenu = false
-                            },
+                    if (openRouterSaved || voiceChoice is VoiceChoice.OpenRouter) {
+                        HorizontalDivider(color = HorizonCyan.copy(alpha = 0.18f), modifier = Modifier.padding(vertical = 4.dp))
+                        Text(
+                            text = "OPENROUTER · LIVE (ALPHA)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StarlightMuted,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )
-                    }
-                    HorizontalDivider(color = HorizonCyan.copy(alpha = 0.18f), modifier = Modifier.padding(vertical = 4.dp))
-                    Text(
-                        text = "OPENROUTER · AFTER A PAUSE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StarlightMuted,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                    OpenRouterSpeechModel.entries.filter { !it.isLive }.forEach { model ->
-                        val choice = VoiceChoice.OpenRouter(model)
-                        VoiceMenuItem(
-                            label = choice.title,
-                            selected = choice == voiceChoice,
-                            onClick = {
-                                onSelectVoice(choice)
-                                showVoiceMenu = false
-                            },
+                        OpenRouterSpeechModel.entries.filter { it.isLive }.forEach { model ->
+                            val choice = VoiceChoice.OpenRouter(model)
+                            VoiceMenuItem(
+                                label = choice.title,
+                                selected = choice == voiceChoice,
+                                onClick = {
+                                    onSelectVoice(choice)
+                                    showVoiceMenu = false
+                                },
+                            )
+                        }
+                        HorizontalDivider(color = HorizonCyan.copy(alpha = 0.18f), modifier = Modifier.padding(vertical = 4.dp))
+                        Text(
+                            text = "OPENROUTER · AFTER A PAUSE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StarlightMuted,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )
+                        OpenRouterSpeechModel.entries.filter { !it.isLive }.forEach { model ->
+                            val choice = VoiceChoice.OpenRouter(model)
+                            VoiceMenuItem(
+                                label = choice.title,
+                                selected = choice == voiceChoice,
+                                onClick = {
+                                    onSelectVoice(choice)
+                                    showVoiceMenu = false
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -410,3 +424,51 @@ fun StatusChip(
         )
     }
 }
+
+@Composable
+fun ViewMoreToggleButton(
+    expanded: Boolean,
+    totalCount: Int? = null,
+    accent: Color = HorizonCyan,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+) {
+    val label = when {
+        expanded -> "Show less"
+        totalCount != null -> "View more ($totalCount)"
+        else -> "View more"
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(accent.copy(alpha = if (expanded) 0.14f else 0.08f))
+            .border(
+                width = 1.dp,
+                color = accent.copy(alpha = if (expanded) 0.55f else 0.35f),
+                shape = RoundedCornerShape(14.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag(testTag),
+    ) {
+        Icon(
+            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            contentDescription = label,
+            tint = accent,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = accent,
+            maxLines = 1,
+        )
+    }
+}
+
