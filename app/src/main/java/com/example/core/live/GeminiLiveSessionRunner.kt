@@ -98,10 +98,16 @@ class GeminiLiveSessionRunner(
     private var compoundNudgesForCurrentCommand: Int = 0
 
     @Volatile
+    private var instructionalNudgesForCurrentCommand: Int = 0
+
+    @Volatile
     private var postWorkContinuationsForCommand: Int = 0
 
     @Volatile
     private var lastToolBlockedOrDeclined: Boolean = false
+
+    @Volatile
+    private var lastApiModelUsedForCommand: String? = null
 
     @Volatile
     private var commandEpoch: Long = 0L
@@ -132,8 +138,10 @@ class GeminiLiveSessionRunner(
         stallNudgeSentForCurrentCommand = false
         lastOpenedBareBrowserOnly = false
         compoundNudgesForCurrentCommand = 0
+        instructionalNudgesForCurrentCommand = 0
         postWorkContinuationsForCommand = 0
         lastToolBlockedOrDeclined = false
+        lastApiModelUsedForCommand = null
         executedToolsThisCommand.clear()
         recentUserUtterances.clear()
         turnAssistantReplyBuffer.clear()
@@ -223,11 +231,23 @@ class GeminiLiveSessionRunner(
         stallNudgeSentForCurrentCommand = false
         lastOpenedBareBrowserOnly = false
         compoundNudgesForCurrentCommand = 0
+        instructionalNudgesForCurrentCommand = 0
         postWorkContinuationsForCommand = 0
         lastToolBlockedOrDeclined = false
+        lastApiModelUsedForCommand = null
         executedToolsThisCommand.clear()
         turnAssistantReplyBuffer.clear()
         progressGuard.reset()
+    }
+
+    fun activeResponderLabel(defaultModelName: String): String {
+        val cleanDefault = defaultModelName.trim().ifBlank { "Gemini Live" }
+        val apiModel = lastApiModelUsedForCommand?.trim()?.takeIf { it.isNotEmpty() }
+        return if (apiModel != null && !apiModel.equals(cleanDefault, ignoreCase = true)) {
+            "$cleanDefault · $apiModel"
+        } else {
+            cleanDefault
+        }
     }
 
     fun cancelActiveTools() {
@@ -434,6 +454,28 @@ class GeminiLiveSessionRunner(
                 } else if (
                     activeToolJobs.isEmpty() &&
                     scheduledGuard == null &&
+                    instructionalNudgesForCurrentCommand < MAX_COMPOUND_NUDGES &&
+                    isConnected.get() &&
+                    shouldNudgeInstructionalDeflection(
+                        assistantReply = replySnapshot,
+                        executedTools = synchronized(executedToolsThisCommand) { executedToolsThisCommand.toList() },
+                        lastToolBlockedOrDeclined = lastToolBlockedOrDeclined,
+                    )
+                ) {
+                    instructionalNudgesForCurrentCommand++
+                    onStatus(AgentStatus(AgentPhase.THINKING, "Tapping controls…", lastUserCommand.take(40)))
+                    val hintGuidance = if (interactionModeProvider() == InteractionMode.HINT) {
+                        "Call read_screen and draw highlight/draw_shape rings on each required button right now instead of giving verbal step-by-step directions."
+                    } else {
+                        "You MUST tap, open menus, and select the requested controls yourself! Call read_screen now, then immediately tap the required button/menu item (e.g. 'New notebook', 'Runtime', 'Change runtime type', GPU option) step-by-step until done."
+                    }
+                    client.sendText(
+                        "ACTION REQUIRED: Do NOT instruct the user to tap, click, select, or go to menus verbally! " +
+                            "Never reply with directions like 'tap X, then go to Y'. $hintGuidance"
+                    )
+                } else if (
+                    activeToolJobs.isEmpty() &&
+                    scheduledGuard == null &&
                     interactionModeProvider() == InteractionMode.ACT &&
                     compoundNudgesForCurrentCommand < MAX_COMPOUND_NUDGES &&
                     isConnected.get() &&
@@ -563,7 +605,15 @@ class GeminiLiveSessionRunner(
                                 recentUserUtterances = utterancesSnapshot,
                                 stepLearner = stepLearner,
                                 externalAssistantSettings = externalAssistantSettingsProvider?.invoke(),
-                                onAskApiAssistant = onAskApiAssistant,
+                                onAskApiAssistant = onAskApiAssistant?.let { delegate ->
+                                    { req ->
+                                        delegate.invoke(req).also { apiRes ->
+                                            if (apiRes is ApiAssistantResult.Answered) {
+                                                lastApiModelUsedForCommand = apiRes.providerLabel
+                                            }
+                                        }
+                                    }
+                                },
                             )
                             val toolStatus = result.optString("status")
                             if (toolStatus == "target_not_found" || toolStatus == "user_declined") {
@@ -786,6 +836,42 @@ class GeminiLiveSessionRunner(
             "otp",
             "official link",
         )
+
+        private val INTERACTION_TOOLS = setOf(
+            "tap",
+            "type_text",
+            "scroll",
+            "swipe",
+            "highlight",
+            "draw_shape",
+            "back",
+            "home",
+            "reply_notification",
+            "draft_sms",
+            "create_task",
+            "watch_screen",
+            "reload_page",
+        )
+
+        private val INSTRUCTIONAL_DEFLECTION_REGEX = Regex(
+            """\b(tap|click|press|hit|select|choose|open|go to|navigate to|head to|switch to)\s+(the\s+|a\s+|an\s+|on\s+|['"“‘])|\b(to continue,|to proceed,|you can tap|you can click|you'll need to|you need to tap|from the menu|at the top\b|change your runtime)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        internal fun shouldNudgeInstructionalDeflection(
+            assistantReply: String,
+            executedTools: List<String> = emptyList(),
+            lastToolBlockedOrDeclined: Boolean = false,
+        ): Boolean {
+            if (lastToolBlockedOrDeclined) return false
+            val reply = assistantReply.trim()
+            if (reply.isEmpty()) return false
+            val lower = reply.lowercase()
+            if (MISSING_TARGET_REPLY_TOKENS.any { it in lower }) return false
+            if (reply.contains('?') && LEGIT_WAIT_TOKENS.any { it in lower }) return false
+            if (executedTools.any { it in INTERACTION_TOOLS }) return false
+            return INSTRUCTIONAL_DEFLECTION_REGEX.containsMatchIn(reply)
+        }
 
         internal fun shouldNudgeCompoundIncomplete(
             userCommand: String,

@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
@@ -132,62 +133,75 @@ fun Modifier.neonGlassSurface(
     @Suppress("UNUSED_PARAMETER") glowEnabled: Boolean = false,
 ): Modifier {
     val shape = RoundedCornerShape(cornerRadius)
-    val borderWidth = if (highlighted) 1.5.dp else 1.dp
-    val borderBrush = if (highlighted) {
-        Brush.linearGradient(
-            colors = listOf(
-                accent.copy(alpha = 0.95f),
-                secondaryAccent.copy(alpha = 0.72f),
-                accent.copy(alpha = 0.68f),
-            ),
-        )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(
-                accent.copy(alpha = 0.44f),
-                MutedSlate.copy(alpha = 0.78f),
-                secondaryAccent.copy(alpha = 0.36f),
-            ),
-        )
-    }
     return this
         .clip(shape)
-        .background(
-            brush = Brush.linearGradient(
+        .drawWithCache {
+            val radiusPx = cornerRadius.toPx()
+            val cr = CornerRadius(radiusPx, radiusPx)
+            val borderStrokeWidth = (if (highlighted) 1.5.dp else 1.dp).toPx()
+            val bgBrush = Brush.linearGradient(
                 colors = listOf(
                     accent.copy(alpha = if (highlighted) 0.18f else 0.09f),
                     fillTop,
                     fillBottom,
                 ),
-            ),
-            shape = shape,
-        )
-        .drawWithContent {
-            drawContent()
-            val inset = cornerRadius.toPx() * 0.55f
-            if (size.width > inset * 2f) {
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.White.copy(alpha = if (highlighted) 0.22f else 0.12f),
-                            accent.copy(alpha = if (highlighted) 0.24f else 0.14f),
-                            Color.Transparent,
-                        ),
-                        startX = inset,
-                        endX = size.width - inset,
+            )
+            val borderBrush = if (highlighted) {
+                Brush.linearGradient(
+                    colors = listOf(
+                        accent.copy(alpha = 0.95f),
+                        secondaryAccent.copy(alpha = 0.72f),
+                        accent.copy(alpha = 0.68f),
                     ),
-                    start = Offset(inset, 1.dp.toPx()),
-                    end = Offset(size.width - inset, 1.dp.toPx()),
-                    strokeWidth = 1.dp.toPx(),
+                )
+            } else {
+                Brush.linearGradient(
+                    colors = listOf(
+                        accent.copy(alpha = 0.44f),
+                        MutedSlate.copy(alpha = 0.78f),
+                        secondaryAccent.copy(alpha = 0.36f),
+                    ),
+                )
+            }
+            val inset = radiusPx * 0.55f
+            val canDrawHighlight = size.width > inset * 2f
+            val highlightBrush = if (canDrawHighlight) {
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color.White.copy(alpha = if (highlighted) 0.22f else 0.12f),
+                        accent.copy(alpha = if (highlighted) 0.24f else 0.14f),
+                        Color.Transparent,
+                    ),
+                    startX = inset,
+                    endX = size.width - inset,
+                )
+            } else {
+                null
+            }
+            val highlightY = 1.dp.toPx()
+
+            onDrawWithContent {
+                drawRoundRect(
+                    brush = bgBrush,
+                    cornerRadius = cr,
+                )
+                drawContent()
+                if (highlightBrush != null) {
+                    drawLine(
+                        brush = highlightBrush,
+                        start = Offset(inset, highlightY),
+                        end = Offset(size.width - inset, highlightY),
+                        strokeWidth = highlightY,
+                    )
+                }
+                drawRoundRect(
+                    brush = borderBrush,
+                    cornerRadius = cr,
+                    style = Stroke(width = borderStrokeWidth),
                 )
             }
         }
-        .border(
-            width = borderWidth,
-            brush = borderBrush,
-            shape = shape,
-        )
 }
 
 /**
@@ -208,6 +222,22 @@ fun NeonGlassCard(
     @Suppress("UNUSED_PARAMETER") glowEnabled: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (onClick == null) {
+        Column(
+            modifier = modifier.neonGlassSurface(
+                cornerRadius = cornerRadius,
+                accent = accent,
+                secondaryAccent = secondaryAccent,
+                highlighted = highlighted,
+                fillTop = fillTop,
+                fillBottom = fillBottom,
+                glowEnabled = false,
+            ),
+            content = content,
+        )
+        return
+    }
+
     val animatedAccent by animateColorAsState(
         targetValue = accent,
         animationSpec = tween(220),
@@ -221,7 +251,7 @@ fun NeonGlassCard(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (onClick != null && pressed && enabled) 0.985f else 1f,
+        targetValue = if (pressed && enabled) 0.985f else 1f,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
         label = "glass_press_scale",
     )
@@ -236,17 +266,11 @@ fun NeonGlassCard(
             fillBottom = fillBottom,
             glowEnabled = false,
         )
-        .then(
-            if (onClick != null) {
-                Modifier.clickable(
-                    enabled = enabled,
-                    interactionSource = interactionSource,
-                    indication = androidx.compose.material3.ripple(color = animatedAccent.copy(alpha = 0.3f)),
-                    onClick = onClick,
-                )
-            } else {
-                Modifier
-            },
+        .clickable(
+            enabled = enabled,
+            interactionSource = interactionSource,
+            indication = androidx.compose.material3.ripple(color = animatedAccent.copy(alpha = 0.3f)),
+            onClick = onClick,
         )
     Column(modifier = baseModifier, content = content)
 }

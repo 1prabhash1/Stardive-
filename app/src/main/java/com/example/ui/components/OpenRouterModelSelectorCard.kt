@@ -102,14 +102,17 @@ fun OpenRouterModelSelectorCard(
     val favorites by catalog.favorites.collectAsState()
     val routing by catalog.routing.collectAsState()
     val loading by catalog.loading.collectAsState()
+    val fetchedFromKey by catalog.fetchedFromKey.collectAsState()
     val providerOverrides by catalog.providerOverrides.collectAsState()
     val effortOverrides by catalog.effortOverrides.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
     var showRoutingMenu by remember { mutableStateOf(false) }
     var showEffortMenu by remember { mutableStateOf(false) }
-    var showAllModels by remember { mutableStateOf(false) }
+    var expandedAllModels by remember { mutableStateOf(false) }
+    var fetchingFromKey by remember { mutableStateOf(false) }
     var fetchError by remember { mutableStateOf<String?>(null) }
+    var fetchNotice by remember { mutableStateOf<String?>(null) }
 
     var checkingModelId by remember { mutableStateOf<String?>(null) }
     val checkResults = remember {
@@ -121,7 +124,7 @@ fun OpenRouterModelSelectorCard(
     }
 
     LaunchedEffect(Unit) {
-        catalog.refresh()
+        catalog.refresh(readActiveApiKey()?.trim()?.takeIf { it.isNotEmpty() })
     }
 
     val filtered = remember(models, searchQuery) {
@@ -134,8 +137,8 @@ fun OpenRouterModelSelectorCard(
     val recommended = remember(models, recommendedIds, searchQuery) {
         recommendedIds.map { catalog.model(it) }.filter { it.matches(searchQuery) }
     }
-    val visibleAllModels = remember(filtered, showAllModels, searchQuery) {
-        if (showAllModels || searchQuery.isNotBlank()) filtered else filtered.take(INITIAL_ALL_MODELS_LIMIT)
+    val visibleAllModels = remember(filtered, expandedAllModels, searchQuery) {
+        if (expandedAllModels || searchQuery.isNotBlank()) filtered else filtered.take(INITIAL_ALL_MODELS_LIMIT)
     }
 
     val selectedModel = catalog.model(currentChoice.primaryId)
@@ -200,10 +203,21 @@ fun OpenRouterModelSelectorCard(
             }
             NeonGlassIconButton(
                 onClick = {
+                    val key = readActiveApiKey()?.trim().orEmpty()
                     fetchError = null
-                    scope.launch { catalog.refresh() }
+                    fetchNotice = null
+                    scope.launch {
+                        val res = catalog.refresh(key.takeIf { it.isNotEmpty() })
+                        res.onSuccess { count ->
+                            if (key.isNotEmpty()) {
+                                fetchNotice = "Loaded $count vision models from your OpenRouter API key"
+                            }
+                        }.onFailure { err ->
+                            fetchError = err.localizedMessage ?: "Couldn’t fetch OpenRouter models."
+                        }
+                    }
                 },
-                enabled = !loading,
+                enabled = !loading && !fetchingFromKey,
                 accent = HorizonCyan,
                 modifier = Modifier.testTag("refresh_catalog_button"),
             ) {
@@ -334,27 +348,48 @@ fun OpenRouterModelSelectorCard(
         }
 
         AnimatedVisibility(
-            visible = fetchError != null,
+            visible = fetchError != null || fetchNotice != null,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically(),
         ) {
-            fetchError?.let { msg ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(horizontal = 6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.WarningAmber,
-                        contentDescription = null,
-                        tint = SignalAmber,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SignalAmber,
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                fetchError?.let { msg ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = SignalAmber,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SignalAmber,
+                        )
+                    }
+                }
+                fetchNotice?.let { msg ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = SignalEmerald,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SignalEmerald,
+                        )
+                    }
                 }
             }
         }
@@ -438,11 +473,35 @@ fun OpenRouterModelSelectorCard(
                         onTogglePin = { catalog.toggleFavorite(model.id) },
                     )
                 }
-                if (searchQuery.isBlank() && filtered.size > INITIAL_ALL_MODELS_LIMIT) {
+                if (searchQuery.isBlank() && (filtered.size > INITIAL_ALL_MODELS_LIMIT || !fetchedFromKey)) {
                     NeonGlassCard(
                         cornerRadius = 16.dp,
                         accent = HorizonCyan,
-                        onClick = { showAllModels = !showAllModels },
+                        enabled = !fetchingFromKey,
+                        onClick = {
+                            if (expandedAllModels) {
+                                expandedAllModels = false
+                            } else {
+                                val key = readActiveApiKey()?.trim().orEmpty()
+                                if (key.isEmpty()) {
+                                    fetchError = "Enter or save an OpenRouter API key first to fetch more models."
+                                } else {
+                                    fetchError = null
+                                    fetchNotice = null
+                                    fetchingFromKey = true
+                                    scope.launch {
+                                        val res = catalog.refresh(key)
+                                        fetchingFromKey = false
+                                        res.onSuccess { count ->
+                                            expandedAllModels = true
+                                            fetchNotice = "Loaded $count vision models for your API key"
+                                        }.onFailure { err ->
+                                            fetchError = err.localizedMessage ?: "Couldn’t fetch OpenRouter models."
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("openrouter_models_view_more_button"),
@@ -455,23 +514,38 @@ fun OpenRouterModelSelectorCard(
                                 .heightIn(min = 48.dp)
                                 .padding(horizontal = 16.dp),
                         ) {
-                            Icon(
-                                imageVector = if (showAllModels) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = null,
-                                tint = HorizonCyan,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (showAllModels) {
-                                    "Show fewer models"
-                                } else {
-                                    "Show all (${filtered.size} models)"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = HorizonCyan,
-                            )
+                            if (fetchingFromKey) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = HorizonCyan,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Fetching models from OpenRouter API key…",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = HorizonCyan,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (expandedAllModels) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = HorizonCyan,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = when {
+                                        expandedAllModels -> "Show fewer models"
+                                        fetchedFromKey -> "View more (${filtered.size} models)"
+                                        else -> "View more models (fetch with API key)"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = HorizonCyan,
+                                )
+                            }
                         }
                     }
                 }

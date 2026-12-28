@@ -140,6 +140,14 @@ object GeminiModelCatalog {
     fun defaultsFor(category: GeminiModelCategory): List<GeminiModelOption> =
         if (category == GeminiModelCategory.LIVE) DEFAULT_LIVE_MODELS else DEFAULT_STATIC_MODELS
 
+    fun isLiveModelId(rawId: String): Boolean {
+        val bare = bareId(rawId).lowercase()
+        if (bare.isEmpty()) return false
+        return DEFAULT_LIVE_MODELS.any { it.bareId == bare } ||
+            bare.contains("live") ||
+            bare.contains("native-audio")
+    }
+
     fun displayNameFor(rawId: String, category: GeminiModelCategory): String {
         val bare = bareId(rawId)
         if (bare.isEmpty()) return if (category == GeminiModelCategory.LIVE) "Gemini 4 Live" else "Gemini 4 Hydrogen"

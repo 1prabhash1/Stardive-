@@ -70,9 +70,11 @@ class ExternalAssistantRoutingTest {
             AssistantFeature.ANALYZE,
             ExternalAssistantPrefs.classifyFeature("Analyze this website page", isScreenshot = false, isYouTube = false),
         )
-        assertEquals(
-            AssistantFeature.OTHER,
+        assertNull(
             ExternalAssistantPrefs.classifyFeature("What is the formula for compound interest?", isScreenshot = false, isYouTube = false),
+        )
+        assertNull(
+            ExternalAssistantPrefs.classifyFeature("Help me with this", isScreenshot = false, isYouTube = false, explicitCategory = "general"),
         )
         assertEquals(
             AssistantFeature.CODING,
@@ -93,7 +95,7 @@ class ExternalAssistantRoutingTest {
                 .withFeatureRoute(AssistantFeature.SUMMARIZE, FeatureRouteMode.API_FIRST)
                 .withFeatureEnabled(AssistantFeature.ANALYZE, false)
                 .withFeatureRoute(AssistantFeature.ANALYZE, FeatureRouteMode.APP_ONLY)
-                .withFeatureRoute(AssistantFeature.OTHER, FeatureRouteMode.ASK_CHOICE)
+                .withFeatureRoute(AssistantFeature.RESEARCH, FeatureRouteMode.ASK_CHOICE)
                 .withFeatureApiOverride(AssistantFeature.CODING, ApiAssistantOption.CUSTOM_PROVIDER)
                 .withFeatureAppOverride(AssistantFeature.CODING, "Claude")
                 .withFeatureApiOverride(AssistantFeature.IMAGE, ApiAssistantOption.GEMINI_KEY)
@@ -103,12 +105,13 @@ class ExternalAssistantRoutingTest {
         assertEquals(ApiAssistantOption.OPEN_ROUTER, reloaded.preferredApiAssistant)
         assertEquals("Gemini", reloaded.preferredAppAssistant)
         assertFalse(reloaded.isFeatureEnabled(AssistantFeature.ANALYZE))
-        assertEquals(FeatureRouteMode.ASK_CHOICE, reloaded.routeFor(AssistantFeature.OTHER))
+        assertEquals(FeatureRouteMode.ASK_CHOICE, reloaded.routeFor(AssistantFeature.RESEARCH))
         assertEquals(ApiAssistantOption.CUSTOM_PROVIDER, reloaded.effectiveApiFor(AssistantFeature.CODING))
         assertEquals("Claude", reloaded.effectivePreferredApp("auto", AssistantFeature.CODING))
         assertEquals(ApiAssistantOption.GEMINI_KEY, reloaded.effectiveApiFor(AssistantFeature.IMAGE))
         assertNull(reloaded.apiOverrideFor(AssistantFeature.LANGUAGE))
         assertEquals(ApiAssistantOption.OPEN_ROUTER, reloaded.effectiveApiFor(AssistantFeature.LANGUAGE))
+        assertNull(reloaded.modelOverrideFor(null))
     }
 
     @Test

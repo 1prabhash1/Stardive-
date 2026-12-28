@@ -106,4 +106,13 @@ class FetchedModelsStoreAndSpecificationTest {
         assertNull(reloadedOff.modelOverrideFor(AssistantFeature.CODING))
         assertEquals("anthropic/claude-3.7-sonnet", reloadedOff.rawModelOverrideFor(AssistantFeature.CODING))
     }
+
+    @Test
+    fun `isLiveModelId identifies Gemini Live models and excludes static options`() {
+        assertTrue(com.example.core.live.GeminiModelCatalog.isLiveModelId("models/gemini-4-live"))
+        assertTrue(com.example.core.live.GeminiModelCatalog.isLiveModelId("gemini-2.5-flash-native-audio-preview-12-2025"))
+        assertFalse(com.example.core.live.GeminiModelCatalog.isLiveModelId("gemini-2.5-pro"))
+        assertFalse(com.example.core.live.GeminiModelCatalog.isLiveModelId("anthropic/claude-3.7-sonnet"))
+    }
 }
+

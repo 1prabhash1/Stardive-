@@ -33,8 +33,8 @@ class AndroidTtsSpeaker(context: Context) {
                     return@TextToSpeech
                 }
                 if (status == TextToSpeech.SUCCESS) {
-                    runCatching {
-                        tts?.language = Locale.getDefault()
+                    tts?.let { engine ->
+                        VoiceOutputStore.applyTo(engine, VoiceOutputStore.current(appContext))
                     }
                     initialized.set(true)
                     val queued = pendingUtterance
@@ -61,7 +61,10 @@ class AndroidTtsSpeaker(context: Context) {
         mainHandler.post {
             if (shutdownRequested.get()) return@post
             runCatching {
-                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "stardive_custom_${System.currentTimeMillis()}")
+                tts?.let { engine ->
+                    VoiceOutputStore.applyTo(engine, VoiceOutputStore.current(appContext))
+                    engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "stardive_tts_${System.currentTimeMillis()}")
+                }
             }
         }
     }

@@ -477,4 +477,29 @@ class ScreenProgressGuardTest {
         runner.stop()
         runnerScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
+
+    @Test
+    fun `shouldNudgeInstructionalDeflection catches Colab verbal instructions even after open_url or read_screen`() {
+        val colabReply =
+            "To continue in Colab, tap \"New notebook,\" then go to the Runtime menu at the top to change your runtime type and select a T4 or L4 GPU for faster training."
+        assertTrue(
+            GeminiLiveSessionRunner.shouldNudgeInstructionalDeflection(
+                assistantReply = colabReply,
+                executedTools = listOf("open_url", "read_screen"),
+            )
+        )
+        assertFalse(
+            GeminiLiveSessionRunner.shouldNudgeInstructionalDeflection(
+                assistantReply = colabReply,
+                executedTools = listOf("open_url", "read_screen", "tap"),
+            )
+        )
+        assertFalse(
+            GeminiLiveSessionRunner.shouldNudgeInstructionalDeflection(
+                assistantReply = "I don't see a New notebook button on the screen right now.",
+                executedTools = listOf("read_screen"),
+            )
+        )
+    }
 }
+

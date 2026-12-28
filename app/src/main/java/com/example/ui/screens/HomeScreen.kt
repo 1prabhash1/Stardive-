@@ -586,6 +586,7 @@ fun HomeScreen(
 
                 itemsIndexed(state.utterances.reversed()) { idx, text ->
                     val isLatest = idx == 0 && state.isRunning
+                    val parsed = remember(text) { parseLogEntry(text) }
                     NeonGlassCard(
                         cornerRadius = 16.dp,
                         accent = if (isLatest) HorizonCyan else NeonBlue,
@@ -593,12 +594,44 @@ fun HomeScreen(
                         glowEnabled = isLatest,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(
-                            text = text,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = StarlightWhite,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
-                        )
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            if (parsed.speaker != null || parsed.modelBadge != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    parsed.speaker?.let { sp ->
+                                        Text(
+                                            text = sp,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = when (sp) {
+                                                "You" -> HorizonCyan
+                                                "Verified", "Stardive" -> SignalEmerald
+                                                "Photo check" -> SignalAmber
+                                                else -> StarlightMuted
+                                            },
+                                        )
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    parsed.modelBadge?.let { badge ->
+                                        NeonGlowBadge(
+                                            text = badge,
+                                            accent = if (parsed.speaker == "Photo check") SignalAmber else HorizonCyan,
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = parsed.body,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = StarlightWhite,
+                            )
+                        }
                     }
                 }
 
@@ -1219,5 +1252,51 @@ private fun CustomProviderSummaryCard(
     }
 }
 
+private data class ParsedLogEntry(
+    val speaker: String?,
+    val modelBadge: String?,
+    val body: String,
+)
 
-
+private fun parseLogEntry(raw: String): ParsedLogEntry {
+    val trimmed = raw.trim()
+    if (trimmed.startsWith("You:")) {
+        return ParsedLogEntry(
+            speaker = "You",
+            modelBadge = null,
+            body = trimmed.removePrefix("You:").trim(),
+        )
+    }
+    if (trimmed.startsWith("Stardive [")) {
+        val closeIdx = trimmed.indexOf("]:")
+        if (closeIdx > "Stardive [".length) {
+            val badge = trimmed.substring("Stardive [".length, closeIdx).trim().ifBlank { null }
+            val body = trimmed.substring(closeIdx + 2).trim()
+            return ParsedLogEntry(speaker = "Stardive", modelBadge = badge, body = body)
+        }
+    }
+    if (trimmed.startsWith("Stardive:")) {
+        return ParsedLogEntry(
+            speaker = "Stardive",
+            modelBadge = null,
+            body = trimmed.removePrefix("Stardive:").trim(),
+        )
+    }
+    if (trimmed.startsWith("Verified (")) {
+        val closeIdx = trimmed.indexOf("):")
+        if (closeIdx > "Verified (".length) {
+            val badge = trimmed.substring("Verified (".length, closeIdx).trim().ifBlank { null }
+            val body = trimmed.substring(closeIdx + 2).trim()
+            return ParsedLogEntry(speaker = "Verified", modelBadge = badge, body = body)
+        }
+    }
+    if (trimmed.startsWith("Photo check (")) {
+        val closeIdx = trimmed.indexOf("):")
+        if (closeIdx > "Photo check (".length) {
+            val badge = trimmed.substring("Photo check (".length, closeIdx).trim().ifBlank { null }
+            val body = trimmed.substring(closeIdx + 2).trim()
+            return ParsedLogEntry(speaker = "Photo check", modelBadge = badge, body = body)
+        }
+    }
+    return ParsedLogEntry(speaker = null, modelBadge = null, body = raw)
+}

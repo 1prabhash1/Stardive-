@@ -58,7 +58,7 @@
     <string name="label_learning_memory">Learning &amp; Memory</string>
     <string name="learning_screen_title">Learning &amp; Memory</string>
     <string name="section_model_specification">Model Specification</string>
-    <string name="model_specification_footer">Shows only working models verified during Gemini or OpenRouter key setup. Selected options move to the front of each row.</string>
+    <string name="model_specification_footer">Selected engine runs active and general tasks; choose a verified static model per capability, or mark Not needed.</string>
     <string name="section_external_assistants">External AI Fallback</string>
     <string name="external_assistants_footer">Select your fallback AI app (or web AI) to open when an API request fails or isn’t configured.</string>
     <string name="section_custom_provider">Custom AI Server</string>
@@ -76,4 +76,7 @@
     <string name="wake_shortcut_long_label">Wake Stardive (No Background Mic)</string>
     <string name="label_personalization">Personalization</string>
     <string name="personalization_screen_title">Personalization</string>
+    <string name="label_voice_output">Voice output</string>
+    <string name="voice_output_screen_title">Voice Output</string>
+    <string name="action_download_voice_package">Download Voice Package</string>
 </resources>

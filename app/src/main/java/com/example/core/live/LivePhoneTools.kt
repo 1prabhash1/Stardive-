@@ -79,7 +79,9 @@ object LivePhoneTools {
           * Call draw_shape(shape=..., ...) right away:
             - Inside a drawing/paint/sketch/whiteboard/notes app (or when the user says "draw on canvas / in Paint / in Notes"), draw_shape automatically performs a real finger touch stroke (mode="touch_gesture" or "auto").
             - On any other screen (or in Hint mode / when annotating a webpage or UI), draw_shape(mode="overlay") draws crisp floating lines, arrows, shapes, and optional labels right on top of the screen. Call clear_drawings to erase overlay annotations.
-        - ACT, DON'T INSTRUCT:
+        - ACT, DON'T INSTRUCT (CRITICAL):
+          * NEVER tell the user to tap, click, open menus, or follow steps (for example NEVER say "To continue in Colab, tap 'New notebook', then go to Runtime menu...").
+          * YOU operate the phone directly! Immediately call read_screen, tap(target="New notebook"), wait/read_screen again, and tap "Runtime" -> "Change runtime type" -> "T4 GPU" step-by-step yourself (or in Hint mode, draw highlight rings on each control now).
           * If asked to check or read a new notification, call read_notifications and summarize it yourself — never tell the user to swipe down the shade.
           * Never claim you cannot do something a tool can do. If a permission is missing, call open_permission_settings(permission="...") to open that exact Android Settings screen.
           * For SMS drafts, use draft_sms (or create_task with sms_draft step) — Stardive writes strictly from the user's instructions without adding facts, and opens the pre-filled Messages app (Play-policy compliant).
@@ -113,12 +115,12 @@ object LivePhoneTools {
         - SUMMARIZING YOUTUBE VIDEOS & WEBPAGES (SUMMARIZE FIRST, API ASSISTANT BEFORE APP AI):
           * When asked to summarize a YouTube video (in the YouTube app or YouTube in Chrome), NEVER immediately redirect the user to ChatGPT!
           * First, summarize it yourself using the phone screen: call read_screen(include_image=true) to read the video title and visible details, tap "...more" / description and "Show transcript" (using scroll(direction="down") if needed) to read the caption/transcript text on screen, and deliver a clear spoken summary directly.
-          * If transcript/details aren't enough or you need another AI for summarizing, analyzing a screen, coding, reasoning, language/translation, image/vision help, research, or general Q&A, Stardive consults the user's configured API Assistant FIRST (including per-feature API overrides) and returns `status="answered_by_api"` right inside the app without switching apps or opening ChatGPT!
+          * If transcript/details aren't enough or you need another AI for summarizing, analyzing a screen, coding, reasoning, language/translation, image/vision, or research, Stardive consults the user's configured API Assistant FIRST (including per-feature API overrides) and returns `status="answered_by_api"` right inside the app without switching apps or opening ChatGPT! For ordinary general tasks, answer and act directly using the active engine.
           * Only if the API Assistant fails or is not set up does Stardive fall back to the user's selected installed AI app (or open choose_other_ai when no default is chosen).
         - ASK OTHER AI AGENTS WHEN API FALLS BACK OR USER REQUESTS:
           * When the user wants an open choice of assistants, call choose_other_ai(question="<short plain question>", url="<current URL if visible>").
-          * When analyzing a website/screen/image/code screenshot externally, call ask_other_ai_screenshot(question="<short plain question>", category="summarize|analyze|coding|reasoning|language|image|research|general", url="<current page https URL if analyzing a website>", preferred_agent="auto") — Stardive tries the API assistant with the screen image first, then falls back to the selected AI app.
-          * For text Q&A (coding, reasoning, language, summarizing, research, or general), ask_other_ai(question="...", category="...", url="<optional page URL>", preferred_agent="auto") tries the API assistant first and falls back to the configured installed AI app (or Web AI) only if the API fails or is unconfigured.
+          * When analyzing a website/screen/image/code screenshot externally, call ask_other_ai_screenshot(question="<short plain question>", category="summarize|analyze|coding|reasoning|language|image|research", url="<current page https URL if analyzing a website>", preferred_agent="auto") — Stardive tries the API assistant with the screen image first, then falls back to the selected AI app.
+          * For specialized text Q&A (coding, reasoning, language, summarizing, or research), ask_other_ai(question="...", category="...", url="<optional page URL>", preferred_agent="auto") tries the API assistant first and falls back to the configured installed AI app (or Web AI) only if the API fails or is unconfigured.
           * If the previous external AI gave a poor/unhelpful answer OR the user says to try another AI (e.g. "not good, ask Claude" / "try another AI"), call ask_other_ai_screenshot or ask_other_ai with try_next=true (and preferred_agent if specified).
         - Call read_screen before tapping, typing, or highlighting if you do not already have fresh element indices.
         - Prefer tapping/highlighting by element index (not raw x/y) so Android targets the exact live control even when toolbars or keyboards shift.
@@ -440,7 +442,7 @@ object LivePhoneTools {
                                 "category",
                                 JSONObject()
                                     .put("type", "string")
-                                    .put("enum", JSONArray(listOf("summarize", "analyze", "coding", "reasoning", "language", "image", "research", "general")))
+                                    .put("enum", JSONArray(listOf("summarize", "analyze", "coding", "reasoning", "language", "image", "research")))
                                     .put("description", "Optional capability category so Stardive routes through the matching API/App setting"),
                             )
                             .put("url", JSONObject().put("type", "string").put("description", "Optional active website URL to include in the prompt when analyzing a webpage"))
@@ -546,7 +548,7 @@ object LivePhoneTools {
                                 "category",
                                 JSONObject()
                                     .put("type", "string")
-                                    .put("enum", JSONArray(listOf("summarize", "analyze", "coding", "reasoning", "language", "image", "research", "general")))
+                                    .put("enum", JSONArray(listOf("summarize", "analyze", "coding", "reasoning", "language", "image", "research")))
                                     .put("description", "Optional capability category so Stardive routes through the matching API/App setting"),
                             )
                             .put("url", JSONObject().put("type", "string").put("description", "Active website URL when analyzing a webpage (auto-detected if omitted)"))
@@ -2231,7 +2233,8 @@ object LivePhoneTools {
             isYouTube = ytContext,
             explicitCategory = explicitCategory,
         )
-        if (externalAssistantSettings != null &&
+        if (feature != null &&
+            externalAssistantSettings != null &&
             !userNamedAgent &&
             !tryNext &&
             preferredAgent.equals("auto", ignoreCase = true) &&
@@ -2299,7 +2302,7 @@ object LivePhoneTools {
                         .put("status", "answered_by_api")
                         .put("usedApiAssistant", true)
                         .put("agentUsed", apiOutcome.providerLabel)
-                        .put("feature", feature.wire)
+                        .put("feature", feature?.wire ?: "engine")
                         .put("usedVision", apiOutcome.usedVision)
                         .apply { if (sourceUrl != null) put("sourceUrl", sourceUrl) }
                         .put("answer", apiOutcome.answerText)
@@ -2359,7 +2362,7 @@ object LivePhoneTools {
             }
             return observationJson(obs, interactionMode)
                 .put("status", "awaiting_assistant_choice")
-                .put("feature", feature.wire)
+                .put("feature", feature?.wire ?: "engine")
                 .apply { if (apiFallbackReason != null) put("apiFallbackReason", apiFallbackReason) }
                 .put("installedAgents", JSONArray(installed))
                 .put("options", optionsJson)
@@ -2484,7 +2487,7 @@ object LivePhoneTools {
         return observationJson(finalObs, interactionMode)
             .put("status", if (submitted) "asked_external_ai" else "opened_ai_awaiting_input")
             .put("agentUsed", outcome.openedName)
-            .put("feature", feature.wire)
+            .put("feature", feature?.wire ?: "engine")
             .apply { if (apiFallbackReason != null) put("apiFallbackReason", apiFallbackReason) }
             .put("usedWebFallback", outcome.usedWebFallback)
             .put("installedAgents", JSONArray(installed))

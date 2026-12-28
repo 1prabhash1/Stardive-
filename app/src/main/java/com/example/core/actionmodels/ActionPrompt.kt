@@ -35,6 +35,7 @@ object ActionPrompt {
             done "<few words>"      the instruction is complete
 
             Rules:
+            - ACT, NEVER INSTRUCT: NEVER use `say` to tell the user which buttons, links, or menus to tap (for example NEVER say "Tap New notebook, then go to Runtime menu"). Emit `tap` / `scroll` / `type` actions directly yourself until the task is actually completed. Only use `say` to answer a pure informational question or report that a requested control is missing on screen.
             - Emit every action you can decide from this screen, in order, then stop. Unless you emitted done, you will then be shown the new screen. Stop after an action that leads to a screen you cannot see yet.
             - Prefer tap <n> on the most specific control. Match its label, position and icon. For a new post choose "Compose post" over a generic "add"; opening a draft is not permission to press Post. Use tap_xy only for something in the screenshot that no listed element fits. Copy its y from a listed element in the same row and its x from one in the same column; otherwise $readPoint.
             - A key listed as "unlabelled key" is on screen but the phone gave no name for it: tell which key it is from the screenshot at that position.

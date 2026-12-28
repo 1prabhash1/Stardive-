@@ -96,6 +96,7 @@ import com.example.speech.MicCapture
 import com.example.speech.OpenRouterSpeechRecognizer
 import com.example.speech.SonioxSpeechRecognizer
 import com.example.speech.VoiceAudioSession
+import com.example.speech.VoiceOutputStore
 import com.example.core.tasks.StepExecutionResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -301,6 +302,7 @@ class SessionController(application: Application) : AndroidViewModel(application
     private val sessionGeneration = AtomicLong(0L)
 
     init {
+        VoiceOutputStore.load(appContext)
         StardiveSessionService.onStopRequested = {
             viewModelScope.launch { stopSession() }
         }
@@ -1269,6 +1271,11 @@ class SessionController(application: Application) : AndroidViewModel(application
             return
         }
 
+        val openRouterSpeaker = if (VoiceOutputStore.current(appContext).speakRepliesInStaticModes) {
+            AndroidTtsSpeaker(appContext).also { ttsSpeaker = it }
+        } else {
+            null
+        }
         val loop = AgentLoop(
             phone = accessibility,
             model = actionModel,
@@ -1308,6 +1315,7 @@ class SessionController(application: Application) : AndroidViewModel(application
             onConfirmRisk = { reason -> requestRiskConfirmation(reason) },
             workVerifier = { work -> workCompletionVerifier.captureAndVerify(work, accessibility) },
             stepLearner = stepLearningEngine,
+            ttsSpeaker = openRouterSpeaker,
         )
         activeLoop = loop
         activeRecognizer = recognizer
@@ -1460,6 +1468,10 @@ class SessionController(application: Application) : AndroidViewModel(application
         }
 
         val audioPlayer = LiveAudioPlayer()
+        val liveModelLabel = GeminiModelCatalog.displayNameFor(
+            rawId = state.geminiLiveModel,
+            category = GeminiModelCategory.LIVE,
+        )
 
         val runner = GeminiLiveSessionRunner(
             client = liveTransport,
@@ -1488,10 +1500,20 @@ class SessionController(application: Application) : AndroidViewModel(application
             onOutputTranscript = { text, finished ->
                 if (sessionGeneration.get() != myGen) return@GeminiLiveSessionRunner
                 if (finished) {
+                    val responder = liveRunner?.activeResponderLabel(liveModelLabel) ?: liveModelLabel
+                    val entry = if (
+                        text.startsWith("Verified (") ||
+                        text.startsWith("Photo check (") ||
+                        text.startsWith("Work check failed:")
+                    ) {
+                        text
+                    } else {
+                        "Stardive [$responder]: $text"
+                    }
                     _uiState.update { s ->
                         s.copy(
                             assistantCaption = "",
-                            utterances = (s.utterances + "Stardive: $text").takeLast(40),
+                            utterances = (s.utterances + entry).takeLast(40),
                         )
                     }
                 } else {
@@ -1579,6 +1601,7 @@ class SessionController(application: Application) : AndroidViewModel(application
             runner.start(
                 LiveSetupConfig(
                     model = GeminiModelCatalog.normalizeResourceId(state.geminiLiveModel),
+                    voiceName = VoiceOutputStore.current(appContext).geminiLiveVoice,
                     systemInstruction = LivePhoneTools.systemInstruction(
                         neuralGuidance = stepLearningEngine.buildPromptGuidance(null),
                         personalizationGuidance = PersonalizationStore.buildPromptGuidance(
@@ -1667,7 +1690,11 @@ class SessionController(application: Application) : AndroidViewModel(application
             openRouterKey = openRouterKey,
         ) ?: AndroidSpeechRecognizer(appContext) { lvl -> _uiState.update { it.copy(level = lvl) } }
 
-        val speaker = if (cfg.speakReplies) AndroidTtsSpeaker(appContext) else null
+        val speaker = if (cfg.speakReplies && VoiceOutputStore.current(appContext).speakRepliesInStaticModes) {
+            AndroidTtsSpeaker(appContext)
+        } else {
+            null
+        }
         ttsSpeaker = speaker
 
         val runner = CustomProviderSessionRunner(

@@ -1,5 +1,6 @@
 package com.example.core.agentloop
 
+import com.example.core.live.GeminiLiveSessionRunner
 import com.example.core.live.WorkCompletionVerifier
 import com.example.core.neural.StepLearningEngine
 import com.example.core.protocol.Action
@@ -16,6 +17,7 @@ import com.example.core.protocol.ScrollDirection
 import com.example.core.protocol.ScrollNavigationGuard
 import com.example.core.protocol.SwipeDirection
 import com.example.core.protocol.TapGroundingGuard
+import com.example.speech.AndroidTtsSpeaker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -48,6 +50,7 @@ class AgentLoop(
     private val onConfirmRisk: (suspend (String) -> Boolean)? = null,
     private val workVerifier: (suspend (work: String) -> WorkCompletionVerifier.Outcome)? = null,
     private val stepLearner: StepLearningEngine? = null,
+    private val ttsSpeaker: AndroidTtsSpeaker? = null,
 ) {
     private var currentTask: Job? = null
     private var lastInstruction: String? = null
@@ -198,6 +201,8 @@ class AgentLoop(
             var pendingConfirm: String? = null
             var postWorkChecks = 0
             var postWorkContinuations = 0
+            var instructionalNudges = 0
+            var saidInTask = false
 
             try {
                 while (modelCalls < config.maxModelCalls && actionsTaken < config.maxActions) {
@@ -276,6 +281,28 @@ class AgentLoop(
                         break
                     }
 
+                    val passiveOnly = planned.all { it is Action.Say || it is Action.Done || it is Action.Wait }
+                    val deflectingSay = if (passiveOnly) {
+                        planned.filterIsInstance<Action.Say>().firstOrNull {
+                            GeminiLiveSessionRunner.shouldNudgeInstructionalDeflection(
+                                assistantReply = it.text,
+                                executedTools = emptyList(),
+                                lastToolBlockedOrDeclined = false,
+                            )
+                        }
+                    } else {
+                        null
+                    }
+                    if (!unfinished && deflectingSay != null && instructionalNudges < 1) {
+                        instructionalNudges++
+                        history += CompletedStep(
+                            action = deflectingSay,
+                            target = "Blocked verbal instruction",
+                            outcome = "blocked: Do NOT tell the user what to tap or open. Emit tap/scroll/type actions yourself now.",
+                        )
+                        continue
+                    }
+
                     var finished = false
                     var continueWithVerifierStep = false
                     var i = 0
@@ -288,7 +315,10 @@ class AgentLoop(
                             continue
                         }
                         if (action is Action.Say) {
+                            saidInTask = true
                             onStatus(AgentStatus.acting(action, action.text))
+                            onUtterance("Stardive [${model.name}]: ${action.text}")
+                            ttsSpeaker?.speak(action.text)
                             delay(900L)
                             i++
                             continue
@@ -319,6 +349,9 @@ class AgentLoop(
                                     }
                                     is WorkCompletionVerifier.Outcome.Skipped -> Unit
                                 }
+                            }
+                            if (!unfinished && !saidInTask && action.summary.isNotBlank()) {
+                                onUtterance("Stardive [${model.name}]: ${action.summary}")
                             }
                             onStatus(AgentStatus.done(action.summary.ifEmpty { instruction }))
                             finished = true

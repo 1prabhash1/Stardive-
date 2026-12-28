@@ -49,6 +49,7 @@ import com.example.ui.screens.ProviderPickerScreen
 import com.example.ui.screens.RecentTapsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TasksScreen
+import com.example.ui.screens.VoiceOutputScreen
 import com.example.ui.screens.WakeWordScreen
 import com.example.ui.theme.StardiveTheme
 
@@ -276,6 +277,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenPersonalization = { navController.navigate(ROUTE_PERSONALIZATION) },
                             onTogglePersonalization = { session.setPersonalizationEnabled(it) },
+                            onOpenVoiceOutput = { navController.navigate(ROUTE_VOICE_OUTPUT) },
                             onSelectAppAssistant = { session.setPreferredAppAssistant(it) },
                             onSetSpecificationEnabled = { session.setSpecificationEnabled(it) },
                             onSetAssistantFeatureNotNeeded = { feature, notNeeded ->
@@ -398,6 +400,12 @@ class MainActivity : ComponentActivity() {
                             onClearAll = { session.clearPersonalInfo() },
                         )
                     }
+
+                    composable(ROUTE_VOICE_OUTPUT) {
+                        VoiceOutputScreen(
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
                 }
             }
         }
@@ -461,5 +469,6 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_CUSTOM_PROVIDER = "custom_provider"
         const val ROUTE_WAKE_WORD = "wake_word"
         const val ROUTE_PERSONALIZATION = "personalization"
+        const val ROUTE_VOICE_OUTPUT = "voice_output"
     }
 }

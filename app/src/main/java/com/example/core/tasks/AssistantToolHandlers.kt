@@ -208,7 +208,7 @@ object AssistantToolHandlers {
             explicitCategory = explicitCategory,
         )
 
-        if (!userNamedAgent && !tryNext && preferred.equals("auto", ignoreCase = true) && !settings.isFeatureEnabled(feature)) {
+        if (feature != null && !userNamedAgent && !tryNext && preferred.equals("auto", ignoreCase = true) && !settings.isFeatureEnabled(feature)) {
             return JSONObject()
                 .put("status", "feature_disabled")
                 .put("feature", feature.wire)
@@ -247,7 +247,7 @@ object AssistantToolHandlers {
                     com.example.core.protocol.AssistantFeature.IMAGE -> "Inspect and describe this image or visual on screen"
                     com.example.core.protocol.AssistantFeature.RESEARCH -> "Explain and research the topic shown on screen"
                     com.example.core.protocol.AssistantFeature.ANALYZE,
-                    com.example.core.protocol.AssistantFeature.OTHER,
+                    null,
                     -> "Analyze this screen and explain clearly"
                 }
             }
@@ -268,7 +268,7 @@ object AssistantToolHandlers {
                         .put("status", "answered_by_api")
                         .put("usedApiAssistant", true)
                         .put("agent", apiResult.providerLabel)
-                        .put("feature", feature.wire)
+                        .put("feature", feature?.wire ?: "engine")
                         .put("usedVision", apiResult.usedVision)
                         .apply { if (!detectedUrl.isNullOrBlank()) put("sourceUrl", detectedUrl) }
                         .put("answer", apiResult.answerText)
@@ -326,7 +326,7 @@ object AssistantToolHandlers {
             }
             return JSONObject()
                 .put("status", "awaiting_assistant_choice")
-                .put("feature", feature.wire)
+                .put("feature", feature?.wire ?: "engine")
                 .apply { if (apiFallbackReason != null) put("apiFallbackReason", apiFallbackReason) }
                 .put("options", optionsJson)
                 .put("installedAgents", JSONArray(installed))
@@ -359,7 +359,7 @@ object AssistantToolHandlers {
                 }
             )
             .put("agent", outcome.agentName)
-            .put("feature", feature.wire)
+            .put("feature", feature?.wire ?: "engine")
             .apply { if (apiFallbackReason != null) put("apiFallbackReason", apiFallbackReason) }
             .put("usedWebFallback", outcome.usedWebFallback)
             .put("alternateOptions", altArr)

@@ -53,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,15 +77,15 @@ import com.example.core.actionmodels.VoiceChoice
 import com.example.core.live.GeminiModelCatalog
 import com.example.core.live.GeminiModelCategory
 import com.example.core.live.LiveAuthMode
-import com.example.core.protocol.ApiAssistantOption
 import com.example.core.protocol.AssistantFeature
 import com.example.data.ActionCatalog
 import com.example.core.wakeword.WakeTriggerMode
 import com.example.data.KeyProvider
+import com.example.speech.VoiceOutputStore
 import com.example.ui.EngineMode
 import com.example.ui.SessionUiState
 import com.example.ui.components.ExternalAssistantFallbackCard
-import com.example.ui.components.ModelSpecificationCard
+import com.example.ui.components.modelSpecificationSection
 import com.example.ui.components.NeonGlassBackground
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonGlassDivider
@@ -128,13 +129,35 @@ fun SettingsScreen(
     onToggleWakeWord: (Boolean) -> Unit = {},
     onOpenPersonalization: () -> Unit = {},
     onTogglePersonalization: (Boolean) -> Unit = {},
+    onOpenVoiceOutput: () -> Unit = {},
     onSelectAppAssistant: (String) -> Unit = {},
     onSetSpecificationEnabled: (Boolean) -> Unit = {},
     onSetAssistantFeatureNotNeeded: (AssistantFeature, Boolean) -> Unit = { _, _ -> },
     onSetAssistantFeatureModelOverride: (AssistantFeature, String?) -> Unit = { _, _ -> },
 ) {
     var showingWarning by remember { mutableStateOf(false) }
+    var specSearchQuery by remember { mutableStateOf("") }
+    val voiceOutputSettings by VoiceOutputStore.state.collectAsState()
     val scope = rememberCoroutineScope()
+
+    val (activeEngineName, activeEngineIsLive) = remember(
+        state.engineMode,
+        state.geminiModelCategory,
+        state.geminiLiveModel,
+        state.geminiStaticModel,
+        state.actionChoice,
+        state.customProviderConfig,
+    ) {
+        when (state.engineMode) {
+            EngineMode.GEMINI_LIVE -> {
+                val isLive = state.geminiModelCategory == GeminiModelCategory.LIVE
+                val raw = if (isLive) state.geminiLiveModel else state.geminiStaticModel
+                GeminiModelCatalog.displayNameFor(raw, state.geminiModelCategory) to isLive
+            }
+            EngineMode.OPEN_ROUTER -> catalog.model(state.actionChoice.id).name to false
+            EngineMode.CUSTOM_PROVIDER -> state.customProviderConfig.modelId.ifBlank { "Custom AI" } to false
+        }
+    }
 
     NeonGlassBackground {
         Column(
@@ -178,7 +201,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 // Full-width dotless Engine Slider matching width of all other cards
-                item {
+                item(key = "engine_slider", contentType = "engine_slider") {
                     val engineModes = EngineMode.entries
                     val initialEnginePage = engineModes.indexOf(state.engineMode).coerceAtLeast(0)
                     val enginePagerState = rememberPagerState(
@@ -397,7 +420,7 @@ fun SettingsScreen(
                 }
 
                 // API Keys (Engine keys card + small gap + Voice key card)
-                item {
+                item(key = "api_keys_section", contentType = "api_keys") {
                     SectionBlock(
                         title = stringResource(R.string.section_api_keys),
                         accent = NeonBlue,
@@ -525,7 +548,7 @@ fun SettingsScreen(
                 }
 
                 // Permissions & Control
-                item {
+                item(key = "permissions_section", contentType = "permissions") {
                     SectionBlock(
                         title = stringResource(R.string.section_system),
                         accent = SignalEmerald,
@@ -629,31 +652,35 @@ fun SettingsScreen(
                                     onRowClick = onOpenPersonalization,
                                     onToggle = onTogglePersonalization,
                                 )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
+                                SystemRow(
+                                    icon = Icons.Rounded.RecordVoiceOver,
+                                    title = stringResource(R.string.label_voice_output),
+                                    status = "${voiceOutputSettings.voiceLabel} · ${voiceOutputSettings.geminiLiveVoice}",
+                                    ready = voiceOutputSettings.voiceName != null,
+                                    onClick = onOpenVoiceOutput,
+                                    testTag = "settings_voice_output_row",
+                                )
                             }
                         }
                     }
                 }
 
-                // Model Specification (Capabilities & fetched models — separate from Fallback)
-                item {
-                    SectionBlock(
-                        title = stringResource(R.string.section_model_specification),
-                        accent = HorizonCyan,
-                        footer = stringResource(R.string.model_specification_footer),
-                        modifier = Modifier.padding(horizontal = 20.dp),
-                    ) {
-                        ModelSpecificationCard(
-                            settings = state.externalAssistantSettings,
-                            fetchedModels = state.fetchedCapabilityModels,
-                            onSetSpecificationEnabled = onSetSpecificationEnabled,
-                            onSetFeatureNotNeeded = onSetAssistantFeatureNotNeeded,
-                            onSetFeatureModelOverride = onSetAssistantFeatureModelOverride,
-                        )
-                    }
-                }
+                // Model Specification (lazy-recycled per capability; active engine only as Live + static models)
+                modelSpecificationSection(
+                    settings = state.externalAssistantSettings,
+                    fetchedModels = state.fetchedCapabilityModels,
+                    activeEngineName = activeEngineName,
+                    activeEngineIsLive = activeEngineIsLive,
+                    searchQuery = specSearchQuery,
+                    onSearchQueryChange = { specSearchQuery = it },
+                    onSetSpecificationEnabled = onSetSpecificationEnabled,
+                    onSetFeatureNotNeeded = onSetAssistantFeatureNotNeeded,
+                    onSetFeatureModelOverride = onSetAssistantFeatureModelOverride,
+                )
 
                 // External AI Fallback (separate from Model Specification)
-                item {
+                item(key = "external_fallback_section", contentType = "fallback") {
                     SectionBlock(
                         title = stringResource(R.string.section_external_assistants),
                         accent = NeonBlue,
@@ -669,7 +696,7 @@ fun SettingsScreen(
                 }
 
                 // Safety
-                item {
+                item(key = "safety_section", contentType = "safety") {
                     SectionBlock(
                         title = stringResource(R.string.section_safety),
                         accent = SignalAmber,
@@ -720,7 +747,7 @@ fun SettingsScreen(
                 }
 
                 // Diagnostics
-                item {
+                item(key = "diagnostics_section", contentType = "diagnostics") {
                     SectionBlock(
                         title = stringResource(R.string.section_diagnostics),
                         accent = HorizonCyan,
@@ -821,7 +848,7 @@ fun SettingsScreen(
                         }
                     }
                 }
-                item { Spacer(Modifier.height(10.dp)) }
+                item(key = "bottom_spacer") { Spacer(Modifier.height(10.dp)) }
             }
         }
     }
@@ -1040,16 +1067,8 @@ private fun SystemRow(
     testTag: String,
     highlighted: Boolean = false,
 ) {
-    val rowBg by animateColorAsState(
-        targetValue = if (highlighted) HorizonCyan.copy(alpha = 0.12f) else Color.Transparent,
-        animationSpec = tween(200),
-        label = "system_row_bg",
-    )
-    val iconTint by animateColorAsState(
-        targetValue = if (ready) SignalEmerald else if (highlighted) HorizonCyan else SignalAmber,
-        animationSpec = tween(200),
-        label = "system_icon_tint",
-    )
+    val rowBg = if (highlighted) HorizonCyan.copy(alpha = 0.12f) else Color.Transparent
+    val iconTint = if (ready) SignalEmerald else if (highlighted) HorizonCyan else SignalAmber
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -1107,11 +1126,7 @@ private fun FallbackCaptureRow(
     captureReady: Boolean,
     onToggleCapture: () -> Unit,
 ) {
-    val iconTint by animateColorAsState(
-        targetValue = if (captureReady) SignalEmerald else SignalAmber,
-        animationSpec = tween(200),
-        label = "fallback_capture_icon_tint",
-    )
+    val iconTint = if (captureReady) SignalEmerald else SignalAmber
     val subtitle = if (captureReady) {
         "Screen share active · Toggle off anytime"
     } else {
@@ -1179,11 +1194,7 @@ private fun PermissionToggleRow(
     rowTestTag: String,
     switchTestTag: String,
 ) {
-    val iconTint by animateColorAsState(
-        targetValue = if (enabled) SignalEmerald else StarlightMuted,
-        animationSpec = tween(200),
-        label = "${rowTestTag}_icon_tint",
-    )
+    val iconTint = if (enabled) SignalEmerald else StarlightMuted
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -1240,11 +1251,7 @@ private fun CustomWakeWordSettingsRow(
     onRowClick: () -> Unit,
     onToggle: (Boolean) -> Unit,
 ) {
-    val iconTint by animateColorAsState(
-        targetValue = if (ready) SignalEmerald else StarlightMuted,
-        animationSpec = tween(200),
-        label = "settings_wake_word_icon_tint",
-    )
+    val iconTint = if (ready) SignalEmerald else StarlightMuted
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -1300,11 +1307,7 @@ private fun PersonalizationSettingsRow(
     onRowClick: () -> Unit,
     onToggle: (Boolean) -> Unit,
 ) {
-    val iconTint by animateColorAsState(
-        targetValue = if (enabled) SignalEmerald else StarlightMuted,
-        animationSpec = tween(200),
-        label = "settings_personalization_icon_tint",
-    )
+    val iconTint = if (enabled) SignalEmerald else StarlightMuted
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier

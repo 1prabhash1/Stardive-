@@ -35,19 +35,18 @@ enum class AssistantFeature(
     REASONING("reasoning", "Reasoning", "Math, logic, step-by-step plans & comparisons"),
     LANGUAGE("language", "Language", "Translation, grammar, rewriting & tone"),
     IMAGE("image", "Image & Vision", "Photos, charts, diagrams, OCR & visual prompts"),
-    RESEARCH("research", "Research & Web", "Deep lookups, docs, specs & explanations"),
-    OTHER("other", "General", "Everyday Q&A, brainstorming & other help");
+    RESEARCH("research", "Research & Web", "Deep lookups, docs, specs & explanations");
 
     companion object {
-        fun fromWire(value: String?): AssistantFeature {
+        fun fromWire(value: String?): AssistantFeature? {
             val normalized = value?.trim()?.lowercase().orEmpty()
             return when (normalized) {
-                "general" -> OTHER
+                "", "general", "other", "engine" -> null
                 "vision", "photo", "picture" -> IMAGE
                 "translate", "translation", "writing" -> LANGUAGE
                 "code", "dev", "programming" -> CODING
                 "logic", "math", "thinking" -> REASONING
-                else -> entries.firstOrNull { it.wire == normalized } ?: OTHER
+                else -> entries.firstOrNull { it.wire == normalized }
             }
         }
     }
@@ -85,31 +84,31 @@ data class ExternalAssistantSettings(
     fun configFor(feature: AssistantFeature): FeatureRoutingConfig =
         featureConfigs[feature] ?: FeatureRoutingConfig()
 
-    fun isFeatureEnabled(feature: AssistantFeature): Boolean =
-        configFor(feature).enabled
+    fun isFeatureEnabled(feature: AssistantFeature?): Boolean =
+        feature == null || configFor(feature).enabled
 
-    fun routeFor(feature: AssistantFeature): FeatureRouteMode =
-        configFor(feature).routeMode
+    fun routeFor(feature: AssistantFeature?): FeatureRouteMode =
+        feature?.let { configFor(it).routeMode } ?: FeatureRouteMode.API_FIRST
 
-    fun apiOverrideFor(feature: AssistantFeature): ApiAssistantOption? =
-        configFor(feature).apiOverride
+    fun apiOverrideFor(feature: AssistantFeature?): ApiAssistantOption? =
+        feature?.let { configFor(it).apiOverride }
 
-    fun appOverrideFor(feature: AssistantFeature): String? =
-        configFor(feature).appOverride?.trim()?.takeIf { it.isNotEmpty() }
+    fun appOverrideFor(feature: AssistantFeature?): String? =
+        feature?.let { configFor(it).appOverride?.trim()?.takeIf { v -> v.isNotEmpty() } }
 
-    fun modelOverrideFor(feature: AssistantFeature): String? {
-        if (!specificationEnabled) return null
+    fun modelOverrideFor(feature: AssistantFeature?): String? {
+        if (!specificationEnabled || feature == null) return null
         return configFor(feature).modelOverride?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     fun rawModelOverrideFor(feature: AssistantFeature): String? =
         configFor(feature).modelOverride?.trim()?.takeIf { it.isNotEmpty() }
 
-    fun effectiveApiFor(feature: AssistantFeature): ApiAssistantOption =
-        configFor(feature).apiOverride ?: preferredApiAssistant
+    fun effectiveApiFor(feature: AssistantFeature?): ApiAssistantOption =
+        apiOverrideFor(feature) ?: preferredApiAssistant
 
     fun shouldTryApiFirst(
-        feature: AssistantFeature,
+        feature: AssistantFeature?,
         userNamedSpecificAgent: Boolean,
     ): Boolean {
         if (userNamedSpecificAgent) return false
@@ -121,7 +120,7 @@ data class ExternalAssistantSettings(
 
     fun effectivePreferredApp(
         requestedPreferred: String,
-        feature: AssistantFeature = AssistantFeature.OTHER,
+        feature: AssistantFeature? = null,
     ): String {
         val clean = requestedPreferred.trim()
         if (clean.isNotEmpty() && !clean.equals("auto", ignoreCase = true)) {
@@ -296,7 +295,7 @@ object ExternalAssistantPrefs {
         isScreenshot: Boolean,
         isYouTube: Boolean,
         explicitCategory: String? = null,
-    ): AssistantFeature {
+    ): AssistantFeature? {
         val explicit = explicitCategory?.trim()?.takeIf { it.isNotEmpty() }
         if (explicit != null) {
             return AssistantFeature.fromWire(explicit)
@@ -379,7 +378,7 @@ object ExternalAssistantPrefs {
             return AssistantFeature.RESEARCH
         }
 
-        return AssistantFeature.OTHER
+        return null
     }
 
     private fun containsAny(text: String, vararg needles: String): Boolean =

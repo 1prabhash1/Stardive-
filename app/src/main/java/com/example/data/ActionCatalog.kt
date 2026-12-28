@@ -87,6 +87,9 @@ class ActionCatalog(context: Context) {
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
+    private val _fetchedFromKey = MutableStateFlow(false)
+    val fetchedFromKey: StateFlow<Boolean> = _fetchedFromKey.asStateFlow()
+
     private val _providerOverrides = MutableStateFlow(loadMap(KEY_PROVIDERS))
     val providerOverrides: StateFlow<Map<String, String>> = _providerOverrides.asStateFlow()
 
@@ -134,18 +137,25 @@ class ActionCatalog(context: Context) {
         saveMap(KEY_EFFORTS, next)
     }
 
-    suspend fun refresh() {
-        if (_loading.value) return
+    suspend fun refresh(apiKey: String? = null): Result<Int> {
+        if (_loading.value) return Result.success(_models.value.size)
         _loading.value = true
-        try {
-            val fetched = withContext(Dispatchers.IO) { fetchModels() }
-            if (fetched.isNotEmpty()) {
-                _models.value = fetched
-                cacheModels(fetched)
-                FetchedModelsStore.saveOpenRouterModels(appContext, fetched)
+        return try {
+            val cleanKey = apiKey?.trim()?.takeIf { it.isNotEmpty() }
+            val result = withContext(Dispatchers.IO) { fetchModels(cleanKey) }
+            result.onSuccess { fetched ->
+                if (fetched.isNotEmpty()) {
+                    _models.value = fetched
+                    cacheModels(fetched)
+                    FetchedModelsStore.saveOpenRouterModels(appContext, fetched)
+                    if (cleanKey != null) {
+                        _fetchedFromKey.value = true
+                    }
+                }
             }
-        } catch (_: Exception) {
-            // Keep cached/default list when offline.
+            result.map { it.size }
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(e.localizedMessage ?: "Couldn’t fetch OpenRouter models."))
         } finally {
             _loading.value = false
         }
@@ -232,60 +242,104 @@ class ActionCatalog(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    private fun fetchModels(): List<CatalogModel> {
-        val req = Request.Builder().url("https://openrouter.ai/api/v1/models").get().build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return emptyList()
-            val root = JSONObject(resp.body?.string().orEmpty())
-            val data = root.optJSONArray("data") ?: return emptyList()
-            val seen = mutableSetOf<String>()
-            val result = mutableListOf<CatalogModel>()
-            val levels = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max")
-
-            for (i in 0 until data.length()) {
-                val row = data.optJSONObject(i) ?: continue
-                val id = row.optString("id")
-                if (!id.contains("/") || id.endsWith(":batch")) continue
-                val arch = row.optJSONObject("architecture") ?: continue
-                val inputs = jsonStringList(arch.optJSONArray("input_modalities"))
-                val outputs = jsonStringList(arch.optJSONArray("output_modalities"))
-                if ("image" !in inputs || "text" !in inputs || "text" !in outputs) continue
-                val endpoints = arch.optJSONArray("endpoints") ?: row.optJSONArray("endpoints")
-                if (endpoints != null) {
-                    val eps = jsonStringList(endpoints)
-                    if (eps.isNotEmpty() && "/api/v1/chat/completions" !in eps) continue
+    private fun fetchModels(apiKey: String?): Result<List<CatalogModel>> {
+        if (!apiKey.isNullOrBlank()) {
+            val userReq = Request.Builder()
+                .url("https://openrouter.ai/api/v1/models/user")
+                .header("Authorization", "Bearer $apiKey")
+                .header("HTTP-Referer", "https://github.com/DanielOu1208/stardive")
+                .header("X-Title", "Stardive Android")
+                .get()
+                .build()
+            runCatching {
+                client.newCall(userReq).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (resp.code == 401 || resp.code == 403) {
+                        return Result.failure(IllegalStateException("OpenRouter API key rejected (HTTP ${resp.code})."))
+                    }
+                    if (resp.isSuccessful) {
+                        val parsed = parseCatalogModels(body)
+                        if (parsed.isNotEmpty()) return Result.success(parsed)
+                    }
                 }
-                if (!seen.add(id)) continue
-
-                val label = row.optString("name").takeIf { it.isNotEmpty() }
-                val parts = label?.split(": ") ?: emptyList()
-                val author = id.substringBefore("/").replaceFirstChar { it.uppercase() }
-                val provider = if (parts.size > 1) parts[0] else author
-                val title = if (parts.size > 1) parts.drop(1).joinToString(": ") else label
-                val name = ActionPreset.fromId(id)?.title ?: title ?: id.substringAfter("/")
-                val pricing = row.optJSONObject("pricing")
-                val reasoning = row.optJSONObject("reasoning")
-                val mandatory = reasoning?.optBoolean("mandatory", false) == true
-                val supportedEfforts = when {
-                    reasoning == null || !reasoning.has("supported_efforts") -> emptyList()
-                    reasoning.isNull("supported_efforts") -> levels
-                    else -> jsonStringList(reasoning.optJSONArray("supported_efforts"))
-                }
-                val filteredEfforts = levels.filter { it in supportedEfforts && (it != "none" || !mandatory) }
-                val defaultEffort = reasoning?.optString("default_effort")?.takeIf { it.isNotEmpty() }
-
-                result += CatalogModel(
-                    id = id,
-                    name = name,
-                    provider = provider,
-                    inputPrice = CatalogModel.formatPrice(pricing?.optString("prompt")),
-                    outputPrice = CatalogModel.formatPrice(pricing?.optString("completion")),
-                    efforts = filteredEfforts,
-                    defaultEffort = defaultEffort,
-                )
             }
-            return result.sortedWith(compareBy({ it.provider.lowercase() }, { it.name.lowercase() }))
         }
+
+        val reqBuilder = Request.Builder().url("https://openrouter.ai/api/v1/models").get()
+        if (!apiKey.isNullOrBlank()) {
+            reqBuilder
+                .header("Authorization", "Bearer $apiKey")
+                .header("HTTP-Referer", "https://github.com/DanielOu1208/stardive")
+                .header("X-Title", "Stardive Android")
+        }
+        return try {
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val msg = when (resp.code) {
+                        401, 403 -> "OpenRouter API key rejected (HTTP ${resp.code})."
+                        429 -> "Rate limited (HTTP 429). Try again shortly."
+                        else -> "Couldn’t fetch models (HTTP ${resp.code})."
+                    }
+                    return Result.failure(IllegalStateException(msg))
+                }
+                Result.success(parseCatalogModels(body))
+            }
+        } catch (_: Exception) {
+            Result.failure(IllegalStateException("Couldn’t connect to OpenRouter. Check internet."))
+        }
+    }
+
+    private fun parseCatalogModels(rawJson: String): List<CatalogModel> {
+        val root = JSONObject(rawJson)
+        val data = root.optJSONArray("data") ?: return emptyList()
+        val seen = mutableSetOf<String>()
+        val result = mutableListOf<CatalogModel>()
+        val levels = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+        for (i in 0 until data.length()) {
+            val row = data.optJSONObject(i) ?: continue
+            val id = row.optString("id")
+            if (!id.contains("/") || id.endsWith(":batch")) continue
+            val arch = row.optJSONObject("architecture") ?: continue
+            val inputs = jsonStringList(arch.optJSONArray("input_modalities"))
+            val outputs = jsonStringList(arch.optJSONArray("output_modalities"))
+            if ("image" !in inputs || "text" !in inputs || "text" !in outputs) continue
+            val endpoints = arch.optJSONArray("endpoints") ?: row.optJSONArray("endpoints")
+            if (endpoints != null) {
+                val eps = jsonStringList(endpoints)
+                if (eps.isNotEmpty() && "/api/v1/chat/completions" !in eps) continue
+            }
+            if (!seen.add(id)) continue
+
+            val label = row.optString("name").takeIf { it.isNotEmpty() }
+            val parts = label?.split(": ") ?: emptyList()
+            val author = id.substringBefore("/").replaceFirstChar { it.uppercase() }
+            val provider = if (parts.size > 1) parts[0] else author
+            val title = if (parts.size > 1) parts.drop(1).joinToString(": ") else label
+            val name = ActionPreset.fromId(id)?.title ?: title ?: id.substringAfter("/")
+            val pricing = row.optJSONObject("pricing")
+            val reasoning = row.optJSONObject("reasoning")
+            val mandatory = reasoning?.optBoolean("mandatory", false) == true
+            val supportedEfforts = when {
+                reasoning == null || !reasoning.has("supported_efforts") -> emptyList()
+                reasoning.isNull("supported_efforts") -> levels
+                else -> jsonStringList(reasoning.optJSONArray("supported_efforts"))
+            }
+            val filteredEfforts = levels.filter { it in supportedEfforts && (it != "none" || !mandatory) }
+            val defaultEffort = reasoning?.optString("default_effort")?.takeIf { it.isNotEmpty() }
+
+            result += CatalogModel(
+                id = id,
+                name = name,
+                provider = provider,
+                inputPrice = CatalogModel.formatPrice(pricing?.optString("prompt")),
+                outputPrice = CatalogModel.formatPrice(pricing?.optString("completion")),
+                efforts = filteredEfforts,
+                defaultEffort = defaultEffort,
+            )
+        }
+        return result.sortedWith(compareBy({ it.provider.lowercase() }, { it.name.lowercase() }))
     }
 
     private fun jsonStringList(array: JSONArray?): List<String> {

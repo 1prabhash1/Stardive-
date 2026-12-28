@@ -164,6 +164,7 @@ class CustomProviderSessionRunner(
         var forceNoToolRetryCount = 0
         var postWorkContinuations = 0
         var lastToolBlockedOrDeclined = false
+        var lastApiModelUsed: String? = null
 
         try {
             for (step in 1..MAX_TOOL_STEPS) {
@@ -199,19 +200,23 @@ class CustomProviderSessionRunner(
                     if (reply.isNotEmpty()) {
                         lastAssistantText = reply
                     }
-                    // Nudge once if model answered with a question/refusal instead of acting.
-                    if (
-                        executedTools.isEmpty() &&
-                        forceNoToolRetryCount < 1 &&
-                        (GeminiLiveSessionRunner.shouldNudgeActionStall(userText, reply, executedTools) ||
-                            GeminiLiveSessionRunner.shouldNudgeFormRefusal(userText, reply))
-                    ) {
+                    // Nudge if model instructs the user verbally or stalls instead of acting with tools.
+                    val shouldRetryForDeflection = !lastToolBlockedOrDeclined &&
+                        forceNoToolRetryCount < 2 &&
+                        (GeminiLiveSessionRunner.shouldNudgeInstructionalDeflection(
+                            assistantReply = reply,
+                            executedTools = executedTools,
+                            lastToolBlockedOrDeclined = lastToolBlockedOrDeclined,
+                        ) || (executedTools.isEmpty() &&
+                            (GeminiLiveSessionRunner.shouldNudgeActionStall(userText, reply, executedTools) ||
+                                GeminiLiveSessionRunner.shouldNudgeFormRefusal(userText, reply))))
+                    if (shouldRetryForDeflection) {
                         forceNoToolRetryCount++
                         conversationHistory.add(JSONObject().put("role", "assistant").put("content", reply))
                         conversationHistory.add(
                             JSONObject().put("role", "user").put(
                                 "content",
-                                "Do NOT explain or ask clarifying questions. Execute the user's request right now using your tools (read_screen, open_app, open_url, tap, type_text, draw_shape, etc.)."
+                                "ACTION REQUIRED: Do NOT instruct the user to tap buttons or open menus, and do NOT explain or ask clarifying questions. Execute the steps yourself right now using your tools (read_screen, open_app, open_url, tap, type_text, scroll, highlight, draw_shape)."
                             )
                         )
                         continue
@@ -263,7 +268,14 @@ class CustomProviderSessionRunner(
                     conversationHistory.add(JSONObject().put("role", "assistant").put("content", finalMsg))
                     trimHistory()
                     onAssistantReply(finalMsg)
-                    onUtterance("Stardive: $finalMsg")
+                    val baseModelLabel = config.modelId.ifBlank { config.providerName }
+                    val responderTag = buildString {
+                        append(baseModelLabel)
+                        lastApiModelUsed?.takeIf { it.isNotBlank() && !it.equals(baseModelLabel, ignoreCase = true) }?.let {
+                            append(" · ").append(it)
+                        }
+                    }
+                    onUtterance("Stardive [$responderTag]: $finalMsg")
                     if (config.speakReplies) {
                         ttsSpeaker?.speak(finalMsg)
                     }
@@ -311,7 +323,15 @@ class CustomProviderSessionRunner(
                         unrestrictedMode = unrestricted,
                         stepLearner = stepLearner,
                         externalAssistantSettings = externalAssistantSettingsProvider?.invoke(),
-                        onAskApiAssistant = onAskApiAssistant,
+                        onAskApiAssistant = onAskApiAssistant?.let { delegate ->
+                            { req ->
+                                delegate.invoke(req).also { apiRes ->
+                                    if (apiRes is ApiAssistantResult.Answered) {
+                                        lastApiModelUsed = apiRes.providerLabel
+                                    }
+                                }
+                            }
+                        },
                     )
                     val toolStatus = result.optString("status")
                     if (toolStatus == "target_not_found" || toolStatus == "user_declined") {
@@ -348,9 +368,10 @@ class CustomProviderSessionRunner(
                 trimHistory()
             }
 
+            val modelTag = config.modelId.ifBlank { config.providerName }
             val fallbackMsg = "Reached maximum autonomous steps (${executedTools.distinct().joinToString(", ")})."
             onAssistantReply(fallbackMsg)
-            onUtterance("Stardive: $fallbackMsg")
+            onUtterance("Stardive [$modelTag]: $fallbackMsg")
             if (config.speakReplies) ttsSpeaker?.speak(fallbackMsg)
             onStatus(AgentStatus.Listening)
             return StepExecutionResult(true, fallbackMsg)
@@ -358,9 +379,10 @@ class CustomProviderSessionRunner(
             onStatus(AgentStatus.Listening)
             throw ce
         } catch (e: Exception) {
+            val modelTag = config.modelId.ifBlank { config.providerName }
             val errMsg = e.localizedMessage?.ifBlank { null } ?: "Custom AI request failed."
             onStatus(AgentStatus(AgentPhase.ERROR, "Custom AI error", errMsg.take(48)))
-            onUtterance("Stardive: $errMsg")
+            onUtterance("Stardive [$modelTag]: $errMsg")
             return StepExecutionResult(false, errMsg)
         }
     }
