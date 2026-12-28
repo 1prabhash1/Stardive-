@@ -26,7 +26,7 @@ Tell Stardive what you want, by speaking or typing. It reads the screen, then ta
 - Android accessibility and screen capture APIs
 
 ## Getting started
-
+Voice agent that listens, reads the screen via Android Accessibility, and taps, types, and swipes across apps with OpenRouter and Soniox.
 ### Requirements
 
 - Android Studio (latest stable)
