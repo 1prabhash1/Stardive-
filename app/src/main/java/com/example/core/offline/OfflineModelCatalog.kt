@@ -35,6 +35,9 @@ data class DeviceHardwareSpecs(
 enum class OfflineModelFamily {
     QWEN25,
     LLAMA32,
+    SMOLLM2,
+    GEMMA2,
+    PHI3,
 }
 
 data class HfFileMetadata(
@@ -43,9 +46,10 @@ data class HfFileMetadata(
     val sizeBytes: Long,
     val sha256: String,
     val fetchedAtMs: Long = System.currentTimeMillis(),
+    val missing: Boolean = false,
 ) {
     val key: String get() = "$repoId/$fileName"
-    val hasValidSha256: Boolean get() = sha256.length == 64
+    val hasValidSha256: Boolean get() = !missing && sha256.length == 64
 }
 
 data class OfflineModelSpec(
@@ -73,11 +77,23 @@ data class OfflineModelSpec(
         get() = "$repoId/$fileName"
 
     fun withLiveMetadata(override: HfFileMetadata?): OfflineModelSpec {
-        if (override == null) return this
+        if (override == null || override.missing) return this
+        val actualFile = override.fileName.ifBlank { fileName }
+        val actualUrl = if (actualFile != fileName) {
+            "https://huggingface.co/$repoId/resolve/main/$actualFile"
+        } else {
+            downloadUrl
+        }
         val size = if (override.sizeBytes > 0L) override.sizeBytes else exactSizeBytes
         val sha = if (override.hasValidSha256) override.sha256 else sha256Checksum
         val approx = if (size > 0L) formatApproxSize(size) else approxSizeLabel
-        return copy(exactSizeBytes = size, approxSizeLabel = approx, sha256Checksum = sha)
+        return copy(
+            fileName = actualFile,
+            downloadUrl = actualUrl,
+            exactSizeBytes = size,
+            approxSizeLabel = approx,
+            sha256Checksum = sha,
+        )
     }
 
     private fun formatApproxSize(bytes: Long): String {
@@ -132,7 +148,8 @@ data class OfflineOcrLangSpec(
 
 /**
  * Approved-only Hugging Face catalog client that fetches exact file size and SHA-256 (`lfs.oid`)
- * from `https://huggingface.co/api/models/{repo}/tree/main`. Never supports open search.
+ * from `https://huggingface.co/api/models/{repo}/tree/main`. Never supports open search,
+ * and cleanly skips missing files or 404 repos without failing the remaining approved catalog.
  */
 object HuggingFaceCatalogClient {
 
@@ -168,6 +185,7 @@ object HuggingFaceCatalogClient {
                 sizeBytes = size,
                 sha256 = sha,
                 fetchedAtMs = now,
+                missing = false,
             )
             out[entry.key] = entry
         }
@@ -175,35 +193,76 @@ object HuggingFaceCatalogClient {
     }
 
     suspend fun fetchApprovedMetadata(): Result<Map<String, HfFileMetadata>> = withContext(Dispatchers.IO) {
-        runCatching {
-            val merged = linkedMapOf<String, HfFileMetadata>()
-            val reposAndFiles = buildMap<String, MutableSet<String>> {
-                OfflineModelCatalog.SUPPORTED_MODELS.forEach { spec ->
-                    getOrPut(spec.repoId) { linkedSetOf() }.add(spec.fileName)
-                }
-                val vision = OfflineModelCatalog.VISION_MODEL_SPEC
-                vision.files.forEach { file ->
-                    getOrPut(vision.repoId) { linkedSetOf() }.add(file.fileName)
-                }
+        val merged = linkedMapOf<String, HfFileMetadata>()
+        val reposAndFiles = buildMap<String, MutableSet<String>> {
+            OfflineModelCatalog.SUPPORTED_MODELS.forEach { spec ->
+                getOrPut(spec.repoId) { linkedSetOf() }.add(spec.fileName)
             }
-            for ((repoId, files) in reposAndFiles) {
-                if (repoId !in OfflineModelCatalog.APPROVED_REPOS) continue
-                val url = "https://huggingface.co/api/models/$repoId/tree/main"
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "Stardive-Android-Offline")
-                    .build()
+            val vision = OfflineModelCatalog.VISION_MODEL_SPEC
+            vision.files.forEach { file ->
+                getOrPut(vision.repoId) { linkedSetOf() }.add(file.fileName)
+            }
+        }
+        var succeededRepos = 0
+        var lastError: Throwable? = null
+        val now = System.currentTimeMillis()
+        for ((repoId, files) in reposAndFiles) {
+            if (repoId !in OfflineModelCatalog.APPROVED_REPOS) continue
+            val url = "https://huggingface.co/api/models/$repoId/tree/main"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Stardive-Android-Offline")
+                .build()
+            try {
                 httpClient.newCall(req).execute().use { resp ->
+                    if (resp.code == 404) {
+                        // Mark expected files as missing so caller skips unavailable files cleanly.
+                        files.forEach { expectedFile ->
+                            val miss = HfFileMetadata(
+                                repoId = repoId,
+                                fileName = expectedFile,
+                                sizeBytes = 0L,
+                                sha256 = "",
+                                fetchedAtMs = now,
+                                missing = true,
+                            )
+                            merged[miss.key] = miss
+                        }
+                        succeededRepos++
+                        return@use
+                    }
                     if (!resp.isSuccessful) {
-                        throw IllegalStateException("Hugging Face API returned HTTP ${resp.code} for $repoId")
+                        lastError = IllegalStateException("HTTP ${resp.code} for $repoId")
+                        return@use
                     }
                     val body = resp.body?.string().orEmpty()
                     if (body.isNotBlank()) {
-                        merged.putAll(parseTreeJson(repoId, body, files))
+                        val parsed = parseTreeJson(repoId, body, files)
+                        merged.putAll(parsed)
+                        files.forEach { expectedFile ->
+                            val key = "$repoId/$expectedFile"
+                            if (key !in parsed) {
+                                merged[key] = HfFileMetadata(
+                                    repoId = repoId,
+                                    fileName = expectedFile,
+                                    sizeBytes = 0L,
+                                    sha256 = "",
+                                    fetchedAtMs = now,
+                                    missing = true,
+                                )
+                            }
+                        }
+                        succeededRepos++
                     }
                 }
+            } catch (t: Throwable) {
+                lastError = t
             }
-            merged
+        }
+        if (succeededRepos == 0 && merged.isEmpty()) {
+            Result.failure(lastError ?: IllegalStateException("Couldn't reach Hugging Face catalog."))
+        } else {
+            Result.success(merged)
         }
     }
 
@@ -216,7 +275,8 @@ object HuggingFaceCatalogClient {
                     .put("file", entry.fileName)
                     .put("size", entry.sizeBytes)
                     .put("sha", entry.sha256)
-                    .put("ts", entry.fetchedAtMs),
+                    .put("ts", entry.fetchedAtMs)
+                    .put("missing", entry.missing),
             )
         }
         return arr.toString()
@@ -238,6 +298,7 @@ object HuggingFaceCatalogClient {
                     sizeBytes = o.optLong("size", 0L),
                     sha256 = o.optString("sha", "").trim(),
                     fetchedAtMs = o.optLong("ts", 0L),
+                    missing = o.optBoolean("missing", false),
                 )
                 map[entry.key] = entry
             }
@@ -253,14 +314,18 @@ object HuggingFaceCatalogClient {
 object OfflineModelCatalog {
 
     const val UNIVERSAL_DISCLAIMER = "Can make mistakes; no live information."
-    const val SAFETY_STORAGE_BUFFER_BYTES = 150L * 1024L * 1024L // 150 MB headroom
-    const val MAX_VISIBLE_BRAIN_MODELS = 3
+    const val SAFETY_STORAGE_BUFFER_BYTES = 1L * 1024L * 1024L * 1024L // 1 GB headroom
+    const val RAM_OVERHEAD_MULTIPLIER = 1.3
     const val VISION_MIN_RAM_GB = 6.0
 
+    const val MODEL_ID_SMOLLM2_360M = "smollm2_360m"
     const val MODEL_ID_QWEN_05B = "qwen2_5_0_5b"
     const val MODEL_ID_LLAMA_1B = "llama_3_2_1b"
     const val MODEL_ID_QWEN_15B = "qwen2_5_1_5b"
+    const val MODEL_ID_GEMMA2_2B = "gemma_2_2b_it"
+    const val MODEL_ID_QWEN_3B = "qwen2_5_3b"
     const val MODEL_ID_LLAMA_3B = "llama_3_2_3b"
+    const val MODEL_ID_PHI35_MINI = "phi_3_5_mini"
 
     const val VISION_MODEL_ID_SMOLVLM_500M = "smolvlm_500m_q8"
     const val OCR_BUNDLE_ID = "eng_hin"
@@ -270,14 +335,35 @@ object OfflineModelCatalog {
     private const val TESSDATA_FAST_BASE = "https://github.com/tesseract-ocr/tessdata_fast/raw/main"
 
     val APPROVED_REPOS: Set<String> = setOf(
+        "bartowski/SmolLM2-360M-Instruct-GGUF",
         "bartowski/Qwen2.5-0.5B-Instruct-GGUF",
-        "bartowski/Qwen2.5-1.5B-Instruct-GGUF",
         "bartowski/Llama-3.2-1B-Instruct-GGUF",
+        "bartowski/Qwen2.5-1.5B-Instruct-GGUF",
+        "bartowski/gemma-2-2b-it-GGUF",
+        "bartowski/Qwen2.5-3B-Instruct-GGUF",
         "bartowski/Llama-3.2-3B-Instruct-GGUF",
+        "bartowski/Phi-3.5-mini-instruct-GGUF",
         "ggml-org/SmolVLM-500M-Instruct-GGUF",
     )
 
     val SUPPORTED_MODELS: List<OfflineModelSpec> = listOf(
+        OfflineModelSpec(
+            id = MODEL_ID_SMOLLM2_360M,
+            repoId = "bartowski/SmolLM2-360M-Instruct-GGUF",
+            displayName = "SmolLM2 360M Instruct",
+            shortName = "SmolLM2 360M",
+            fileName = "SmolLM2-360M-Instruct-Q4_K_M.gguf",
+            downloadUrl = "$HF_BARTOWSKI_BASE/SmolLM2-360M-Instruct-GGUF/resolve/main/SmolLM2-360M-Instruct-Q4_K_M.gguf",
+            exactSizeBytes = 270_898_560L,
+            approxSizeLabel = "~258 MB",
+            sha256Checksum = "",
+            license = "Apache 2.0",
+            minRamGb = 0.5,
+            ramTierLabel = "0.4+ GB free RAM",
+            expectedAbility = "Ultra-lightweight quick English replies",
+            family = OfflineModelFamily.SMOLLM2,
+            recommendedContextSize = 1024,
+        ),
         OfflineModelSpec(
             id = MODEL_ID_QWEN_05B,
             repoId = "bartowski/Qwen2.5-0.5B-Instruct-GGUF",
@@ -289,8 +375,8 @@ object OfflineModelCatalog {
             approxSizeLabel = "~400 MB",
             sha256Checksum = "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653",
             license = "Apache 2.0",
-            minRamGb = 2.0,
-            ramTierLabel = "2+ GB RAM",
+            minRamGb = 0.6,
+            ramTierLabel = "0.5+ GB free RAM",
             expectedAbility = "Short English replies; weak Hindi",
             family = OfflineModelFamily.QWEN25,
             recommendedContextSize = 1024,
@@ -306,8 +392,8 @@ object OfflineModelCatalog {
             approxSizeLabel = "~808 MB",
             sha256Checksum = "6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83",
             license = "Llama 3.2 Community",
-            minRamGb = 3.5,
-            ramTierLabel = "3.5+ GB RAM",
+            minRamGb = 1.1,
+            ramTierLabel = "1.0+ GB free RAM",
             expectedAbility = "Chat, short summaries, basic Hindi",
             family = OfflineModelFamily.LLAMA32,
             recommendedContextSize = 1536,
@@ -323,11 +409,45 @@ object OfflineModelCatalog {
             approxSizeLabel = "~986 MB",
             sha256Checksum = "",
             license = "Apache 2.0",
-            minRamGb = 4.5,
-            ramTierLabel = "4.5+ GB RAM",
+            minRamGb = 1.3,
+            ramTierLabel = "1.3+ GB free RAM",
             expectedAbility = "Stronger JSON actions, English & basic Hindi",
             family = OfflineModelFamily.QWEN25,
             recommendedContextSize = 1536,
+        ),
+        OfflineModelSpec(
+            id = MODEL_ID_GEMMA2_2B,
+            repoId = "bartowski/gemma-2-2b-it-GGUF",
+            displayName = "Gemma 2 2B IT",
+            shortName = "Gemma 2 2B",
+            fileName = "gemma-2-2b-it-Q4_K_M.gguf",
+            downloadUrl = "$HF_BARTOWSKI_BASE/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf",
+            exactSizeBytes = 1_708_582_400L,
+            approxSizeLabel = "~1.59 GB",
+            sha256Checksum = "",
+            license = "Gemma Terms",
+            minRamGb = 2.2,
+            ramTierLabel = "2.1+ GB free RAM",
+            expectedAbility = "Clear structured reasoning & screen summaries",
+            family = OfflineModelFamily.GEMMA2,
+            recommendedContextSize = 1536,
+        ),
+        OfflineModelSpec(
+            id = MODEL_ID_QWEN_3B,
+            repoId = "bartowski/Qwen2.5-3B-Instruct-GGUF",
+            displayName = "Qwen2.5 3B Instruct",
+            shortName = "Qwen2.5 3B",
+            fileName = "Qwen2.5-3B-Instruct-Q4_K_M.gguf",
+            downloadUrl = "$HF_BARTOWSKI_BASE/Qwen2.5-3B-Instruct-GGUF/resolve/main/Qwen2.5-3B-Instruct-Q4_K_M.gguf",
+            exactSizeBytes = 1_929_903_360L,
+            approxSizeLabel = "~1.80 GB",
+            sha256Checksum = "",
+            license = "Apache 2.0",
+            minRamGb = 2.5,
+            ramTierLabel = "2.4+ GB free RAM",
+            expectedAbility = "Reliable JSON actions, English & Hindi drafts",
+            family = OfflineModelFamily.QWEN25,
+            recommendedContextSize = 2048,
         ),
         OfflineModelSpec(
             id = MODEL_ID_LLAMA_3B,
@@ -340,10 +460,27 @@ object OfflineModelCatalog {
             approxSizeLabel = "~2 GB",
             sha256Checksum = "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff",
             license = "Llama 3.2 Community",
-            minRamGb = 6.5,
-            ramTierLabel = "6.5+ GB RAM",
+            minRamGb = 2.6,
+            ramTierLabel = "2.5+ GB free RAM",
             expectedAbility = "Better drafts & short multi-step tasks",
             family = OfflineModelFamily.LLAMA32,
+            recommendedContextSize = 2048,
+        ),
+        OfflineModelSpec(
+            id = MODEL_ID_PHI35_MINI,
+            repoId = "bartowski/Phi-3.5-mini-instruct-GGUF",
+            displayName = "Phi-3.5 Mini Instruct",
+            shortName = "Phi-3.5 Mini",
+            fileName = "Phi-3.5-mini-instruct-Q4_K_M.gguf",
+            downloadUrl = "$HF_BARTOWSKI_BASE/Phi-3.5-mini-instruct-GGUF/resolve/main/Phi-3.5-mini-instruct-Q4_K_M.gguf",
+            exactSizeBytes = 2_393_232_640L,
+            approxSizeLabel = "~2.23 GB",
+            sha256Checksum = "",
+            license = "MIT",
+            minRamGb = 3.1,
+            ramTierLabel = "3.0+ GB free RAM",
+            expectedAbility = "Strong step-by-step planning & reasoning",
+            family = OfflineModelFamily.PHI3,
             recommendedContextSize = 2048,
         ),
     )
@@ -404,9 +541,10 @@ object OfflineModelCatalog {
         specs.isArm64 && specs.totalRamGb >= VISION_MIN_RAM_GB
 
     /**
-     * Filters to models that fit the device's RAM, free storage (+ headroom), and arm64-v8a ABI.
-     * Hides incompatible models, caps the list at [MAX_VISIBLE_BRAIN_MODELS] (3), and re-ranks
-     * downloaded models fastest-first using persisted local benchmark tok/s scores.
+     * Filters to every approved Q4_K_M model that fits the device's `arm64-v8a` ABI,
+     * free RAM (>= ~1.3x file size), and free storage (>= size + 1 GB headroom),
+     * skipping any files confirmed missing by the Hugging Face API, and re-ranking
+     * installed/benchmarked models fastest-first without any fixed model count cap.
      */
     fun compatibleBrainModels(
         specs: DeviceHardwareSpecs,
@@ -416,24 +554,27 @@ object OfflineModelCatalog {
     ): List<OfflineModelSpec> {
         if (!specs.isArm64) return emptyList()
 
-        val resolved = SUPPORTED_MODELS.map { it.withLiveMetadata(metadataOverrides[it.metadataKey]) }
-        val fitting = resolved.filter { model ->
+        val fitting = SUPPORTED_MODELS.mapNotNull { base ->
+            val meta = metadataOverrides[base.metadataKey]
+            if (meta?.missing == true && base.id !in installedIds) {
+                return@mapNotNull null
+            }
+            val model = base.withLiveMetadata(meta)
             val installed = model.id in installedIds
-            val fitsRam = specs.totalRamGb >= model.minRamGb
+            val requiredFreeRam = (model.exactSizeBytes.toDouble() * RAM_OVERHEAD_MULTIPLIER).toLong()
+            val fitsRam = specs.availableRamBytes >= requiredFreeRam
             val fitsStorage = installed || hasEnoughSpaceFor(specs.freeStorageBytes, model.exactSizeBytes)
-            fitsRam && fitsStorage
+            if (fitsRam && fitsStorage) model else null
         }
         if (fitting.isEmpty()) return emptyList()
 
         val hwRecommended = recommendModelId(specs.totalRamGb)
-        // Prefer keeping the hardware-recommended model and downloaded models inside the top 3.
-        val sorted = fitting.sortedWith(
+        return fitting.sortedWith(
             compareByDescending<OfflineModelSpec> { it.id in installedIds }
                 .thenByDescending { benchmarksTokPerSec[it.id] ?: -1f }
                 .thenByDescending { it.id == hwRecommended }
-                .thenByDescending { it.minRamGb },
+                .thenByDescending { it.exactSizeBytes },
         )
-        return sorted.take(MAX_VISIBLE_BRAIN_MODELS)
     }
 
     /** Picks the single "Recommended" badge ID among the visible compatible models. */

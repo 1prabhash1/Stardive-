@@ -1,6 +1,8 @@
 package com.example.core.offline
 
 import android.content.Context
+import com.example.core.appcontrol.AppSelfCommand
+import com.example.core.appcontrol.StardiveAppController
 import com.example.core.protocol.ScreenElement
 import com.example.core.protocol.ScrollDirection
 import com.example.core.safety.ScreenPrivacyGuard
@@ -25,6 +27,7 @@ sealed interface FixedOfflineCommand {
     data class Scroll(val direction: ScrollDirection) : FixedOfflineCommand
     data object ReadScreen : FixedOfflineCommand
     data object Stop : FixedOfflineCommand
+    data class AppControl(val command: AppSelfCommand) : FixedOfflineCommand
 }
 
 enum class VolumeAction {
@@ -54,6 +57,11 @@ object OfflineFixedRuleParser {
         // Stop
         if (lower in setOf("stop", "cancel", "halt", "abort", "रुको", "बंद करो", "रोको")) {
             return FixedOfflineCommand.Stop
+        }
+
+        // Stardive app self-control (voice commands to switch logo, screen, skip-countdown, mode)
+        StardiveAppController.parseVoiceSelfCommand(text)?.let {
+            return FixedOfflineCommand.AppControl(it)
         }
 
         // Home

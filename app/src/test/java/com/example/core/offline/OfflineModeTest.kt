@@ -34,7 +34,7 @@ class OfflineModeTest {
 
     @Test
     fun modelAndVoskCatalogUrlsSizesAndChecksumsAreExact() {
-        assertEquals(4, OfflineModelCatalog.SUPPORTED_MODELS.size)
+        assertEquals(8, OfflineModelCatalog.SUPPORTED_MODELS.size)
 
         val qwen = OfflineModelCatalog.findSpec(OfflineModelCatalog.MODEL_ID_QWEN_05B)!!
         assertEquals(
@@ -284,7 +284,7 @@ class OfflineModeTest {
         assertFalse(OfflineModelCatalog.isVisionCompatible(lowRam))
         val lowModels = OfflineModelCatalog.compatibleBrainModels(lowRam)
         assertTrue(lowModels.isNotEmpty())
-        assertTrue(lowModels.size <= 3)
+        assertTrue(lowModels.any { it.id == OfflineModelCatalog.MODEL_ID_SMOLLM2_360M })
         assertFalse(lowModels.any { it.id == OfflineModelCatalog.MODEL_ID_LLAMA_3B })
 
         val highRam = DeviceHardwareSpecs(
@@ -296,7 +296,22 @@ class OfflineModeTest {
         )
         assertTrue(OfflineModelCatalog.isVisionCompatible(highRam))
         val highModels = OfflineModelCatalog.compatibleBrainModels(highRam)
-        assertTrue(highModels.size <= 3)
+        assertEquals(8, highModels.size)
+
+        // Skipping missing files returned from Hugging Face API
+        val withMissing = OfflineModelCatalog.compatibleBrainModels(
+            specs = highRam,
+            metadataOverrides = mapOf(
+                "bartowski/Phi-3.5-mini-instruct-GGUF/Phi-3.5-mini-instruct-Q4_K_M.gguf" to HfFileMetadata(
+                    repoId = "bartowski/Phi-3.5-mini-instruct-GGUF",
+                    fileName = "Phi-3.5-mini-instruct-Q4_K_M.gguf",
+                    sizeBytes = 0L,
+                    sha256 = "",
+                    missing = true,
+                ),
+            ),
+        )
+        assertFalse(withMissing.any { it.id == OfflineModelCatalog.MODEL_ID_PHI35_MINI })
 
         // Benchmark re-ranking puts the fastest measured model first and marks it recommended.
         val benchmarks = mapOf(

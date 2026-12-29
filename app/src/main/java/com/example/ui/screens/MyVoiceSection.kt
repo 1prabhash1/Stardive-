@@ -11,6 +11,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,10 +23,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
@@ -48,6 +54,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,6 +74,7 @@ import com.example.R
 import com.example.speech.AndroidTtsSpeaker
 import com.example.speech.MyVoiceCatalog
 import com.example.speech.MyVoiceClipPlayer
+import com.example.speech.MyVoiceClonerEngine
 import com.example.speech.MyVoiceCrypto
 import com.example.speech.MyVoiceMetadata
 import com.example.speech.MyVoiceRecorder
@@ -75,6 +83,7 @@ import com.example.speech.RecordedVoiceTake
 import com.example.speech.VoiceDownloadState
 import com.example.speech.VoiceDownloadStatus
 import com.example.speech.VoiceOutputStore
+import com.example.speech.ZipVoiceDownloadManager
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonGlassDivider
 import com.example.ui.components.NeonGlassOutlinedButton
@@ -93,6 +102,7 @@ import com.example.ui.theme.StarlightMuted
 import com.example.ui.theme.StarlightWhite
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MyVoiceSection(
     previewSpeaker: AndroidTtsSpeaker,
@@ -102,6 +112,9 @@ fun MyVoiceSection(
     pocketDownloadState: VoiceDownloadState?,
     metadata: MyVoiceMetadata,
     onRefreshState: () -> Unit,
+    zipVoiceSupported: Boolean = false,
+    zipVoiceInstalled: Boolean = false,
+    zipVoiceDownloadState: VoiceDownloadState? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -117,6 +130,9 @@ fun MyVoiceSection(
 
     var consentChecked by remember(metadata.consentAccepted) { mutableStateOf(metadata.consentAccepted) }
     var draftTake by remember { mutableStateOf<RecordedVoiceTake?>(null) }
+    var recordingImproveIndex by remember { mutableIntStateOf(-1) }
+    var showImproveSamples by remember { mutableStateOf(false) }
+    var compareStage by remember { mutableStateOf<MyVoiceClonerEngine?>(null) }
     var testSentence by remember { mutableStateOf(MyVoiceCatalog.DEFAULT_TEST_SENTENCE) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -131,26 +147,49 @@ fun MyVoiceSection(
         }
     }
 
-    LaunchedEffect(pocketInstalled) {
-        if (!pocketInstalled && isActiveSpeaker) {
+    LaunchedEffect(pocketInstalled, zipVoiceInstalled) {
+        if (!pocketInstalled && !zipVoiceInstalled && isActiveSpeaker) {
             onRefreshState()
         }
     }
 
-    fun startRecordingInternal() {
+    fun startRecordingInternal(improveIndex: Int) {
         errorMessage = null
         statusMessage = null
         clipPlayer.stop()
         previewSpeaker.interrupt()
         MyVoiceCrypto.zeroOut(draftTake?.wavBytes)
         draftTake = null
+        recordingImproveIndex = improveIndex
         recorder.start(
             scope = scope,
             onFinished = { take ->
-                draftTake = take
-                statusMessage = "Recorded ${String.format(Locale.US, "%.1f", take.quality.durationSeconds)}s mono WAV. Review and tap Save."
+                if (improveIndex in MyVoiceCatalog.IMPROVE_SAMPLE_SENTENCES.indices) {
+                    val saved = MyVoiceCatalog.saveImproveSample(
+                        context = context,
+                        sampleIndex = improveIndex,
+                        wavBytes = take.wavBytes,
+                        durationSeconds = take.quality.durationSeconds,
+                        sampleRate = take.sampleRate,
+                    )
+                    MyVoiceCrypto.zeroOut(take.wavBytes)
+                    recordingImproveIndex = -1
+                    if (saved) {
+                        statusMessage = "Saved sample ${improveIndex + 1}/5. Play to preview or tap Use Best."
+                        onRefreshState()
+                    } else {
+                        errorMessage = "Could not save sample ${improveIndex + 1}."
+                    }
+                } else {
+                    recordingImproveIndex = -1
+                    draftTake = take
+                    statusMessage = "Recorded ${String.format(Locale.US, "%.1f", take.quality.durationSeconds)}s mono WAV. Review and tap Save."
+                }
             },
-            onError = { msg -> errorMessage = msg },
+            onError = { msg ->
+                recordingImproveIndex = -1
+                errorMessage = msg
+            },
         )
     }
 
@@ -158,48 +197,61 @@ fun MyVoiceSection(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
-            startRecordingInternal()
+            startRecordingInternal(recordingImproveIndex)
         } else {
+            recordingImproveIndex = -1
             errorMessage = "Microphone permission is required to record your voice sample."
         }
     }
 
-    fun onRecordPressed() {
+    fun onRecordPressed(improveIndex: Int = -1) {
         if (!consentChecked) {
             errorMessage = "Please check the consent box before recording."
             return
         }
+        recordingImproveIndex = improveIndex
         val granted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            startRecordingInternal()
+            startRecordingInternal(improveIndex)
         } else {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
-    val isDownloading = pocketDownloadState?.status in setOf(
+    val pocketDownloading = pocketDownloadState?.status in setOf(
         VoiceDownloadStatus.QUEUED,
         VoiceDownloadStatus.DOWNLOADING,
         VoiceDownloadStatus.EXTRACTING,
     )
-    val isFailedOrCancelled = !pocketInstalled && pocketDownloadState?.status in setOf(
+    val pocketFailed = !pocketInstalled && pocketDownloadState?.status in setOf(
         VoiceDownloadStatus.FAILED,
         VoiceDownloadStatus.CANCELLED,
     )
-    val canUseMyVoice = pocketInstalled && metadata.hasSavedRecording && metadata.consentAccepted
+    val zipDownloading = zipVoiceDownloadState?.status in setOf(
+        VoiceDownloadStatus.QUEUED,
+        VoiceDownloadStatus.DOWNLOADING,
+        VoiceDownloadStatus.EXTRACTING,
+    )
+    val zipFailed = !zipVoiceInstalled && zipVoiceDownloadState?.status in setOf(
+        VoiceDownloadStatus.FAILED,
+        VoiceDownloadStatus.CANCELLED,
+    )
+    val anyClonerInstalled = pocketInstalled || (zipVoiceSupported && zipVoiceInstalled)
+    val canUseMyVoice = anyClonerInstalled && metadata.hasSavedRecording && metadata.consentAccepted
     val testHasDevanagari = remember(testSentence) { MyVoiceCatalog.containsDevanagari(testSentence) }
+    val recordedSamplesCount = metadata.improveSamples.count { it.hasRecording }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         NeonSectionHeader(
             title = stringResource(R.string.my_voice_title),
             accent = if (isActiveSpeaker) SignalEmerald else AuroraIndigo,
         )
 
         NeonGlassCard(
-            cornerRadius = 20.dp,
+            cornerRadius = 14.dp,
             accent = when {
                 isActiveSpeaker -> SignalEmerald
                 canUseMyVoice -> HorizonCyan
@@ -212,33 +264,33 @@ fun MyVoiceSection(
                 .testTag("my_voice_card"),
         ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(12.dp),
             ) {
                 // Header row
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background((if (isActiveSpeaker) SignalEmerald else AuroraIndigo).copy(alpha = 0.18f)),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
                             contentDescription = null,
                             tint = if (isActiveSpeaker) SignalEmerald else AuroraIndigo,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = stringResource(R.string.my_voice_title),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = StarlightWhite,
                         )
@@ -247,20 +299,30 @@ fun MyVoiceSection(
                             style = MaterialTheme.typography.bodySmall,
                             color = StarlightMuted,
                         )
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            NeonGlowBadge(text = "Pocket TTS", accent = AuroraIndigo)
-                            NeonGlowBadge(text = MyVoiceCatalog.POCKET_TTS_APPROX_SIZE_LABEL, accent = NeonBlue)
-                            NeonGlowBadge(text = "English only", accent = HorizonCyan)
-                            if (isActiveSpeaker) {
-                                NeonGlowBadge(text = "Active", accent = SignalEmerald)
-                            } else if (pocketInstalled) {
-                                NeonGlowBadge(text = "Installed", accent = SignalEmerald)
-                            }
-                        }
                     }
                     if (isActiveSpeaker) {
                         NeonSelectedCheckmark(contentDescription = "My Voice is active")
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    NeonGlowBadge(text = "Pocket TTS ${MyVoiceCatalog.POCKET_TTS_APPROX_SIZE_LABEL}", accent = AuroraIndigo)
+                    if (zipVoiceSupported) {
+                        NeonGlowBadge(
+                            text = if (zipVoiceInstalled && metadata.zipVoiceSpeedSeconds > 0.0) {
+                                String.format(Locale.US, "ZipVoice · %.1fs", metadata.zipVoiceSpeedSeconds)
+                            } else {
+                                "ZipVoice ${MyVoiceCatalog.ZIPVOICE_APPROX_SIZE_LABEL}"
+                            },
+                            accent = HorizonCyan,
+                        )
+                    }
+                    NeonGlowBadge(text = "English only", accent = NeonBlue)
+                    if (isActiveSpeaker) {
+                        NeonGlowBadge(text = "Active", accent = SignalEmerald)
                     }
                 }
 
@@ -270,17 +332,12 @@ fun MyVoiceSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(DeepSpace.copy(alpha = 0.65f))
-                        .border(1.dp, SignalEmerald.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .border(1.dp, SignalEmerald.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = SignalEmerald,
-                        modifier = Modifier.size(16.dp),
-                    )
+                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = SignalEmerald, modifier = Modifier.size(15.dp))
                     Text(
                         text = stringResource(R.string.my_voice_privacy_summary),
                         style = MaterialTheme.typography.bodySmall,
@@ -290,52 +347,27 @@ fun MyVoiceSection(
 
                 // ── Setup / Download Pocket TTS ──
                 when {
-                    isDownloading && pocketDownloadState != null -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (pocketDownloadState.status == VoiceDownloadStatus.QUEUED) {
-                                LinearProgressIndicator(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(3.dp)),
-                                    color = AuroraIndigo,
-                                    trackColor = DeepSpace.copy(alpha = 0.8f),
-                                )
-                                Text(
-                                    text = "Waiting for network to download Pocket TTS (${MyVoiceCatalog.POCKET_TTS_APPROX_SIZE_LABEL})…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = HorizonCyan,
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    progress = { pocketDownloadState.progressPercent.coerceIn(0, 100) / 100f },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(3.dp)),
-                                    color = AuroraIndigo,
-                                    trackColor = DeepSpace.copy(alpha = 0.8f),
-                                )
-                                val detail = when {
-                                    pocketDownloadState.status == VoiceDownloadStatus.EXTRACTING ->
-                                        "Extracting Pocket TTS… ${pocketDownloadState.progressPercent}%"
-                                    pocketDownloadState.totalBytes > 0L ->
-                                        "Downloading Pocket TTS… ${pocketDownloadState.progressPercent}% (${formatBytesMb(pocketDownloadState.bytesRead)} / ${formatBytesMb(pocketDownloadState.totalBytes)})"
-                                    else -> "Downloading Pocket TTS… ${pocketDownloadState.progressPercent}%"
-                                }
-                                Text(
-                                    text = detail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = HorizonCyan,
-                                )
-                            }
+                    pocketDownloading && pocketDownloadState != null -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LinearProgressIndicator(
+                                progress = { pocketDownloadState.progressPercent.coerceIn(0, 100) / 100f },
+                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                color = AuroraIndigo,
+                                trackColor = DeepSpace.copy(alpha = 0.8f),
+                            )
+                            Text(
+                                text = if (pocketDownloadState.status == VoiceDownloadStatus.EXTRACTING) {
+                                    "Extracting Pocket TTS… ${pocketDownloadState.progressPercent}%"
+                                } else {
+                                    "Downloading Pocket TTS… ${pocketDownloadState.progressPercent}%"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HorizonCyan,
+                            )
                             NeonGlassOutlinedButton(
                                 onClick = { PocketTtsDownloadManager.cancelDownload(context) },
                                 accent = SignalCrimson,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("my_voice_cancel_download_button"),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("my_voice_cancel_download_button"),
                             ) {
                                 Icon(Icons.Rounded.Close, contentDescription = null, tint = SignalCrimson, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -344,24 +376,17 @@ fun MyVoiceSection(
                         }
                     }
 
-                    isFailedOrCancelled && pocketDownloadState != null -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = pocketDownloadState.errorMessage ?: "Download interrupted.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SignalAmber,
-                            )
+                    pocketFailed && pocketDownloadState != null -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(pocketDownloadState.errorMessage ?: "Download interrupted.", style = MaterialTheme.typography.bodySmall, color = SignalAmber)
                             NeonGlassOutlinedButton(
                                 onClick = { PocketTtsDownloadManager.enqueueDownload(context) },
                                 accent = SignalAmber,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("my_voice_retry_download_button"),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("my_voice_retry_download_button"),
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Retry Install (${MyVoiceCatalog.POCKET_TTS_APPROX_SIZE_LABEL})", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
+                                Text("Retry Pocket TTS (${MyVoiceCatalog.POCKET_TTS_APPROX_SIZE_LABEL})", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -370,18 +395,97 @@ fun MyVoiceSection(
                         NeonGlassOutlinedButton(
                             onClick = { PocketTtsDownloadManager.enqueueDownload(context) },
                             accent = AuroraIndigo,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("my_voice_install_button"),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("my_voice_install_button"),
                         ) {
                             Icon(Icons.Rounded.Download, contentDescription = null, tint = HorizonCyan, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Install Pocket TTS (${MyVoiceCatalog.POCKET_TTS_APPROX_SIZE_LABEL})",
-                                color = StarlightWhite,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                            Text("Install Pocket TTS (${MyVoiceCatalog.POCKET_TTS_APPROX_SIZE_LABEL})", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                // ── Setup / Download ZipVoice (ONLY shown on 8 GB+ RAM) ──
+                if (zipVoiceSupported) {
+                    when {
+                        zipDownloading && zipVoiceDownloadState != null -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                LinearProgressIndicator(
+                                    progress = { zipVoiceDownloadState.progressPercent.coerceIn(0, 100) / 100f },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                    color = HorizonCyan,
+                                    trackColor = DeepSpace.copy(alpha = 0.8f),
+                                )
+                                Text(
+                                    text = if (zipVoiceDownloadState.status == VoiceDownloadStatus.EXTRACTING) {
+                                        "Extracting ZipVoice & testing speed… ${zipVoiceDownloadState.progressPercent}%"
+                                    } else {
+                                        "Downloading ZipVoice + vocoder… ${zipVoiceDownloadState.progressPercent}%"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = HorizonCyan,
+                                )
+                                NeonGlassOutlinedButton(
+                                    onClick = { ZipVoiceDownloadManager.cancelDownload(context) },
+                                    accent = SignalCrimson,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("zipvoice_cancel_download_button"),
+                                ) {
+                                    Text("Cancel ZipVoice", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+
+                        zipFailed && zipVoiceDownloadState != null -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(zipVoiceDownloadState.errorMessage ?: "ZipVoice download interrupted.", style = MaterialTheme.typography.bodySmall, color = SignalAmber)
+                                NeonGlassOutlinedButton(
+                                    onClick = { ZipVoiceDownloadManager.enqueueDownload(context) },
+                                    accent = SignalAmber,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("zipvoice_retry_download_button"),
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Retry ZipVoice (${MyVoiceCatalog.ZIPVOICE_APPROX_SIZE_LABEL})", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+
+                        !zipVoiceInstalled -> {
+                            NeonGlassOutlinedButton(
+                                onClick = { ZipVoiceDownloadManager.enqueueDownload(context) },
+                                accent = HorizonCyan,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("zipvoice_install_button"),
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, tint = HorizonCyan, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Install ZipVoice (8 GB+ RAM · ${MyVoiceCatalog.ZIPVOICE_APPROX_SIZE_LABEL})", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
+                    // Active Cloner Selector (Pocket vs ZipVoice) when both or ZipVoice is installed
+                    if (pocketInstalled && zipVoiceInstalled) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            MyVoiceClonerEngine.entries.forEach { engine ->
+                                val selected = metadata.preferredCloner == engine
+                                NeonGlassOutlinedButton(
+                                    onClick = {
+                                        MyVoiceCatalog.setPreferredCloner(context, engine)
+                                        onRefreshState()
+                                        statusMessage = "Preferred cloner saved: ${engine.label}"
+                                    },
+                                    accent = if (selected) SignalEmerald else BorderSubtle,
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("my_voice_prefer_${engine.wire}"),
+                                ) {
+                                    if (selected) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = SignalEmerald, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    Text(engine.label, color = if (selected) SignalEmerald else StarlightWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         }
                     }
                 }
@@ -394,7 +498,7 @@ fun MyVoiceSection(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable {
                             val next = !consentChecked
                             consentChecked = next
@@ -427,15 +531,15 @@ fun MyVoiceSection(
                     )
                 }
 
-                // ── Recording Prompt & Controls ──
+                // ── Primary Recording Prompt & Controls ──
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(DeepSpace.copy(alpha = 0.72f))
-                        .border(1.dp, BorderSubtle.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                        .padding(12.dp),
+                        .border(1.dp, BorderSubtle.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .padding(10.dp),
                 ) {
                     Text(
                         text = "READ ALOUD FOR ~10 SECONDS (MONO WAV)",
@@ -447,17 +551,14 @@ fun MyVoiceSection(
                     )
                     Text(
                         text = "“${stringResource(R.string.my_voice_prompt_sentence)}”",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = StarlightWhite,
                     )
 
-                    if (isRecording) {
+                    if (isRecording && recordingImproveIndex < 0) {
                         LinearProgressIndicator(
                             progress = { micLevel.coerceIn(0f, 1f) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp)),
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
                             color = SignalEmerald,
                             trackColor = BorderSubtle.copy(alpha = 0.35f),
                         )
@@ -468,18 +569,12 @@ fun MyVoiceSection(
                         )
                     }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (isRecording) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (isRecording && recordingImproveIndex < 0) {
                             NeonGlassOutlinedButton(
                                 onClick = { recorder.stop() },
                                 accent = SignalCrimson,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("my_voice_stop_recording_button"),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("my_voice_stop_recording_button"),
                             ) {
                                 Icon(Icons.Rounded.Stop, contentDescription = null, tint = SignalCrimson, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -487,13 +582,10 @@ fun MyVoiceSection(
                             }
                         } else {
                             NeonGlassOutlinedButton(
-                                onClick = { onRecordPressed() },
+                                onClick = { onRecordPressed(-1) },
                                 accent = if (consentChecked) HorizonCyan else BorderSubtle,
-                                enabled = consentChecked,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("my_voice_record_button"),
+                                enabled = consentChecked && !isRecording,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("my_voice_record_button"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Mic,
@@ -522,80 +614,48 @@ fun MyVoiceSection(
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .background(SignalAmber.copy(alpha = 0.12f))
-                                        .border(1.dp, SignalAmber.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                        .padding(12.dp)
+                                        .border(1.dp, SignalAmber.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                        .padding(10.dp)
                                         .testTag("my_voice_quality_warnings"),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(16.dp))
-                                        Text(
-                                            text = "Recording quality warning",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = SignalAmber,
-                                        )
+                                        Text("Recording quality warning", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = SignalAmber)
                                     }
                                     take.quality.warnings.forEach { warning ->
-                                        Text(
-                                            text = "• $warning",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = StarlightWhite,
-                                        )
+                                        Text("• $warning", style = MaterialTheme.typography.bodySmall, color = StarlightWhite)
                                     }
                                 }
                             } else {
                                 Text(
-                                    text = String.format(
-                                        Locale.US,
-                                        "Quality looks good (%.1fs · %d kHz mono).",
-                                        take.quality.durationSeconds,
-                                        take.sampleRate / 1000,
-                                    ),
+                                    text = String.format(Locale.US, "Quality looks good (%.1fs · %d kHz mono).", take.quality.durationSeconds, take.sampleRate / 1000),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SignalEmerald,
                                 )
                             }
 
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 NeonGlassOutlinedButton(
                                     onClick = {
-                                        if (isPlayingClip) {
-                                            clipPlayer.stop()
-                                        } else {
+                                        if (isPlayingClip) clipPlayer.stop()
+                                        else {
                                             previewSpeaker.interrupt()
                                             clipPlayer.playWav(scope, take.wavBytes)
                                         }
                                     },
                                     accent = NeonBlue,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("my_voice_play_draft_button"),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("my_voice_play_draft_button"),
                                 ) {
-                                    Icon(
-                                        imageVector = if (isPlayingClip) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                        tint = HorizonCyan,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                    Icon(if (isPlayingClip) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, contentDescription = null, tint = HorizonCyan, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(if (isPlayingClip) "Stop" else "Play", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
                                 }
                                 NeonGlassOutlinedButton(
-                                    onClick = { onRecordPressed() },
+                                    onClick = { onRecordPressed(-1) },
                                     accent = SignalAmber,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("my_voice_rerecord_button"),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("my_voice_rerecord_button"),
                                 ) {
                                     Icon(Icons.Rounded.Refresh, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -609,6 +669,7 @@ fun MyVoiceSection(
                                             wavBytes = take.wavBytes,
                                             durationSeconds = take.quality.durationSeconds,
                                             sampleRate = take.sampleRate,
+                                            referenceText = MyVoiceCatalog.RECORDING_PROMPT_SENTENCE,
                                         )
                                         if (saved) {
                                             MyVoiceCrypto.zeroOut(take.wavBytes)
@@ -622,10 +683,7 @@ fun MyVoiceSection(
                                         }
                                     },
                                     accent = SignalEmerald,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("my_voice_save_button"),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("my_voice_save_button"),
                                 ) {
                                     Icon(Icons.Rounded.Check, contentDescription = null, tint = SignalEmerald, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -636,46 +694,170 @@ fun MyVoiceSection(
                     }
                 }
 
-                // ── Saved Recording Actions & Test My Voice ──
+                // ── "Improve my voice" (5 short samples, play preview from each, choose the best; never called "training") ──
+                NeonGlassOutlinedButton(
+                    onClick = { showImproveSamples = !showImproveSamples },
+                    accent = AuroraIndigo,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("my_voice_improve_toggle"),
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = HorizonCyan, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Improve my voice ($recordedSamplesCount/5 samples)",
+                        color = StarlightWhite,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = if (showImproveSamples) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = StarlightMuted,
+                    )
+                }
+
+                AnimatedVisibility(visible = showImproveSamples) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(DeepSpace.copy(alpha = 0.72f))
+                            .border(1.dp, AuroraIndigo.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                    ) {
+                        Text(
+                            text = "Record up to 5 short samples, preview each take, and pick the clearest one as your active voice.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StarlightMuted,
+                        )
+                        metadata.improveSamples.forEach { sample ->
+                            val isRecordingThis = isRecording && recordingImproveIndex == sample.index
+                            val isActiveSample = metadata.hasSavedRecording && metadata.referenceText == sample.promptSentence
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(DeepSpace.copy(alpha = 0.85f))
+                                    .border(
+                                        1.dp,
+                                        if (isActiveSample) SignalEmerald.copy(alpha = 0.7f) else BorderSubtle.copy(alpha = 0.35f),
+                                        RoundedCornerShape(10.dp),
+                                    )
+                                    .padding(10.dp)
+                                    .testTag("improve_sample_card_${sample.index}"),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = "Sample ${sample.index + 1}" + if (sample.hasRecording) String.format(Locale.US, " · %.1fs", sample.durationSeconds) else "",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isActiveSample) SignalEmerald else HorizonCyan,
+                                    )
+                                    if (isActiveSample) {
+                                        NeonGlowBadge(text = "Best Selected", accent = SignalEmerald)
+                                    }
+                                }
+                                Text(
+                                    text = "“${sample.promptSentence}”",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StarlightWhite.copy(alpha = 0.9f),
+                                )
+                                if (isRecordingThis) {
+                                    LinearProgressIndicator(
+                                        progress = { micLevel.coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                        color = SignalEmerald,
+                                        trackColor = BorderSubtle.copy(alpha = 0.3f),
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    NeonGlassOutlinedButton(
+                                        onClick = {
+                                            if (isRecordingThis) recorder.stop()
+                                            else onRecordPressed(sample.index)
+                                        },
+                                        enabled = consentChecked && (!isRecording || isRecordingThis),
+                                        accent = if (isRecordingThis) SignalCrimson else HorizonCyan,
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("improve_sample_record_${sample.index}"),
+                                    ) {
+                                        Text(
+                                            text = if (isRecordingThis) "Stop" else if (sample.hasRecording) "Redo" else "Record",
+                                            color = StarlightWhite,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    if (sample.hasRecording) {
+                                        NeonGlassOutlinedButton(
+                                            onClick = {
+                                                if (isPlayingClip) clipPlayer.stop()
+                                                else {
+                                                    val wav = MyVoiceCatalog.loadDecryptedImproveSample(context, sample.index)
+                                                    if (wav != null) {
+                                                        previewSpeaker.interrupt()
+                                                        clipPlayer.playWav(scope, wav)
+                                                    } else {
+                                                        errorMessage = "Couldn't read sample ${sample.index + 1}."
+                                                    }
+                                                }
+                                            },
+                                            accent = NeonBlue,
+                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("improve_sample_play_${sample.index}"),
+                                        ) {
+                                            Text(if (isPlayingClip) "Stop" else "Preview", color = StarlightWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        NeonGlassOutlinedButton(
+                                            onClick = {
+                                                if (MyVoiceCatalog.selectBestImproveSample(context, sample.index)) {
+                                                    previewSpeaker.invalidateMyVoice()
+                                                    statusMessage = "Sample ${sample.index + 1} chosen as best reference."
+                                                    onRefreshState()
+                                                } else {
+                                                    errorMessage = "Couldn't activate sample ${sample.index + 1}."
+                                                }
+                                            },
+                                            accent = SignalEmerald,
+                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("improve_sample_choose_${sample.index}"),
+                                        ) {
+                                            Text(if (isActiveSample) "Active" else "Use Best", color = if (isActiveSample) SignalEmerald else StarlightWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── Saved Recording Actions & Test / Compare My Voice ──
                 if (metadata.hasSavedRecording) {
                     NeonGlassDivider()
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = String.format(
-                                Locale.US,
-                                "Saved sample · %.1fs · %d kHz · Encrypted",
-                                metadata.durationSeconds,
-                                metadata.sampleRate / 1000,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SignalEmerald,
-                        )
-                    }
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "Saved sample · %.1fs · %d kHz · Encrypted · %s",
+                            metadata.durationSeconds,
+                            metadata.sampleRate / 1000,
+                            metadata.preferredCloner.label,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SignalEmerald,
+                    )
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         NeonGlassOutlinedButton(
                             onClick = {
                                 if (VoiceOutputStore.selectMyVoice(context)) {
                                     statusMessage = "My Voice is now active for English speech."
                                     onRefreshState()
                                 } else {
-                                    errorMessage = "Install Pocket TTS and accept consent to use My Voice."
+                                    errorMessage = "Install Pocket TTS or ZipVoice and accept consent to use My Voice."
                                 }
                             },
                             accent = if (isActiveSpeaker) SignalEmerald else HorizonCyan,
                             enabled = canUseMyVoice,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("my_voice_use_button"),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("my_voice_use_button"),
                         ) {
                             if (isActiveSpeaker) {
                                 Icon(Icons.Rounded.Check, contentDescription = null, tint = SignalEmerald, modifier = Modifier.size(16.dp))
@@ -703,29 +885,20 @@ fun MyVoiceSection(
                                 }
                             },
                             accent = NeonBlue,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("my_voice_play_saved_button"),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("my_voice_play_saved_button"),
                         ) {
-                            Icon(
-                                imageVector = if (isPlayingClip) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = HorizonCyan,
-                                modifier = Modifier.size(16.dp),
-                            )
+                            Icon(if (isPlayingClip) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, contentDescription = null, tint = HorizonCyan, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(if (isPlayingClip) "Stop" else "Play", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
                         }
                     }
 
-                    // Test My Voice typed sentence
                     OutlinedTextField(
                         value = testSentence,
                         onValueChange = { testSentence = it },
                         label = { Text("Sentence to speak") },
                         singleLine = false,
-                        maxLines = 3,
+                        maxLines = 2,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = HorizonCyan,
                             unfocusedBorderColor = BorderSubtle.copy(alpha = 0.6f),
@@ -735,9 +908,7 @@ fun MyVoiceSection(
                             unfocusedLabelColor = StarlightMuted,
                             cursorColor = HorizonCyan,
                         ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("my_voice_test_input"),
+                        modifier = Modifier.fillMaxWidth().testTag("my_voice_test_input"),
                     )
 
                     if (testHasDevanagari) {
@@ -748,8 +919,9 @@ fun MyVoiceSection(
                         )
                     }
 
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         NeonGlassOutlinedButton(
@@ -763,24 +935,52 @@ fun MyVoiceSection(
                                 )
                             },
                             accent = SignalEmerald,
-                            enabled = pocketInstalled && testSentence.isNotBlank(),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("my_voice_test_button"),
+                            enabled = anyClonerInstalled && testSentence.isNotBlank(),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("my_voice_test_button"),
                         ) {
                             Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = SignalEmerald, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.my_voice_test_button), color = StarlightWhite, fontWeight = FontWeight.SemiBold)
                         }
 
+                        if (zipVoiceSupported && pocketInstalled && zipVoiceInstalled) {
+                            NeonGlassOutlinedButton(
+                                onClick = {
+                                    errorMessage = null
+                                    clipPlayer.stop()
+                                    previewSpeaker.compareMyVoiceEngines(
+                                        text = testSentence,
+                                        speed = speechRate,
+                                        onStage = { stage -> compareStage = stage },
+                                        onError = { msg -> errorMessage = msg },
+                                    )
+                                },
+                                accent = AuroraIndigo,
+                                enabled = testSentence.isNotBlank() && !testHasDevanagari,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("my_voice_compare_button"),
+                            ) {
+                                Icon(Icons.Rounded.CompareArrows, contentDescription = null, tint = HorizonCyan, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = when (compareStage) {
+                                        MyVoiceClonerEngine.POCKET -> "Playing Pocket…"
+                                        MyVoiceClonerEngine.ZIPVOICE -> "Playing ZipVoice…"
+                                        null -> "Compare"
+                                    },
+                                    color = StarlightWhite,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+
                         if (isSpeakingTts) {
                             NeonGlassOutlinedButton(
-                                onClick = { previewSpeaker.interrupt() },
+                                onClick = {
+                                    compareStage = null
+                                    previewSpeaker.interrupt()
+                                },
                                 accent = SignalCrimson,
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("my_voice_stop_tts_button"),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("my_voice_stop_tts_button"),
                             ) {
                                 Icon(Icons.Rounded.Stop, contentDescription = null, tint = SignalCrimson, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -790,7 +990,6 @@ fun MyVoiceSection(
                     }
                 }
 
-                // Feedback messages
                 statusMessage?.let { msg ->
                     Text(text = msg, style = MaterialTheme.typography.bodySmall, color = SignalEmerald)
                 }
@@ -798,18 +997,14 @@ fun MyVoiceSection(
                     Text(text = msg, style = MaterialTheme.typography.bodySmall, color = SignalAmber)
                 }
 
-                // Delete my voice button (always visible if any recording, draft, consent, or model exists)
-                if (metadata.hasSavedRecording || draftTake != null || pocketInstalled) {
+                if (metadata.hasSavedRecording || recordedSamplesCount > 0 || draftTake != null || anyClonerInstalled) {
                     NeonGlassOutlinedButton(
                         onClick = {
                             alsoDeleteModelOnConfirm = false
                             showDeleteDialog = true
                         },
                         accent = SignalCrimson,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("my_voice_delete_button"),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("my_voice_delete_button"),
                     ) {
                         Icon(Icons.Rounded.Delete, contentDescription = null, tint = SignalCrimson, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -824,17 +1019,15 @@ fun MyVoiceSection(
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             containerColor = DeepSpace,
-            title = {
-                Text("Delete my voice?", color = StarlightWhite, fontWeight = FontWeight.Bold)
-            },
+            title = { Text("Delete my voice?", color = StarlightWhite, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "This permanently removes your encrypted voice recording, consent preference, and all temporary files from this device.",
+                        text = "This permanently removes your encrypted voice recording, all 5 improve samples, consent preference, and all temporary files from this device.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = StarlightMuted,
                     )
-                    if (pocketInstalled) {
+                    if (anyClonerInstalled) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -845,13 +1038,10 @@ fun MyVoiceSection(
                             Checkbox(
                                 checked = alsoDeleteModelOnConfirm,
                                 onCheckedChange = { alsoDeleteModelOnConfirm = it },
-                                colors = CheckboxDefaults.colors(
-                                    checkedColor = SignalCrimson,
-                                    uncheckedColor = StarlightMuted,
-                                ),
+                                colors = CheckboxDefaults.colors(checkedColor = SignalCrimson, uncheckedColor = StarlightMuted),
                             )
                             Text(
-                                text = "Also remove Pocket TTS model (${MyVoiceCatalog.POCKET_TTS_APPROX_SIZE_LABEL})",
+                                text = "Also remove downloaded cloning models (Pocket TTS / ZipVoice)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = StarlightWhite,
                             )
@@ -871,34 +1061,20 @@ fun MyVoiceSection(
                         draftTake = null
                         MyVoiceCatalog.deleteMyVoiceData(context, alsoDeleteModel = alsoDeleteModelOnConfirm)
                         consentChecked = false
-                        statusMessage = if (alsoDeleteModelOnConfirm) {
-                            "Voice recording, temporary files, and Pocket TTS model deleted."
-                        } else {
-                            "Voice recording and all temporary files deleted."
-                        }
+                        statusMessage = "Voice recording, samples, and temporary files deleted."
                         errorMessage = null
                         onRefreshState()
                     },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("my_voice_delete_confirm_button"),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("my_voice_delete_confirm_button"),
                 ) {
                     Text("Delete", color = SignalCrimson, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = { showDeleteDialog = false },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
+                TextButton(onClick = { showDeleteDialog = false }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Cancel", color = StarlightMuted)
                 }
             },
         )
     }
-}
-
-private fun formatBytesMb(bytes: Long): String {
-    val mb = bytes.toDouble() / (1024.0 * 1024.0)
-    return String.format(Locale.US, "%.1f MB", mb)
 }

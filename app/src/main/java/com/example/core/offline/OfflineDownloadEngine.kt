@@ -263,7 +263,7 @@ class OfflineAssetDownloadWorker(
         }
         val freeBytes = runCatching { StatFs(root.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
         if (!OfflineModelCatalog.hasEnoughSpaceFor(freeBytes, totalRemaining)) {
-            return failure(visionId, OfflineDownloadKind.VISION.wire, "Not enough free storage for SmolVLM Vision (+150 MB headroom).")
+            return failure(visionId, OfflineDownloadKind.VISION.wire, "Not enough free storage for SmolVLM Vision (+1 GB headroom).")
         }
 
         return try {

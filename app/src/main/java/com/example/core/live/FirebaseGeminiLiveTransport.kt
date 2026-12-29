@@ -515,10 +515,14 @@ class FirebaseGeminiLiveTransport(
                 ),
                 "draw_shape" to FunctionDeclaration(
                     name = "draw_shape",
-                    description = "Draw a line, arrow, circle, oval, rectangle, square, triangle, star, polygon, or freehand polyline either as a real touch stroke inside a drawing/canvas/paint/notes app (mode='touch_gesture') or as a floating visual annotation over any screen (mode='overlay'). Supports screen pixel coordinates or normalized 0..1000 coordinates.",
+                    description = "Draw a line, arrow, circle, oval, rectangle, square, triangle, star, house, heart, cloud, sun, tree, checkmark, cross, smiley, diamond, hexagon, polygon, or freehand polyline either as a real touch stroke inside a drawing/canvas/paint/notes app (mode='touch_gesture') or as a floating visual annotation over any screen (mode='overlay'). Supports screen pixel coordinates or normalized 0..1000 coordinates.",
                     parameters = mapOf(
                         "shape" to Schema.enumeration(
-                            values = listOf("line", "arrow", "circle", "oval", "rectangle", "square", "triangle", "star", "polyline", "polygon"),
+                            values = listOf(
+                                "line", "arrow", "circle", "oval", "rectangle", "square", "triangle", "star",
+                                "house", "heart", "cloud", "sun", "tree", "checkmark", "cross", "smiley",
+                                "diamond", "hexagon", "polyline", "polygon",
+                            ),
                             description = "Shape or stroke type to draw",
                         ),
                         "mode" to Schema.enumeration(
@@ -749,6 +753,18 @@ class FirebaseGeminiLiveTransport(
                         "question" to Schema.string(description = "Short, friendly spoken question asking for the visible missing textboxes"),
                     ),
                     optionalParameters = listOf("title", "completed_fields"),
+                ),
+                "control_stardive_app" to FunctionDeclaration(
+                    name = "control_stardive_app",
+                    description = "Control Stardive's own features: switch Online/Offline engine, switch Act/Hint mode, change speech voice, toggle skip-countdowns, switch Stardive's launcher app logo, or open a Stardive screen (live_call_translate, hint_tour, settings, permissions, offline_models, offline_speech).",
+                    parameters = mapOf(
+                        "action" to Schema.enumeration(
+                            values = listOf("switch_logo", "set_interaction_mode", "set_engine_mode", "set_skip_countdowns", "set_voice", "open_screen"),
+                            description = "Which Stardive setting or screen action to run",
+                        ),
+                        "value" to Schema.string(description = "Value for the action, e.g. solar/emerald/crimson/default, act/hint, online/offline, true/false, voice name, or screen key"),
+                    ),
+                    optionalParameters = listOf("value"),
                 ),
             )
             return if (allowedNames.isEmpty()) {

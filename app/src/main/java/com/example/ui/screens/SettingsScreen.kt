@@ -33,14 +33,17 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Public
@@ -74,6 +77,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.actionmodels.VoiceChoice
+import com.example.core.appcontrol.AppLogoVariant
+import com.example.core.appcontrol.StardiveAppController
 import com.example.core.live.GeminiModelCatalog
 import com.example.core.live.GeminiModelCategory
 import com.example.core.live.LiveAuthMode
@@ -136,6 +141,9 @@ fun SettingsScreen(
     onSetAssistantFeatureModelOverride: (AssistantFeature, String?) -> Unit = { _, _ -> },
     onOpenOfflineMode: (OfflineModeTab) -> Unit = {},
     onOpenPermissions: () -> Unit = {},
+    onOpenLiveCallTranslate: () -> Unit = {},
+    onOpenHintTour: () -> Unit = {},
+    onSwitchAppLogo: (AppLogoVariant) -> Unit = {},
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showingWarning by remember { mutableStateOf(false) }
@@ -910,6 +918,113 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
+                item(key = "guides_tools_section", contentType = "guides_tools") {
+                    SectionBlock(
+                        title = "TOOLS & WALKTHROUGH",
+                        accent = HorizonCyan,
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    ) {
+                        NeonGlassCard(
+                            cornerRadius = 20.dp,
+                            accent = HorizonCyan,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column {
+                                SystemRow(
+                                    icon = Icons.Rounded.Call,
+                                    title = "Live Call Translate",
+                                    status = "Speakerphone",
+                                    ready = true,
+                                    onClick = onOpenLiveCallTranslate,
+                                    testTag = "settings_live_call_translate_row",
+                                )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
+                                SystemRow(
+                                    icon = Icons.Rounded.Explore,
+                                    title = "Hint Tour",
+                                    status = if (state.accessibilityConnected) "Guide" else "Setup",
+                                    ready = state.accessibilityConnected,
+                                    onClick = onOpenHintTour,
+                                    testTag = "settings_hint_tour_row",
+                                )
+                            }
+                        }
+                    }
+                }
+                item(key = "app_logo_section", contentType = "app_logo") {
+                    val activeLogo by StardiveAppController.currentLogo.collectAsState()
+                    SectionBlock(
+                        title = "APP ICON & APPEARANCE",
+                        accent = AuroraIndigo,
+                        footer = "Switch Stardive's home screen launcher icon anytime (or ask Stardive by voice).",
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    ) {
+                        NeonGlassCard(
+                            cornerRadius = 20.dp,
+                            accent = AuroraIndigo,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column {
+                                AppLogoVariant.entries.forEachIndexed { index, variant ->
+                                    if (index > 0) {
+                                        NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
+                                    }
+                                    val selected = activeLogo == variant
+                                    val swatchColor = when (variant) {
+                                        AppLogoVariant.DEFAULT -> HorizonCyan
+                                        AppLogoVariant.SOLAR -> StarGold
+                                        AppLogoVariant.EMERALD -> SignalEmerald
+                                        AppLogoVariant.CRIMSON -> SignalCrimson
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 58.dp)
+                                            .clickable { onSwitchAppLogo(variant) }
+                                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                                            .testTag("settings_logo_${variant.wire}"),
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(swatchColor.copy(alpha = 0.22f))
+                                                .border(1.dp, swatchColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Palette,
+                                                contentDescription = null,
+                                                tint = swatchColor,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = variant.label,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                color = StarlightWhite,
+                                            )
+                                            Text(
+                                                text = variant.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = StarlightMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        if (selected) {
+                                            NeonSelectedCheckmark(contentDescription = "${variant.label} active")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 item(key = "bottom_spacer") { Spacer(Modifier.height(10.dp)) }
             }

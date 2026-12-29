@@ -557,38 +557,50 @@ private class PointerHintCanvasView(context: Context) : View(context) {
         // 2b. Draw custom overlay shapes/lines
         if (drawingShapes.isNotEmpty()) {
             for (shape in drawingShapes) {
-                if (shape.points.size < 2) continue
+                val strokesToDraw = shape.allStrokes().filter { it.size >= 2 }
+                if (strokesToDraw.isEmpty()) continue
                 val parsedColor = parseSafeColor(shape.colorHex)
                 val sw = dp(shape.strokeWidthDp)
-                shapePath.reset()
-                val first = shape.points.first()
-                shapePath.moveTo(first.x + ox, first.y + oy)
-                for (i in 1 until shape.points.size) {
-                    val pt = shape.points[i]
-                    shapePath.lineTo(pt.x + ox, pt.y + oy)
-                }
+                val fillAllowed = shape.filled && shape.kind !in setOf(
+                    DrawShapeKind.LINE,
+                    DrawShapeKind.ARROW,
+                    DrawShapeKind.POLYLINE,
+                    DrawShapeKind.CHECKMARK,
+                    DrawShapeKind.CROSS,
+                )
 
-                if (shape.filled && shape.kind != DrawShapeKind.LINE && shape.kind != DrawShapeKind.ARROW && shape.kind != DrawShapeKind.POLYLINE) {
-                    shapeFillPaint.color = Color.argb(46, Color.red(parsedColor), Color.green(parsedColor), Color.blue(parsedColor))
-                    canvas.drawPath(shapePath, shapeFillPaint)
-                }
+                strokesToDraw.forEachIndexed { strokeIdx, stroke ->
+                    shapePath.reset()
+                    val first = stroke.first()
+                    shapePath.moveTo(first.x + ox, first.y + oy)
+                    for (i in 1 until stroke.size) {
+                        val pt = stroke[i]
+                        shapePath.lineTo(pt.x + ox, pt.y + oy)
+                    }
 
-                shapeHaloPaint.strokeWidth = sw + dp(3.5f)
-                canvas.drawPath(shapePath, shapeHaloPaint)
+                    if (fillAllowed && strokeIdx == 0) {
+                        shapeFillPaint.color = Color.argb(46, Color.red(parsedColor), Color.green(parsedColor), Color.blue(parsedColor))
+                        canvas.drawPath(shapePath, shapeFillPaint)
+                    }
 
-                shapeStrokePaint.color = parsedColor
-                shapeStrokePaint.strokeWidth = sw
-                canvas.drawPath(shapePath, shapeStrokePaint)
+                    shapeHaloPaint.strokeWidth = sw + dp(3.5f)
+                    canvas.drawPath(shapePath, shapeHaloPaint)
 
-                if (shape.kind == DrawShapeKind.ARROW && shape.points.size >= 2) {
-                    val p1 = shape.points[shape.points.size - 2]
-                    val p2 = shape.points.last()
-                    drawArrowHead(canvas, p1.x + ox, p1.y + oy, p2.x + ox, p2.y + oy, shapeHaloPaint)
-                    drawArrowHead(canvas, p1.x + ox, p1.y + oy, p2.x + ox, p2.y + oy, shapeStrokePaint)
+                    shapeStrokePaint.color = parsedColor
+                    shapeStrokePaint.strokeWidth = sw
+                    canvas.drawPath(shapePath, shapeStrokePaint)
+
+                    if (shape.kind == DrawShapeKind.ARROW && strokeIdx == 0 && stroke.size >= 2) {
+                        val p1 = stroke[stroke.size - 2]
+                        val p2 = stroke.last()
+                        drawArrowHead(canvas, p1.x + ox, p1.y + oy, p2.x + ox, p2.y + oy, shapeHaloPaint)
+                        drawArrowHead(canvas, p1.x + ox, p1.y + oy, p2.x + ox, p2.y + oy, shapeStrokePaint)
+                    }
                 }
 
                 if (shape.label.isNotBlank()) {
-                    val topPt = shape.points.minByOrNull { it.y } ?: first
+                    val allPts = strokesToDraw.flatten()
+                    val topPt = allPts.minByOrNull { it.y } ?: strokesToDraw.first().first()
                     val lbl = shape.label.take(36)
                     val tw = labelTextPaint.measureText(lbl)
                     val pillW = tw + dp(20f)

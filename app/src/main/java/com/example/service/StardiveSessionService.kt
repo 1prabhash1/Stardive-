@@ -56,6 +56,7 @@ class StardiveSessionService : Service() {
     private var aiFeedbackGoodBtn: TextView? = null
     private var aiFeedbackNextBtn: TextView? = null
     private var activeStrokeBg: GradientDrawable? = null
+    private var pillLayoutParams: WindowManager.LayoutParams? = null
     private var actChip: TextView? = null
     private var hintChip: TextView? = null
     private var pointerOverlay: FloatingPointerOverlay? = null
@@ -652,6 +653,7 @@ class StardiveSessionService : Service() {
 
             wm.addView(root, params)
             pillView = root
+            pillLayoutParams = params
             pillLabel = title
             pillDetail = sub
             confirmRow = confirmContainer
@@ -712,18 +714,53 @@ class StardiveSessionService : Service() {
     ) {
         val density = resources.displayMetrics.density
         val isProtected = isScreenProtected
+        val offlineHybridReady = isProtected &&
+            com.example.core.offline.LocalProtectedScreenFallback.hasReadyOfflineModel(this)
+
+        pillView?.let { view ->
+            pillLayoutParams?.let { lp ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val wantGlassBlur = isProtected && !offlineHybridReady
+                    val hadBlur = (lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0
+                    if (wantGlassBlur != hadBlur) {
+                        if (wantGlassBlur) {
+                            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                            lp.blurBehindRadius = (18 * density).toInt().coerceAtLeast(12)
+                        } else {
+                            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                            lp.blurBehindRadius = 0
+                        }
+                        runCatching { windowManager?.updateViewLayout(view, lp) }
+                    }
+                }
+            }
+        }
+
         val strokeColor = when {
+            offlineHybridReady -> "#E010B981"
             isProtected -> "#E038BDF8"
             needsApproval -> "#CCF59E0B"
             phase == AgentPhase.ERROR -> "#CCF43F5E"
             phase == AgentPhase.ACTING -> "#9934D399"
             else -> "#6638BDF8"
         }
-        activeStrokeBg?.setStroke((density * if (isProtected || needsApproval) 1.5f else 1f).toInt().coerceAtLeast(1), Color.parseColor(strokeColor))
-        activeStrokeBg?.setColor(Color.parseColor(if (isProtected) "#D01E293B" else "#F20B1220"))
+        activeStrokeBg?.setStroke(
+            (density * if (isProtected || needsApproval) 1.5f else 1f).toInt().coerceAtLeast(1),
+            Color.parseColor(strokeColor),
+        )
+        activeStrokeBg?.setColor(
+            Color.parseColor(
+                when {
+                    offlineHybridReady -> "#E60B1E1A"
+                    isProtected -> "#991E293B" // Translucent frosted glass sheen
+                    else -> "#F20B1220"
+                },
+            ),
+        )
 
         val color = when {
-            isProtected -> "#38BDF8"
+            offlineHybridReady -> "#34D399"
+            isProtected -> "#7DD3FC"
             phase == AgentPhase.LISTENING -> "#38BDF8"
             phase == AgentPhase.THINKING -> "#818CF8"
             phase == AgentPhase.ACTING -> "#34D399"
@@ -733,21 +770,19 @@ class StardiveSessionService : Service() {
             else -> "#38BDF8"
         }
         pillLabel?.apply {
-            text = if (isProtected) {
-                "Stardive · Protected (Can't view)"
-            } else if (countdown != null) {
-                "$label · ${countdown}s"
-            } else {
-                label
+            text = when {
+                offlineHybridReady -> "Stardive · Offline AI Shield"
+                isProtected -> "Stardive · Glassy Shield (Hidden)"
+                countdown != null -> "$label · ${countdown}s"
+                else -> label
             }
             setTextColor(Color.parseColor(color))
         }
-        pillDetail?.text = if (isProtected) {
-            protectedReason.ifBlank { "Secure screen — content hidden from AI" }.take(38)
-        } else if (needsApproval) {
-            "Human approval required"
-        } else {
-            detail.ifEmpty { "Drag to move · Stop to end" }.take(34)
+        pillDetail?.text = when {
+            offlineHybridReady -> "Protected screen checked strictly offline"
+            isProtected -> protectedReason.ifBlank { "No offline model — screen hidden from cloud" }.take(40)
+            needsApproval -> "Human approval required"
+            else -> detail.ifEmpty { "Drag to move · Stop to end" }.take(34)
         }
         confirmRow?.visibility = if (needsApproval && !isProtected) View.VISIBLE else View.GONE
         if (needsApproval && !isProtected) {
@@ -830,6 +865,7 @@ class StardiveSessionService : Service() {
         protectedReason = ""
         pillView?.let { v -> runCatching { windowManager?.removeView(v) } }
         pillView = null
+        pillLayoutParams = null
         pillLabel = null
         pillDetail = null
         confirmRow = null

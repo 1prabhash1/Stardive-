@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -40,7 +41,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.NearMe
@@ -145,6 +148,8 @@ fun HomeScreen(
     onSelectExternalAi: (String) -> Unit = {},
     onOpenCustomProvider: () -> Unit = {},
     onOpenOfflineSpeech: () -> Unit = {},
+    onOpenLiveCallTranslate: () -> Unit = {},
+    onOpenHintTour: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val offlineSettings by com.example.core.offline.OfflineModeStore.state.collectAsState()
@@ -584,6 +589,80 @@ fun HomeScreen(
                                         modifier = Modifier.testTag("offline_quick_${cmd.lowercase().replace(' ', '_')}"),
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "home_feature_shortcuts") {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Surface(
+                            onClick = onOpenLiveCallTranslate,
+                            shape = RoundedCornerShape(16.dp),
+                            color = DeepSpace.copy(alpha = 0.78f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                AuroraIndigo.copy(alpha = 0.55f),
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("home_live_call_translate_btn"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Call,
+                                    contentDescription = null,
+                                    tint = HorizonCyan,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Call Translate",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = StarlightWhite,
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = onOpenHintTour,
+                            shape = RoundedCornerShape(16.dp),
+                            color = DeepSpace.copy(alpha = 0.78f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                HorizonCyan.copy(alpha = 0.50f),
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("home_hint_tour_btn"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Explore,
+                                    contentDescription = null,
+                                    tint = SignalEmerald,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Hint Tour",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = StarlightWhite,
+                                )
                             }
                         }
                     }

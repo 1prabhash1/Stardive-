@@ -140,6 +140,7 @@ sealed interface Action {
     data class DrawPath(
         val points: List<Pair<Double, Double>>,
         val durationMs: Long = 700L,
+        val strokes: List<List<Pair<Double, Double>>> = emptyList(),
     ) : Action
     data object Home : Action
     data object Back : Action

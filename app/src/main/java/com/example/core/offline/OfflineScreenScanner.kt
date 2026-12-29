@@ -93,10 +93,17 @@ class OfflineScreenScanner(
 ) {
     private val appContext = context.applicationContext
 
-    suspend fun scan(): OfflineScanResult {
+    suspend fun scan(allowOnDeviceProtectedInspection: Boolean = false): OfflineScanResult {
         // Tier 1: AccessibilityService element tree
-        val obs = runCatching { phone.observe(includeImage = false) }.getOrNull()
-        val privacyBlocked = obs?.privacyBlockedReason != null
+        val initialObs = runCatching { phone.observe(includeImage = false) }.getOrNull()
+        val initialBlocked = initialObs?.privacyBlockedReason != null
+
+        val obs = if (initialBlocked && allowOnDeviceProtectedInspection) {
+            runCatching { phone.observeApprovedSensitive(includeImage = false) }.getOrNull() ?: initialObs
+        } else {
+            initialObs
+        }
+        val privacyBlocked = (obs?.privacyBlockedReason != null) && !allowOnDeviceProtectedInspection
         val treeElements = if (obs != null && !privacyBlocked) {
             numberAccessibilityElements(obs.elements)
         } else {
@@ -144,7 +151,13 @@ class OfflineScreenScanner(
         var imageBytes: ByteArray? = null
         var tempFile: File? = null
         return try {
-            val shotObs = runCatching { phone.observe(includeImage = true) }.getOrNull()
+            val shotObs = runCatching {
+                if (initialBlocked && allowOnDeviceProtectedInspection) {
+                    phone.observeApprovedSensitive(includeImage = true)
+                } else {
+                    phone.observe(includeImage = true)
+                }
+            }.getOrNull()
             imageBytes = shotObs?.jpegBytes
             if (imageBytes == null || imageBytes.isEmpty()) {
                 return OfflineScanResult(

@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.speech.SherpaVoiceCatalog
 import com.example.speech.SherpaVoiceSpec
 import com.example.speech.VoiceDownloadState
 import com.example.speech.VoiceDownloadStatus
@@ -72,7 +73,7 @@ internal fun OfflineSpeechSettingsCard(
     onUseAndroidDefault: () -> Unit,
 ) {
     NeonGlassCard(
-        cornerRadius = 20.dp,
+        cornerRadius = 14.dp,
         accent = AuroraIndigo,
         secondaryAccent = NeonBlue,
         modifier = Modifier.fillMaxWidth(),
@@ -82,21 +83,24 @@ internal fun OfflineSpeechSettingsCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 62.dp)
+                    .heightIn(min = 52.dp)
                     .clickable { onSetSpeakStatic(!voiceSettings.speakRepliesInStaticModes) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
                     .testTag("voice_speak_static_row"),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Speak replies aloud",
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
                         color = StarlightWhite,
                     )
                     Text(
-                        text = "Use active offline voice in Offline, OpenRouter & Custom AI mode",
+                        text = "Use active offline voice in Offline, OpenRouter & Custom AI",
                         style = MaterialTheme.typography.bodySmall,
                         color = StarlightMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Spacer(Modifier.width(8.dp))
@@ -108,22 +112,22 @@ internal fun OfflineSpeechSettingsCard(
                 )
             }
 
-            NeonGlassDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            NeonGlassDivider(modifier = Modifier.padding(horizontal = 12.dp))
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Text(
                     text = "SPEECH SPEED",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.1.sp,
+                    letterSpacing = 1.0.sp,
                     color = AuroraIndigo,
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     VoiceOutputSettings.SPEECH_RATES.forEach { (rate, label) ->
@@ -133,7 +137,7 @@ internal fun OfflineSpeechSettingsCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     if (selected) AuroraIndigo.copy(alpha = 0.22f)
                                     else DeepSpace.copy(alpha = 0.72f),
@@ -141,7 +145,7 @@ internal fun OfflineSpeechSettingsCard(
                                 .border(
                                     1.dp,
                                     if (selected) AuroraIndigo else BorderSubtle.copy(alpha = 0.45f),
-                                    RoundedCornerShape(12.dp),
+                                    RoundedCornerShape(10.dp),
                                 )
                                 .clickable { onSetSpeechRate(rate) }
                                 .testTag("voice_rate_$label"),
@@ -157,11 +161,11 @@ internal fun OfflineSpeechSettingsCard(
                 }
             }
 
-            NeonGlassDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            NeonGlassDivider(modifier = Modifier.padding(horizontal = 12.dp))
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(12.dp),
             ) {
                 Column {
                     Text(
@@ -169,12 +173,12 @@ internal fun OfflineSpeechSettingsCard(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.1.sp,
+                        letterSpacing = 1.0.sp,
                         color = HorizonCyan,
                     )
                     Text(
                         text = when {
-                            isMyVoiceActive -> "My Voice (Pocket TTS)"
+                            isMyVoiceActive -> "My Voice (On-Device Clone)"
                             activeOfflineSpec != null -> activeOfflineSpec.displayName
                             else -> "Android Default TextToSpeech"
                         },
@@ -184,12 +188,12 @@ internal fun OfflineSpeechSettingsCard(
                     )
                     Text(
                         text = when {
-                            isMyVoiceActive -> "Cloned voice on-device · English only (Hindi uses Piper)"
+                            isMyVoiceActive -> "Cloned voice · English only (Hindi uses Piper)"
                             activeOfflineSpec != null && activeOfflineSpec.isHindi ->
-                                "Hindi (Devanagari) · AI replies in हिन्दी (${activeOfflineSpec.id})"
+                                "Hindi (Devanagari) · ${activeOfflineSpec.id}"
                             activeOfflineSpec != null ->
-                                "Speaking in-app with Sherpa-ONNX (${activeOfflineSpec.id})"
-                            else -> "Fallback when no offline voice is selected or installed"
+                                "Sherpa-ONNX offline · ${activeOfflineSpec.id}"
+                            else -> "Fallback when no offline voice is selected"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = StarlightMuted,
@@ -242,6 +246,7 @@ internal fun OfflineSpeechSettingsCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SherpaVoiceCard(
     spec: SherpaVoiceSpec,
@@ -265,7 +270,7 @@ internal fun SherpaVoiceCard(
         )
 
     NeonGlassCard(
-        cornerRadius = 18.dp,
+        cornerRadius = 14.dp,
         accent = when {
             isSelected -> SignalEmerald
             isInstalled -> HorizonCyan
@@ -279,21 +284,21 @@ internal fun SherpaVoiceCard(
             .testTag("offline_voice_card_${spec.id}"),
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(12.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(
                             (if (isSelected) SignalEmerald else HorizonCyan).copy(alpha = 0.16f),
                         ),
@@ -302,102 +307,81 @@ internal fun SherpaVoiceCard(
                         imageVector = Icons.Rounded.RecordVoiceOver,
                         contentDescription = null,
                         tint = if (isSelected) SignalEmerald else HorizonCyan,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = spec.displayName,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                         color = StarlightWhite,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${spec.id} · ${spec.languageLabel}",
+                        text = "${spec.languageLabel} · ${spec.approxSizeLabel} · ${spec.qualityLabel}",
                         style = MaterialTheme.typography.bodySmall,
                         color = StarlightMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        NeonGlowBadge(text = spec.accentTag, accent = HorizonCyan)
-                        NeonGlowBadge(text = spec.qualityLabel, accent = AuroraIndigo)
-                        NeonGlowBadge(text = spec.approxSizeLabel, accent = NeonBlue)
-                        if (isSelected) {
-                            NeonGlowBadge(text = "Active", accent = SignalEmerald)
-                        } else if (isInstalled) {
-                            NeonGlowBadge(text = "Installed", accent = SignalEmerald)
-                        }
-                    }
                 }
 
                 if (isSelected) {
                     NeonSelectedCheckmark(contentDescription = "Active voice")
+                } else if (isInstalled) {
+                    NeonGlowBadge(text = "Installed", accent = SignalEmerald)
+                } else {
+                    NeonGlowBadge(text = spec.accentTag, accent = HorizonCyan)
                 }
             }
 
             when {
                 isInProgress && downloadState != null -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (downloadState.status == VoiceDownloadStatus.QUEUED) {
-                            LinearProgressIndicator(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp)),
-                                color = HorizonCyan,
-                                trackColor = DeepSpace.copy(alpha = 0.8f),
-                            )
-                            Text(
-                                text = "Waiting for network to start download…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = HorizonCyan,
-                            )
-                        } else {
-                            LinearProgressIndicator(
-                                progress = { (downloadState.progressPercent.coerceIn(0, 100)) / 100f },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp)),
-                                color = HorizonCyan,
-                                trackColor = DeepSpace.copy(alpha = 0.8f),
-                            )
-                            val detailText = if (downloadState.status == VoiceDownloadStatus.EXTRACTING) {
-                                "Extracting voice files… ${downloadState.progressPercent}%"
-                            } else if (downloadState.totalBytes > 0L) {
-                                "Downloading… ${downloadState.progressPercent}% (${formatOfflineBytesMb(downloadState.bytesRead)} / ${formatOfflineBytesMb(downloadState.totalBytes)})"
-                            } else {
-                                "Downloading… ${downloadState.progressPercent}%"
-                            }
-                            Text(
-                                text = detailText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = HorizonCyan,
-                            )
-                        }
-                        NeonGlassOutlinedButton(
-                            onClick = onCancel,
-                            accent = SignalCrimson,
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LinearProgressIndicator(
+                            progress = { (downloadState.progressPercent.coerceIn(0, 100)) / 100f },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("offline_voice_cancel_${spec.id}"),
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = HorizonCyan,
+                            trackColor = DeepSpace.copy(alpha = 0.8f),
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Icon(Icons.Rounded.Close, contentDescription = null, tint = SignalCrimson, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Cancel", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = if (downloadState.status == VoiceDownloadStatus.EXTRACTING) {
+                                    "Extracting… ${downloadState.progressPercent}%"
+                                } else {
+                                    "Downloading… ${downloadState.progressPercent}%"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HorizonCyan,
+                            )
+                            NeonGlassOutlinedButton(
+                                onClick = onCancel,
+                                accent = SignalCrimson,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("offline_voice_cancel_${spec.id}"),
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, tint = SignalCrimson, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Cancel", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
 
                 isInstalled -> {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         NeonGlassOutlinedButton(
@@ -409,10 +393,10 @@ internal fun SherpaVoiceCard(
                                 .testTag("offline_voice_use_${spec.id}"),
                         ) {
                             if (isSelected) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = SignalEmerald, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = SignalEmerald, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
                             }
-                            Text("Use", color = StarlightWhite, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold)
+                            Text(if (isSelected) "Active" else "Use", color = StarlightWhite, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold)
                         }
                         NeonGlassOutlinedButton(
                             onClick = onTest,
@@ -422,7 +406,7 @@ internal fun SherpaVoiceCard(
                                 .heightIn(min = 48.dp)
                                 .testTag("offline_voice_test_${spec.id}"),
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = HorizonCyan, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = HorizonCyan, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Test", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
                         }
@@ -434,7 +418,7 @@ internal fun SherpaVoiceCard(
                                 .heightIn(min = 48.dp)
                                 .testTag("offline_voice_delete_${spec.id}"),
                         ) {
-                            Icon(Icons.Rounded.Delete, contentDescription = null, tint = SignalCrimson, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Delete, contentDescription = null, tint = SignalCrimson, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Delete", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
                         }
@@ -442,22 +426,28 @@ internal fun SherpaVoiceCard(
                 }
 
                 isFailedOrCancelled && downloadState != null -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Text(
-                            text = downloadState.errorMessage ?: "Download interrupted.",
+                            text = downloadState.errorMessage ?: "Interrupted",
                             style = MaterialTheme.typography.bodySmall,
                             color = SignalAmber,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         NeonGlassOutlinedButton(
                             onClick = onRetry,
                             accent = SignalAmber,
                             modifier = Modifier
-                                .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .testTag("offline_voice_retry_${spec.id}"),
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = SignalAmber, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text("Retry", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
                         }
                     }
@@ -474,7 +464,7 @@ internal fun SherpaVoiceCard(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, tint = HorizonCyan, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Install", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
+                        Text("Install (${spec.approxSizeLabel})", color = StarlightWhite, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

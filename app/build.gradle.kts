@@ -156,6 +156,7 @@ dependencies {
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.commons.compress)
   implementation(libs.tesseract4android)
+  implementation(libs.google.mlkit.translate)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
