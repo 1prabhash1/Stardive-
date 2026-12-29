@@ -123,7 +123,6 @@ class AndroidTtsSpeaker(context: Context) {
     fun speakWithMyVoice(
         text: String,
         speed: Float = VoiceOutputStore.current(appContext).speechRate,
-        engineOverride: MyVoiceClonerEngine? = null,
         onError: ((String) -> Unit)? = null,
     ) {
         val clean = text.trim()
@@ -145,25 +144,7 @@ class AndroidTtsSpeaker(context: Context) {
         sherpaPlayer.speakWithMyVoice(
             text = clean,
             speed = speed,
-            engineOverride = engineOverride,
             onFallback = null,
-            onError = onError,
-        )
-    }
-
-    fun compareMyVoiceEngines(
-        text: String,
-        speed: Float = VoiceOutputStore.current(appContext).speechRate,
-        onStage: (MyVoiceClonerEngine?) -> Unit,
-        onError: ((String) -> Unit)? = null,
-    ) {
-        val clean = text.trim()
-        if (clean.isEmpty() || shutdownRequested.get()) return
-        stopDefaultAndroidTts()
-        sherpaPlayer.comparePocketAndZipVoice(
-            text = clean,
-            speed = speed,
-            onStage = onStage,
             onError = onError,
         )
     }

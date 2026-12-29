@@ -212,7 +212,6 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
                     durationMs = action.durationMs,
                     screenW = decidedFrom.width.toFloat().coerceAtLeast(320f),
                     screenH = decidedFrom.height.toFloat().coerceAtLeast(480f),
-                    rawStrokes = action.strokes,
                 )
             }
             Action.Home -> {
@@ -687,50 +686,41 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
         durationMs: Long,
         screenW: Float,
         screenH: Float,
-        rawStrokes: List<List<Pair<Double, Double>>> = emptyList(),
     ) {
-        val candidateStrokes = if (rawStrokes.isNotEmpty()) rawStrokes else listOf(rawPoints)
-        val normalizedStrokes = candidateStrokes.mapNotNull { stroke ->
-            if (stroke.size < 2) return@mapNotNull null
-            val filtered = ArrayList<OverlayPoint>(stroke.size)
-            for ((rx, ry) in stroke) {
-                val x = rx.toFloat().coerceIn(8f, screenW - 8f)
-                val y = ry.toFloat().coerceIn(16f, screenH - 16f)
-                val prev = filtered.lastOrNull()
-                if (prev == null || kotlin.math.hypot((x - prev.x).toDouble(), (y - prev.y).toDouble()) >= 0.75) {
-                    filtered.add(OverlayPoint(x, y))
-                }
+        if (rawPoints.size < 2) return
+        val filtered = ArrayList<OverlayPoint>(rawPoints.size)
+        for ((rx, ry) in rawPoints) {
+            val x = rx.toFloat().coerceIn(8f, screenW - 8f)
+            val y = ry.toFloat().coerceIn(16f, screenH - 16f)
+            val prev = filtered.lastOrNull()
+            if (prev == null || kotlin.math.hypot((x - prev.x).toDouble(), (y - prev.y).toDouble()) >= 0.75) {
+                filtered.add(OverlayPoint(x, y))
             }
-            if (filtered.size == 1) {
-                val last = stroke.last()
-                val ex = last.first.toFloat().coerceIn(8f, screenW - 8f)
-                val ey = last.second.toFloat().coerceIn(16f, screenH - 16f)
-                val p0 = filtered.first()
-                filtered.add(OverlayPoint(if (ex == p0.x && ey == p0.y) (ex + 2f).coerceAtMost(screenW - 8f) else ex, ey))
-            }
-            filtered.takeIf { it.size >= 2 }
         }
-        if (normalizedStrokes.isEmpty()) return
+        if (filtered.size == 1) {
+            val last = rawPoints.last()
+            val ex = last.first.toFloat().coerceIn(8f, screenW - 8f)
+            val ey = last.second.toFloat().coerceIn(16f, screenH - 16f)
+            val p0 = filtered.first()
+            filtered.add(OverlayPoint(if (ex == p0.x && ey == p0.y) (ex + 2f).coerceAtMost(screenW - 8f) else ex, ey))
+        }
+        if (filtered.size < 2) return
 
-        val perStrokeDuration = (durationMs / normalizedStrokes.size.coerceAtLeast(1)).coerceIn(220L, 2_800L)
-        for (stroke in normalizedStrokes) {
-            StardiveSessionService.showPointerPath(stroke, perStrokeDuration)
-            val path = Path().apply {
-                moveTo(stroke.first().x, stroke.first().y)
-                for (i in 1 until stroke.size) {
-                    lineTo(stroke[i].x, stroke[i].y)
-                }
+        val clampedDuration = durationMs.coerceIn(220L, 4_000L)
+        StardiveSessionService.showPointerPath(filtered, clampedDuration)
+
+        val path = Path().apply {
+            moveTo(filtered.first().x, filtered.first().y)
+            for (i in 1 until filtered.size) {
+                lineTo(filtered[i].x, filtered[i].y)
             }
-            val gesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0L, perStrokeDuration))
-                .build()
-            val ok = dispatchGestureSuspend(gesture)
-            if (!ok) {
-                error("Unable to dispatch touch drawing stroke on screen.")
-            }
-            if (normalizedStrokes.size > 1) {
-                kotlinx.coroutines.delay(90L)
-            }
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, clampedDuration))
+            .build()
+        val ok = dispatchGestureSuspend(gesture)
+        if (!ok) {
+            error("Unable to dispatch touch drawing stroke on screen.")
         }
     }
 

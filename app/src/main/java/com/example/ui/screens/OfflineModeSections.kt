@@ -203,7 +203,7 @@ internal fun GgufModelCard(
 
             if (!isDownloaded && !active && !enoughSpace) {
                 Text(
-                    text = "Low storage: needs ${spec.approxSizeLabel} + 1 GB free headroom.",
+                    text = "Low storage: needs ${spec.approxSizeLabel} + 150 MB free headroom.",
                     style = MaterialTheme.typography.bodySmall,
                     color = SignalCrimson,
                 )
@@ -511,7 +511,7 @@ internal fun VoskModelCard(
         OfflineDownloadStatus.EXTRACTING,
     )
     NeonGlassCard(
-        cornerRadius = 14.dp,
+        cornerRadius = 20.dp,
         accent = if (isSelected && isInstalled) SignalEmerald else AuroraIndigo,
         highlighted = isSelected && isInstalled,
         modifier = Modifier
@@ -519,29 +519,16 @@ internal fun VoskModelCard(
             .testTag("offline_vosk_card_${spec.id}"),
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(16.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        spec.displayName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = StarlightWhite,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "${spec.languageLabel} · ${spec.approxSizeLabel} · ${spec.license}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = StarlightMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Text(spec.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = StarlightWhite)
+                    Text("${spec.languageLabel} · ${spec.approxSizeLabel} · ${spec.license}", style = MaterialTheme.typography.bodySmall, color = StarlightMuted)
                 }
                 if (isSelected && isInstalled) {
                     NeonSelectedCheckmark(contentDescription = "Active Vosk speech model")
@@ -554,12 +541,12 @@ internal fun VoskModelCard(
                     OfflineDownloadStatus.EXTRACTING -> "Extracting speech files…"
                     else -> "Downloading ${downloadState.progressPercent}% (${formatOfflineBytesMb(downloadState.bytesRead)} / ${formatOfflineBytesMb(spec.exactSizeBytes)})"
                 }
-                Text(label, style = MaterialTheme.typography.labelSmall, color = HorizonCyan)
+                Text(label, style = MaterialTheme.typography.labelMedium, color = HorizonCyan)
                 LinearProgressIndicator(
                     progress = { (downloadState.progressPercent / 100f).coerceIn(0f, 1f) },
                     color = AuroraIndigo,
                     trackColor = DeepSpace.copy(alpha = 0.65f),
-                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(4.dp)),
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
                 )
             } else if (downloadState?.status == OfflineDownloadStatus.FAILED ||
                 downloadState?.status == OfflineDownloadStatus.CANCELLED
@@ -575,7 +562,7 @@ internal fun VoskModelCard(
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 when {
                     isInstalled -> {
@@ -595,7 +582,7 @@ internal fun VoskModelCard(
                             accent = SignalCrimson,
                             modifier = Modifier.heightIn(min = 48.dp).testTag("offline_delete_vosk_${spec.id}"),
                         ) {
-                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Delete")
                         }
@@ -606,7 +593,7 @@ internal fun VoskModelCard(
                             accent = SignalAmber,
                             modifier = Modifier.heightIn(min = 48.dp).testTag("offline_pause_vosk_${spec.id}"),
                         ) {
-                            Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Pause")
                         }
@@ -629,7 +616,7 @@ internal fun VoskModelCard(
                             Icon(
                                 imageVector = if (failed) Icons.Rounded.Refresh else Icons.Rounded.Download,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(

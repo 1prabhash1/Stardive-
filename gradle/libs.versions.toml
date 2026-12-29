@@ -48,7 +48,6 @@ voskAndroid = "0.3.75"
 jna = "5.18.1"
 llamaAndroid = "0.1.1"
 tesseract4android = "4.9.0"
-mlkitTranslate = "17.0.3"
 
 
 [libraries]
@@ -111,7 +110,6 @@ vosk-android = { group = "com.alphacephei", name = "vosk-android", version.ref =
 jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 llama-android = { group = "dev.ffmpegkit-maintained", name = "llama-android", version.ref = "llamaAndroid" }
 tesseract4android = { group = "cz.adaptech.tesseract4android", name = "tesseract4android", version.ref = "tesseract4android" }
-google-mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
 
 
 [plugins]

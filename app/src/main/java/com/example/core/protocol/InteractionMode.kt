@@ -62,16 +62,6 @@ enum class DrawShapeKind(val wire: String) {
     SQUARE("square"),
     TRIANGLE("triangle"),
     STAR("star"),
-    HOUSE("house"),
-    HEART("heart"),
-    CLOUD("cloud"),
-    SUN("sun"),
-    TREE("tree"),
-    CHECKMARK("checkmark"),
-    CROSS("cross"),
-    SMILEY("smiley"),
-    DIAMOND("diamond"),
-    HEXAGON("hexagon"),
     POLYLINE("polyline"),
     POLYGON("polygon");
 
@@ -82,11 +72,6 @@ enum class DrawShapeKind(val wire: String) {
                 "rect", "box", "bounded_box" -> RECTANGLE
                 "freehand", "path", "curve", "stroke", "scribble" -> POLYLINE
                 "ellipse" -> OVAL
-                "home", "cottage" -> HOUSE
-                "check", "tick" -> CHECKMARK
-                "x", "x_mark" -> CROSS
-                "smile", "face", "smiley_face", "happy" -> SMILEY
-                "rhombus" -> DIAMOND
                 else -> entries.firstOrNull { it.wire == clean }
             }
         }
@@ -101,9 +86,5 @@ data class ScreenDrawingShape(
     val strokeWidthDp: Float = 4.5f,
     val filled: Boolean = false,
     val label: String = "",
-    val strokes: List<List<OverlayPoint>> = emptyList(),
-) {
-    fun allStrokes(): List<List<OverlayPoint>> =
-        if (strokes.isNotEmpty()) strokes else if (points.isNotEmpty()) listOf(points) else emptyList()
-}
+)
 

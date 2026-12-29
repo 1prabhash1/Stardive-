@@ -515,14 +515,10 @@ class FirebaseGeminiLiveTransport(
                 ),
                 "draw_shape" to FunctionDeclaration(
                     name = "draw_shape",
-                    description = "Draw a line, arrow, circle, oval, rectangle, square, triangle, star, house, heart, cloud, sun, tree, checkmark, cross, smiley, diamond, hexagon, polygon, or freehand polyline either as a real touch stroke inside a drawing/canvas/paint/notes app (mode='touch_gesture') or as a floating visual annotation over any screen (mode='overlay'). Supports screen pixel coordinates or normalized 0..1000 coordinates.",
+                    description = "Draw a line, arrow, circle, oval, rectangle, square, triangle, star, polygon, or freehand polyline either as a real touch stroke inside a drawing/canvas/paint/notes app (mode='touch_gesture') or as a floating visual annotation over any screen (mode='overlay'). Supports screen pixel coordinates or normalized 0..1000 coordinates.",
                     parameters = mapOf(
                         "shape" to Schema.enumeration(
-                            values = listOf(
-                                "line", "arrow", "circle", "oval", "rectangle", "square", "triangle", "star",
-                                "house", "heart", "cloud", "sun", "tree", "checkmark", "cross", "smiley",
-                                "diamond", "hexagon", "polyline", "polygon",
-                            ),
+                            values = listOf("line", "arrow", "circle", "oval", "rectangle", "square", "triangle", "star", "polyline", "polygon"),
                             description = "Shape or stroke type to draw",
                         ),
                         "mode" to Schema.enumeration(
@@ -684,59 +680,6 @@ class FirebaseGeminiLiveTransport(
                     ),
                     optionalParameters = listOf("scope", "mistake_summary"),
                 ),
-                "check_app_update" to FunctionDeclaration(
-                    name = "check_app_update",
-                    description = "Scan Stardive's GitHub releases (default https://github.com/1prabhash1/Stardive-.git) and compare versions.",
-                    parameters = mapOf(
-                        "repo_url" to Schema.string(description = "Optional GitHub repository URL"),
-                    ),
-                    optionalParameters = listOf("repo_url"),
-                ),
-                "show_visual_card" to FunctionDeclaration(
-                    name = "show_visual_card",
-                    description = "Display a sleek floating Visual Request card with title, multi-paragraph explanation, and optional PDF page.",
-                    parameters = mapOf(
-                        "title" to Schema.string(description = "Bold heading"),
-                        "explanation" to Schema.string(description = "Detailed clear explanation in the user's language"),
-                        "source_label" to Schema.string(description = "Optional short header label"),
-                        "dark_surface" to Schema.boolean(description = "True for dark card, false for light card"),
-                        "attach_current_page" to Schema.boolean(description = "Attach active PDF/book page bitmap if loaded"),
-                    ),
-                    optionalParameters = listOf("source_label", "dark_surface", "attach_current_page"),
-                ),
-                "read_pdf_book" to FunctionDeclaration(
-                    name = "read_pdf_book",
-                    description = "Read or turn pages of the loaded PDF/book in Stardive's Visual Reader and show its explanation.",
-                    parameters = mapOf(
-                        "action" to Schema.enumeration(values = listOf("status", "next", "prev", "goto"), description = "Reader action"),
-                        "page_number" to Schema.integer(description = "1-based page number for goto"),
-                        "explanation" to Schema.string(description = "Optional explanation to show on the Visual Card"),
-                    ),
-                    optionalParameters = listOf("page_number", "explanation"),
-                ),
-                "lookup_contact" to FunctionDeclaration(
-                    name = "lookup_contact",
-                    description = "Look up a contact phone number by name when Optional Contact Lookup permission is granted.",
-                    parameters = mapOf("query" to Schema.string(description = "Contact display name")),
-                ),
-                "send_direct_sms" to FunctionDeclaration(
-                    name = "send_direct_sms",
-                    description = "Send a direct SMS when Optional Direct SMS permission is enabled and user confirmed sending.",
-                    parameters = mapOf(
-                        "phone_number" to Schema.string(description = "Recipient phone number"),
-                        "message" to Schema.string(description = "SMS message body"),
-                    ),
-                ),
-                "find_share_media" to FunctionDeclaration(
-                    name = "find_share_media",
-                    description = "Find media inside the user-granted SAF folder and optionally launch share sheet.",
-                    parameters = mapOf(
-                        "query" to Schema.string(description = "Filename search query"),
-                        "share_first" to Schema.boolean(description = "True to immediately open share sheet for the first match"),
-                    ),
-                    optionalParameters = listOf("query", "share_first"),
-                ),
-
                 "create_task" to FunctionDeclaration(
                     name = "create_task",
                     description = "Save a scheduled or condition-triggered task to run later instead of right now.",
@@ -806,18 +749,6 @@ class FirebaseGeminiLiveTransport(
                         "question" to Schema.string(description = "Short, friendly spoken question asking for the visible missing textboxes"),
                     ),
                     optionalParameters = listOf("title", "completed_fields"),
-                ),
-                "control_stardive_app" to FunctionDeclaration(
-                    name = "control_stardive_app",
-                    description = "Control Stardive's own features: switch Online/Offline engine, switch Act/Hint mode, change speech voice, toggle skip-countdowns, switch Stardive's launcher app logo, or open a Stardive screen (live_call_translate, hint_tour, settings, permissions, offline_models, offline_speech).",
-                    parameters = mapOf(
-                        "action" to Schema.enumeration(
-                            values = listOf("switch_logo", "set_interaction_mode", "set_engine_mode", "set_skip_countdowns", "set_voice", "open_screen"),
-                            description = "Which Stardive setting or screen action to run",
-                        ),
-                        "value" to Schema.string(description = "Value for the action, e.g. solar/emerald/crimson/default, act/hint, online/offline, true/false, voice name, or screen key"),
-                    ),
-                    optionalParameters = listOf("value"),
                 ),
             )
             return if (allowedNames.isEmpty()) {

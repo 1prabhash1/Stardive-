@@ -33,7 +33,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.core.appcontrol.StardiveAppController
 import com.example.core.firebase.configureAppCheck
 import com.example.core.wakeword.ZeroMicWakeHelper
 import com.example.data.KeyProvider
@@ -42,11 +41,9 @@ import com.example.service.WakeWordService
 import com.example.service.tasks.TaskNotificationHelper
 import com.example.ui.SessionController
 import com.example.ui.screens.CustomProviderScreen
-import com.example.ui.screens.HintTourScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.KeyEditorScreen
 import com.example.ui.screens.LearningScreen
-import com.example.ui.screens.LiveCallTranslateScreen
 import com.example.ui.screens.OfflineModeScreen
 import com.example.ui.screens.OfflineModeTab
 import com.example.ui.screens.PermissionsScreen
@@ -57,7 +54,6 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TasksScreen
 import com.example.ui.screens.VoiceOutputScreen
 import com.example.ui.screens.WakeWordScreen
-import com.example.ui.screens.VisualReaderScreen
 import com.example.ui.screens.summarizePermissions
 import com.example.ui.theme.StardiveTheme
 
@@ -166,21 +162,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                LaunchedEffect(Unit) {
-                    StardiveAppController.pendingRoutes.collect { routeKey ->
-                        when (routeKey) {
-                            "live_call_translate" -> navController.navigate(ROUTE_LIVE_CALL_TRANSLATE) { launchSingleTop = true }
-                            "hint_tour" -> navController.navigate(ROUTE_HINT_TOUR) { launchSingleTop = true }
-                            "settings" -> navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
-                            "permissions" -> navController.navigate(ROUTE_PERMISSIONS) { launchSingleTop = true }
-                            "offline_models" -> navController.navigate("$ROUTE_OFFLINE_MODE/${OfflineModeTab.MODELS.name}") { launchSingleTop = true }
-                            "offline_speech" -> navController.navigate("$ROUTE_OFFLINE_MODE/${OfflineModeTab.SPEECH.name}") { launchSingleTop = true }
-                            "voice_output" -> navController.navigate(ROUTE_VOICE_OUTPUT) { launchSingleTop = true }
-                            "tasks" -> navController.navigate(ROUTE_TASKS) { launchSingleTop = true }
-                            "home" -> navController.popBackStack(ROUTE_HOME, inclusive = false)
-                        }
-                    }
-                }
 
                 NavHost(
                     navController = navController,
@@ -249,8 +230,6 @@ class MainActivity : ComponentActivity() {
                             onOpenOfflineSpeech = {
                                 navController.navigate("$ROUTE_OFFLINE_MODE/${OfflineModeTab.SPEECH.name}")
                             },
-                            onOpenLiveCallTranslate = { navController.navigate(ROUTE_LIVE_CALL_TRANSLATE) },
-                            onOpenHintTour = { navController.navigate(ROUTE_HINT_TOUR) },
                         )
                     }
 
@@ -318,10 +297,6 @@ class MainActivity : ComponentActivity() {
                                 navController.navigate("$ROUTE_OFFLINE_MODE/${tab.name}")
                             },
                             onOpenPermissions = { navController.navigate(ROUTE_PERMISSIONS) },
-                            onOpenLiveCallTranslate = { navController.navigate(ROUTE_LIVE_CALL_TRANSLATE) },
-                            onOpenHintTour = { navController.navigate(ROUTE_HINT_TOUR) },
-                            onOpenVisualReader = { navController.navigate(ROUTE_VISUAL_READER) },
-                            onSwitchAppLogo = { variant -> session.switchAppLogo(variant) },
                         )
                     }
 
@@ -499,35 +474,6 @@ class MainActivity : ComponentActivity() {
                             onBack = { navController.popBackStack() },
                         )
                     }
-
-                    composable(ROUTE_LIVE_CALL_TRANSLATE) {
-                        LiveCallTranslateScreen(
-                            micPermissionGranted = state.micPermissionGranted,
-                            overlayPermissionGranted = state.overlayPermissionGranted,
-                            onRequestMicPermission = requestPermissions,
-                            onOpenOverlaySettings = { openOverlaySettings() },
-                            onBack = { navController.popBackStack() },
-                        )
-                    }
-
-                    composable(ROUTE_HINT_TOUR) {
-                        HintTourScreen(
-                            accessibilityConnected = state.accessibilityConnected,
-                            onOpenAccessibilitySettings = { openAccessibilitySettings() },
-                            onOpenAppInfoSettings = { openAppInfoSettings() },
-                            onOpenLiveCallTranslate = { navController.navigate(ROUTE_LIVE_CALL_TRANSLATE) },
-                            onOpenOfflineModels = {
-                                navController.navigate("$ROUTE_OFFLINE_MODE/${OfflineModeTab.MODELS.name}")
-                            },
-                            onBack = { navController.popBackStack() },
-                        )
-                    }
-
-                    composable(ROUTE_VISUAL_READER) {
-                        VisualReaderScreen(
-                            onBack = { navController.popBackStack() },
-                        )
-                    }
                 }
             }
         }
@@ -581,14 +527,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openAppInfoSettings() {
-        val intent = Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.parse("package:$packageName"),
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { startActivity(intent) }
-    }
-
     companion object {
         const val ROUTE_HOME = "home"
         const val ROUTE_TASKS = "tasks"
@@ -602,8 +540,5 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_VOICE_OUTPUT = "voice_output"
         const val ROUTE_OFFLINE_MODE = "offline_mode"
         const val ROUTE_PERMISSIONS = "permissions"
-        const val ROUTE_LIVE_CALL_TRANSLATE = "live_call_translate"
-        const val ROUTE_HINT_TOUR = "hint_tour"
-        const val ROUTE_VISUAL_READER = "visual_reader"
     }
 }

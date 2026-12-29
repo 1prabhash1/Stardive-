@@ -97,9 +97,6 @@ import com.example.speech.OpenRouterSpeechRecognizer
 import com.example.speech.SonioxSpeechRecognizer
 import com.example.speech.VoiceAudioSession
 import com.example.speech.VoiceOutputStore
-import com.example.core.appcontrol.AppLogoVariant
-import com.example.core.appcontrol.AppSelfCommand
-import com.example.core.appcontrol.StardiveAppController
 import com.example.core.offline.OfflineActionLogStore
 import com.example.core.offline.OfflineAgentController
 import com.example.core.offline.OfflineLlmEngine
@@ -108,10 +105,6 @@ import com.example.core.offline.OfflineModelCatalog
 import com.example.core.offline.VoskCatalog
 import com.example.core.offline.VoskOfflineRecognizer
 import com.example.core.tasks.StepExecutionResult
-import com.example.speech.MyVoiceCatalog
-import com.example.speech.SherpaVoiceCatalog
-import com.example.speech.VoiceOutputSettings
-import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -329,7 +322,6 @@ class SessionController(application: Application) : AndroidViewModel(application
         VoiceOutputStore.load(appContext)
         OfflineModeStore.load(appContext)
         OfflineActionLogStore.load(appContext)
-        StardiveAppController.getCurrentLogo(appContext)
         StardiveSessionService.onStopRequested = {
             viewModelScope.launch { stopSession() }
         }
@@ -522,7 +514,6 @@ class SessionController(application: Application) : AndroidViewModel(application
                 installedAiAssistants = ExternalAiBridge.discoverInstalled(appContext.packageManager),
             )
         }
-        StardiveAppController.getCurrentLogo(appContext)
         if (Settings.canDrawOverlays(appContext)) {
             StardiveSessionService.ensureOverlayAttached(appContext)
         }
@@ -531,9 +522,6 @@ class SessionController(application: Application) : AndroidViewModel(application
             WakeWordService.start(appContext)
         }
     }
-
-    fun switchAppLogo(variant: AppLogoVariant): AppLogoVariant =
-        StardiveAppController.switchLogo(appContext, variant)
 
     fun setEngineMode(mode: EngineMode) {
         if (!_uiState.value.canConfigure) return
@@ -1233,130 +1221,6 @@ class SessionController(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(skipActionCountdowns = skip) }
     }
 
-    private fun handleControlStardiveApp(args: JSONObject): JSONObject {
-        val action = args.optString("action").trim().lowercase(java.util.Locale.ROOT)
-        val value = args.optString("value").trim()
-        return when (action) {
-            "switch_logo" -> {
-                val variant = AppLogoVariant.parse(value)
-                    ?: return JSONObject().put("status", "error")
-                        .put("message", "Unknown app logo '$value'. Choose default, solar, emerald, or crimson.")
-                val applied = switchAppLogo(variant)
-                JSONObject()
-                    .put("status", "logo_switched")
-                    .put("logo", applied.wire)
-                    .put("label", applied.label)
-                    .put("message", "Switched Stardive app icon to ${applied.label}.")
-            }
-            "set_interaction_mode" -> {
-                val mode = InteractionMode.fromWire(value)
-                setInteractionMode(mode)
-                JSONObject()
-                    .put("status", "interaction_mode_updated")
-                    .put("interactionMode", mode.wire)
-                    .put("message", "Switched interaction mode to ${mode.wire}.")
-            }
-            "set_engine_mode" -> {
-                val lower = value.lowercase(java.util.Locale.ROOT)
-                val target = when {
-                    lower.contains("offline") -> EngineMode.OFFLINE
-                    lower.contains("online") || lower.contains("gemini") -> {
-                        val lastWire = OfflineModeStore.current(appContext).lastOnlineEngineWire
-                        EngineMode.fromWire(lastWire).takeIf { it != EngineMode.OFFLINE } ?: EngineMode.GEMINI_LIVE
-                    }
-                    else -> EngineMode.fromWire(lower)
-                }
-                val prev = _uiState.value.engineMode
-                if (target == EngineMode.OFFLINE && prev != EngineMode.OFFLINE) {
-                    OfflineModeStore.rememberLastOnlineEngine(appContext, prev.wire)
-                } else if (target != EngineMode.OFFLINE) {
-                    OfflineModeStore.rememberLastOnlineEngine(appContext, target.wire)
-                }
-                prefs.edit().putString(KEY_ENGINE_MODE, target.wire).apply()
-                _uiState.update { it.copy(engineMode = target, problem = "") }
-                val restartedRequired = target != prev && (_uiState.value.isRunning || _uiState.value.isStarting)
-                if (restartedRequired) {
-                    viewModelScope.launch {
-                        delay(450L)
-                        stopSession()
-                    }
-                }
-                JSONObject()
-                    .put("status", "engine_mode_switched")
-                    .put("engineMode", target.wire)
-                    .put("sessionStoppingToApply", restartedRequired)
-                    .put("message", "Switched Stardive engine mode to ${target.title}.")
-            }
-            "set_skip_countdowns" -> {
-                val lower = value.lowercase(java.util.Locale.ROOT)
-                val skip = lower !in setOf("false", "off", "no", "0", "disable", "disabled")
-                setSkipActionCountdowns(skip)
-                OfflineModeStore.setSkipActionCountdowns(appContext, skip)
-                JSONObject()
-                    .put("status", "skip_countdowns_updated")
-                    .put("skipCountdowns", skip)
-                    .put("message", if (skip) "Action countdowns are now skipped." else "Action countdowns are now enabled.")
-            }
-            "set_voice" -> {
-                val msg = applyVoiceSelection(value)
-                JSONObject()
-                    .put("status", "voice_updated")
-                    .put("message", msg)
-            }
-            "open_screen" -> {
-                val route = StardiveAppController.normalizeRouteKey(value)
-                    ?: return JSONObject().put("status", "error")
-                        .put("message", "Unknown Stardive screen '$value'.")
-                StardiveAppController.requestNavigate(route)
-                JSONObject()
-                    .put("status", "screen_opened")
-                    .put("screen", route)
-                    .put("message", "Opening $route inside Stardive.")
-            }
-            else -> JSONObject().put("status", "error").put("message", "Unsupported Stardive action '$action'.")
-        }
-    }
-
-    private fun applyVoiceSelection(rawQuery: String): String {
-        val clean = rawQuery.trim()
-        val lower = clean.lowercase(java.util.Locale.ROOT)
-        if (lower.isEmpty()) return "Specify a voice name to switch to."
-
-        if (lower.contains("my voice") || lower == "my_voice") {
-            return if (VoiceOutputStore.selectMyVoice(appContext)) {
-                "Switched voice output to My Voice."
-            } else {
-                "My Voice isn't recorded yet. Opening Voice cloning setup is recommended."
-            }
-        }
-        val geminiMatch = VoiceOutputSettings.GEMINI_LIVE_VOICES.firstOrNull { (name, _) ->
-            name.equals(clean, ignoreCase = true)
-        }
-        if (geminiMatch != null) {
-            VoiceOutputStore.setGeminiLiveVoice(appContext, geminiMatch.first)
-            return "Set Gemini Live voice to ${geminiMatch.first}."
-        }
-        if (lower in setOf("android", "default", "android default", "system")) {
-            VoiceOutputStore.selectOfflineVoice(appContext, null)
-            prefs.edit().putString(KEY_VOICE_CHOICE, VoiceChoice.AndroidSpeech.rawValue).apply()
-            _uiState.update { it.copy(voiceChoice = VoiceChoice.AndroidSpeech) }
-            return "Switched voice output to Android Default."
-        }
-        val sherpaMatch = SherpaVoiceCatalog.SUPPORTED_VOICES.firstOrNull { spec ->
-            spec.id.equals(clean, ignoreCase = true) ||
-                spec.displayName.contains(clean, ignoreCase = true)
-        }
-        if (sherpaMatch != null) {
-            return if (SherpaVoiceCatalog.isVoiceInstalled(appContext, sherpaMatch.id)) {
-                VoiceOutputStore.selectOfflineVoice(appContext, sherpaMatch.id)
-                "Switched voice output to ${sherpaMatch.displayName}."
-            } else {
-                "${sherpaMatch.displayName} is not downloaded yet. Download it in Offline Speech."
-            }
-        }
-        return "Kept current voice (no installed match for '$clean')."
-    }
-
     fun clearTaps() {
         _uiState.update { it.copy(recentTaps = emptyList()) }
     }
@@ -1821,13 +1685,6 @@ class SessionController(application: Application) : AndroidViewModel(application
                     "open_permission_settings" -> AssistantToolHandlers.handleOpenPermissionSettings(appContext, args)
                     "ask_other_ai_screenshot" -> AssistantToolHandlers.handleAskOtherAiScreenshot(appContext, args)
                     "save_lesson" -> AssistantToolHandlers.handleSaveLesson(appContext, args)
-                    "check_app_update" -> AssistantToolHandlers.handleCheckAppUpdate(appContext, args)
-                    "show_visual_card" -> AssistantToolHandlers.handleShowVisualCard(appContext, args)
-                    "read_pdf_book" -> AssistantToolHandlers.handleReadPdfBook(appContext, args)
-                    "lookup_contact" -> AssistantToolHandlers.handleLookupContact(appContext, args)
-                    "send_direct_sms" -> AssistantToolHandlers.handleSendDirectSms(appContext, args)
-                    "find_share_media" -> AssistantToolHandlers.handleFindShareMedia(appContext, args)
-                    "control_stardive_app" -> handleControlStardiveApp(args)
                     else -> null
                 }
             },
@@ -1847,22 +1704,6 @@ class SessionController(application: Application) : AndroidViewModel(application
             stepLearner = stepLearningEngine,
             externalAssistantSettingsProvider = { ExternalAssistantPrefs.current(appContext) },
             onAskApiAssistant = { req -> apiAssistantRunner.ask(req) },
-            onProtectedScreenOfflineFallback = { reason, commandOrTarget, toolName ->
-                com.example.core.offline.LocalProtectedScreenFallback.handleProtectedScreenLocally(
-                    context = appContext,
-                    phone = accessibility,
-                    llmEngine = offlineLlmEngine,
-                    reason = reason,
-                    commandOrTarget = commandOrTarget,
-                    toolName = toolName,
-                    onStatus = { st ->
-                        if (sessionGeneration.get() == myGen) {
-                            _uiState.update { it.copy(status = st) }
-                            StardiveSessionService.updateStatus(appContext, st)
-                        }
-                    },
-                )
-            },
         )
         liveRunner = runner
 
@@ -2039,13 +1880,6 @@ class SessionController(application: Application) : AndroidViewModel(application
                     "open_permission_settings" -> AssistantToolHandlers.handleOpenPermissionSettings(appContext, args)
                     "ask_other_ai_screenshot" -> AssistantToolHandlers.handleAskOtherAiScreenshot(appContext, args)
                     "save_lesson" -> AssistantToolHandlers.handleSaveLesson(appContext, args)
-                    "check_app_update" -> AssistantToolHandlers.handleCheckAppUpdate(appContext, args)
-                    "show_visual_card" -> AssistantToolHandlers.handleShowVisualCard(appContext, args)
-                    "read_pdf_book" -> AssistantToolHandlers.handleReadPdfBook(appContext, args)
-                    "lookup_contact" -> AssistantToolHandlers.handleLookupContact(appContext, args)
-                    "send_direct_sms" -> AssistantToolHandlers.handleSendDirectSms(appContext, args)
-                    "find_share_media" -> AssistantToolHandlers.handleFindShareMedia(appContext, args)
-                    "control_stardive_app" -> handleControlStardiveApp(args)
                     else -> null
                 }
             },
@@ -2070,22 +1904,6 @@ class SessionController(application: Application) : AndroidViewModel(application
             },
             replyLanguageGuidanceProvider = {
                 VoiceOutputStore.buildReplyLanguageGuidance(appContext)
-            },
-            onProtectedScreenOfflineFallback = { reason, commandOrTarget, toolName ->
-                com.example.core.offline.LocalProtectedScreenFallback.handleProtectedScreenLocally(
-                    context = appContext,
-                    phone = accessibility,
-                    llmEngine = offlineLlmEngine,
-                    reason = reason,
-                    commandOrTarget = commandOrTarget,
-                    toolName = toolName,
-                    onStatus = { st ->
-                        if (sessionGeneration.get() == myGen) {
-                            _uiState.update { it.copy(status = st) }
-                            StardiveSessionService.updateStatus(appContext, st)
-                        }
-                    },
-                )
             },
         )
         customRunner = runner
@@ -2192,33 +2010,6 @@ class SessionController(application: Application) : AndroidViewModel(application
                     val status = AgentStatus(AgentPhase.ACTING, label, detail)
                     _uiState.update { it.copy(status = status) }
                     StardiveSessionService.updateStatus(appContext, status)
-                }
-            },
-            onAppSelfCommand = { cmd ->
-                when (cmd) {
-                    is AppSelfCommand.SwitchEngine -> {
-                        if (cmd.offline) {
-                            "Already running in Offline mode."
-                        } else {
-                            val lastOnlineWire = OfflineModeStore.current(appContext).lastOnlineEngineWire
-                            val target = EngineMode.fromWire(lastOnlineWire)
-                                .takeIf { it != EngineMode.OFFLINE } ?: EngineMode.GEMINI_LIVE
-                            prefs.edit().putString(KEY_ENGINE_MODE, target.wire).apply()
-                            _uiState.update { it.copy(engineMode = target, problem = "") }
-                            viewModelScope.launch {
-                                delay(500L)
-                                stopSession()
-                            }
-                            "Switched to Online mode (${target.title})."
-                        }
-                    }
-                    is AppSelfCommand.SwitchInteractionMode -> {
-                        val mode = InteractionMode.fromWire(cmd.modeWire)
-                        setInteractionMode(mode)
-                        "Switched to ${mode.wire} mode."
-                    }
-                    is AppSelfCommand.SwitchVoice -> applyVoiceSelection(cmd.voiceQuery)
-                    else -> null
                 }
             },
         )

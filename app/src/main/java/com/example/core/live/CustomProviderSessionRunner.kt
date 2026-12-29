@@ -76,7 +76,6 @@ class CustomProviderSessionRunner(
     private val onAskApiAssistant: (suspend (ApiAssistantRequest) -> ApiAssistantResult)? = null,
     private val personalizationGuidanceProvider: () -> String = { "" },
     private val replyLanguageGuidanceProvider: () -> String = { "" },
-    private val onProtectedScreenOfflineFallback: (suspend (reason: String, commandOrTarget: String, toolName: String) -> JSONObject?)? = null,
 ) {
     private val runMutex = Mutex()
     private val conversationHistory = mutableListOf<JSONObject>()
@@ -336,7 +335,6 @@ class CustomProviderSessionRunner(
                                 }
                             }
                         },
-                        onProtectedScreenOfflineFallback = onProtectedScreenOfflineFallback,
                     )
                     val toolStatus = result.optString("status")
                     if (toolStatus == "target_not_found" || toolStatus == "user_declined") {
@@ -361,7 +359,7 @@ class CustomProviderSessionRunner(
                     // Refresh image context (or burst photo sequence after screen changes) when allowed.
                     if (config.sendScreenshots && (unrestricted || lastObservation?.privacyBlockedReason == null)) {
                         if (burstFrames.size > 1) {
-                            conversationHistory.add(buildBurstScreenshotContextMessage(burstFrames.takeLast(4)))
+                            conversationHistory.add(buildBurstScreenshotContextMessage(burstFrames.takeLast(3)))
                         } else if (call.name == "read_screen" || burstFrames.isNotEmpty()) {
                             val imgBytes = burstFrames.lastOrNull() ?: lastObservation?.jpegBytes
                             if (imgBytes != null && imgBytes.isNotEmpty()) {

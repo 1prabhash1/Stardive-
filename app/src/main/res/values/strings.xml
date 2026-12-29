@@ -80,7 +80,7 @@
     <string name="voice_output_screen_title">Voice Output</string>
     <string name="action_download_voice_package">Download Voice Package</string>
     <string name="my_voice_title">My Voice</string>
-    <string name="my_voice_subtitle">On-device voice cloning with Pocket TTS &amp; ZipVoice (English only)</string>
+    <string name="my_voice_subtitle">On-device voice cloning with Pocket TTS (English only)</string>
     <string name="my_voice_consent_label">This is my own voice and I agree to clone it.</string>
     <string name="my_voice_prompt_sentence">The morning sun rose slowly over the quiet harbor, casting warm golden light across the water as I stepped outside to begin a brand new day.</string>
     <string name="my_voice_default_test_sentence">Hello, this is my cloned voice running privately on my phone.</string>
@@ -101,8 +101,4 @@
     <string name="label_local_action_log">Local action log</string>
     <string name="offline_wifi_only_label">Wi-Fi only downloads</string>
     <string name="offline_privacy_notice">Zero cloud calls in Offline mode. Internet is used only to download models.</string>
-    <string name="live_call_translate_title">Live Call Translate</string>
-    <string name="live_call_translate_disclaimer">Translation may be wrong. Confirm names, numbers, dates and money.</string>
-    <string name="live_call_translate_consent">I have told the other person and have consent</string>
-    <string name="hint_tour_title">Hint Tour</string>
 </resources>

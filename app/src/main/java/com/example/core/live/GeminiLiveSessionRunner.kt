@@ -67,7 +67,6 @@ class GeminiLiveSessionRunner(
     private val stepLearner: StepLearningEngine? = null,
     private val externalAssistantSettingsProvider: (() -> ExternalAssistantSettings)? = null,
     private val onAskApiAssistant: (suspend (ApiAssistantRequest) -> ApiAssistantResult)? = null,
-    private val onProtectedScreenOfflineFallback: (suspend (reason: String, commandOrTarget: String, toolName: String) -> JSONObject?)? = null,
 ) {
     private var eventJob: Job? = null
     private var commandContextJob: Job? = null
@@ -684,7 +683,6 @@ class GeminiLiveSessionRunner(
                                         }
                                     }
                                 },
-                                onProtectedScreenOfflineFallback = onProtectedScreenOfflineFallback,
                             )
                             val toolStatus = result.optString("status")
                             if (toolStatus == "target_not_found" || toolStatus == "user_declined") {

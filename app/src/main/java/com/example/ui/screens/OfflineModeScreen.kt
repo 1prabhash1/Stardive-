@@ -76,7 +76,6 @@ import com.example.speech.SherpaVoiceDownloadManager
 import com.example.speech.VoiceDownloadStatus
 import com.example.speech.VoiceOutputSettings
 import com.example.speech.VoiceOutputStore
-import com.example.speech.ZipVoiceDownloadManager
 import com.example.ui.components.NeonGlassBackground
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonGlassOutlinedButton
@@ -131,9 +130,6 @@ fun OfflineModeScreen(
     val pocketDownloadState by remember(context) {
         PocketTtsDownloadManager.observeDownloadState(context)
     }.collectAsState(initial = null)
-    val zipVoiceDownloadState by remember(context) {
-        ZipVoiceDownloadManager.observeDownloadState(context)
-    }.collectAsState(initial = null)
     val logEntries by OfflineActionLogStore.entries.collectAsState()
 
     val previewSpeaker = remember(context) { AndroidTtsSpeaker(context) }
@@ -146,22 +142,19 @@ fun OfflineModeScreen(
 
     var installedPiper by remember { mutableStateOf(SherpaVoiceCatalog.installedVoiceIds(context)) }
     var pocketInstalled by remember { mutableStateOf(MyVoiceCatalog.isPocketModelInstalled(context)) }
-    var zipVoiceInstalled by remember { mutableStateOf(MyVoiceCatalog.isZipVoiceInstalled(context)) }
     var myVoiceMetadata by remember { mutableStateOf(MyVoiceCatalog.loadMetadata(context)) }
 
     fun refreshVoiceState() {
         installedPiper = SherpaVoiceCatalog.installedVoiceIds(context)
         pocketInstalled = MyVoiceCatalog.isPocketModelInstalled(context)
-        zipVoiceInstalled = MyVoiceCatalog.isZipVoiceInstalled(context)
         myVoiceMetadata = MyVoiceCatalog.loadMetadata(context)
         VoiceOutputStore.load(context)
         refreshTick++
     }
 
-    LaunchedEffect(sherpaDownloadStates, pocketDownloadState, zipVoiceDownloadState) {
+    LaunchedEffect(sherpaDownloadStates, pocketDownloadState) {
         installedPiper = SherpaVoiceCatalog.installedVoiceIds(context)
         pocketInstalled = MyVoiceCatalog.isPocketModelInstalled(context)
-        zipVoiceInstalled = MyVoiceCatalog.isZipVoiceInstalled(context)
         myVoiceMetadata = MyVoiceCatalog.loadMetadata(context)
         val active = VoiceOutputStore.current(context).activeVoiceId
         if (active == VoiceOutputStore.MY_VOICE_ID && !MyVoiceCatalog.isReadyToSpeak(context)) {
@@ -214,14 +207,9 @@ fun OfflineModeScreen(
     val installedVosk = remember(context, refreshTick, downloadStates) {
         VoskCatalog.installedModelIds(context)
     }
-    val zipVoiceSupported = remember(hardwareSpecs) {
-        MyVoiceCatalog.isZipVoiceRamCompatible(hardwareSpecs.totalRamGb, hardwareSpecs.isArm64)
-    }
-    val isMyVoiceActive = remember(voiceSettings.activeVoiceId, pocketInstalled, zipVoiceInstalled, myVoiceMetadata) {
+    val isMyVoiceActive = remember(voiceSettings.activeVoiceId, pocketInstalled, myVoiceMetadata) {
         voiceSettings.activeVoiceId == VoiceOutputStore.MY_VOICE_ID &&
-            (pocketInstalled || (zipVoiceSupported && zipVoiceInstalled)) &&
-            myVoiceMetadata.hasSavedRecording &&
-            myVoiceMetadata.consentAccepted
+            pocketInstalled && myVoiceMetadata.hasSavedRecording && myVoiceMetadata.consentAccepted
     }
     val activeOfflineSpec = remember(voiceSettings.activeVoiceId, installedPiper) {
         val id = voiceSettings.activeVoiceId
@@ -285,8 +273,8 @@ fun OfflineModeScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .widthIn(max = 680.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(if (selectedTab == OfflineModeTab.SPEECH) 10.dp else 14.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item(key = "privacy_wifi_bar") {
                     NeonGlassCard(
@@ -359,7 +347,7 @@ fun OfflineModeScreen(
                                             )
                                             Text(
                                                 text = if (hardwareSpecs.isArm64) {
-                                                    "arm64-v8a ready · Showing all ${visibleBrainModels.size} compatible models"
+                                                    "arm64-v8a ready · Showing up to 3 compatible models"
                                                 } else {
                                                     "ABI ${hardwareSpecs.primaryAbi} · Local models require arm64-v8a"
                                                 },
@@ -418,7 +406,7 @@ fun OfflineModeScreen(
 
                         item(key = "gguf_header") {
                             NeonSectionHeader(
-                                title = "COMPATIBLE BRAIN MODELS (${visibleBrainModels.size})",
+                                title = "COMPATIBLE BRAIN MODELS (${visibleBrainModels.size}/3)",
                                 accent = SignalEmerald,
                             )
                         }
@@ -430,7 +418,7 @@ fun OfflineModeScreen(
                                         text = if (!hardwareSpecs.isArm64) {
                                             "No compatible local brain models for ABI ${hardwareSpecs.primaryAbi}. Local llama.cpp requires arm64-v8a."
                                         } else {
-                                            "Free up storage space (+1 GB headroom) and free RAM (1.3x model size) to view compatible models."
+                                            "Free up storage space (+150 MB headroom) to view compatible models."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SignalAmber,
@@ -647,9 +635,6 @@ fun OfflineModeScreen(
                                 pocketDownloadState = pocketDownloadState,
                                 metadata = myVoiceMetadata,
                                 onRefreshState = { refreshVoiceState() },
-                                zipVoiceSupported = zipVoiceSupported,
-                                zipVoiceInstalled = zipVoiceInstalled,
-                                zipVoiceDownloadState = zipVoiceDownloadState,
                             )
                         }
 

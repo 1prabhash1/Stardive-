@@ -147,20 +147,14 @@ class OfflineLlmEngine(context: Context) {
     companion object {
         fun formatPrompt(family: OfflineModelFamily, userPrompt: String): String =
             when (family) {
-                OfflineModelFamily.QWEN25,
-                OfflineModelFamily.LLAMA32,
-                OfflineModelFamily.SMOLLM2,
-                OfflineModelFamily.GEMMA2,
-                OfflineModelFamily.PHI3 -> userPrompt.trim()
+                OfflineModelFamily.QWEN25 -> userPrompt.trim()
+                OfflineModelFamily.LLAMA32 -> userPrompt.trim()
             }
 
         fun cleanModelOutput(raw: String): String =
             raw.replace("<|im_end|>", "")
                 .replace("<|eot_id|>", "")
                 .replace("<|end_of_text|>", "")
-                .replace("<end_of_turn>", "")
-                .replace("<|end|>", "")
-                .replace("<|assistant|>", "")
                 .trim()
     }
 }

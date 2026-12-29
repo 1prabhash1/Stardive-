@@ -350,10 +350,6 @@ fun PermissionsScreen(
                     }
                 }
 
-                item(key = "optional_permissions_section") {
-                    OptionalPermissionsCard()
-                }
-
                 item(key = "permissions_bottom_spacer") {
                     Spacer(Modifier.height(10.dp))
                 }

@@ -33,12 +33,7 @@ import com.example.core.protocol.InteractionMode
 import com.example.core.protocol.OverlayPoint
 import com.example.core.protocol.ScreenDrawingShape
 import com.example.core.protocol.ScreenHintBox
-import com.example.core.overlay.FloatingStopStyle
-import com.example.core.overlay.FloatingStopStyleStore
 import com.example.core.protocol.SwipeVisual
-import android.widget.FrameLayout
-import android.widget.ImageView
-import kotlin.math.abs
 
 /**
  * Foreground microphone service providing Stardive's ongoing live status notification
@@ -61,7 +56,6 @@ class StardiveSessionService : Service() {
     private var aiFeedbackGoodBtn: TextView? = null
     private var aiFeedbackNextBtn: TextView? = null
     private var activeStrokeBg: GradientDrawable? = null
-    private var pillLayoutParams: WindowManager.LayoutParams? = null
     private var actChip: TextView? = null
     private var hintChip: TextView? = null
     private var pointerOverlay: FloatingPointerOverlay? = null
@@ -178,12 +172,6 @@ class StardiveSessionService : Service() {
                     showPillIfPermitted()
                 }
                 updatePill(currentPhase, currentLabel, currentDetail, null, false)
-            }
-            ACTION_REFRESH_STOP_STYLE -> {
-                removePill()
-                if (isForegroundActive) {
-                    showPillIfPermitted()
-                }
             }
             else -> {
                 val notification = buildNotification("Listening", "Speak a command…", null, false)
@@ -344,11 +332,6 @@ class StardiveSessionService : Service() {
         pointerOverlay?.ensureAttached()
         flushPendingVisuals()
         if (pillView != null) return
-        val styleState = FloatingStopStyleStore.ensureLoaded(this)
-        if (styleState.style == FloatingStopStyle.CHARACTER_3D) {
-            showCharacterOrbPill(styleState.character)
-            return
-        }
         runCatching {
             val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
             windowManager = wm
@@ -669,7 +652,6 @@ class StardiveSessionService : Service() {
 
             wm.addView(root, params)
             pillView = root
-            pillLayoutParams = params
             pillLabel = title
             pillDetail = sub
             confirmRow = confirmContainer
@@ -694,160 +676,6 @@ class StardiveSessionService : Service() {
                     encodedOptions = savedOptions.orEmpty(),
                 )
             }
-        }
-    }
-
-    /** Renders the circular floating 3D character stop orb matching the user's reference picture. */
-    private fun showCharacterOrbPill(character: com.example.core.overlay.FloatingCharacter3D) {
-        runCatching {
-            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            windowManager = wm
-            val d = resources.displayMetrics.density
-            fun dp(v: Int): Int = (v * d).toInt()
-
-            val outerSize = dp(76)
-            val innerSize = dp(58)
-            val ringCol = character.ringColorHex.toInt()
-
-            val root = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-            }
-
-            val orbFrame = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(outerSize, outerSize)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#880B1220"))
-                    setStroke(dp(2).coerceAtLeast(2), Color.argb(190, Color.red(ringCol), Color.green(ringCol), Color.blue(ringCol)))
-                }
-                contentDescription = "Stop Stardive (${character.displayName}). Tap to stop, drag to move."
-            }
-
-            val img = ImageView(this).apply {
-                layoutParams = FrameLayout.LayoutParams(innerSize, innerSize, Gravity.CENTER)
-                setImageResource(character.drawableRes)
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#0E1B30"))
-                }
-                clipToOutline = true
-                outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-            }
-            orbFrame.addView(img)
-
-            // Tiny status label underneath when confirmation or feedback appears
-            val reasonView = TextView(this).apply {
-                setTextColor(Color.parseColor("#FEF3C7"))
-                textSize = 11f
-                maxLines = 2
-                maxWidth = dp(200)
-                gravity = Gravity.CENTER
-                setPadding(dp(8), dp(4), dp(8), dp(4))
-            }
-            val confirmContainer = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                visibility = View.GONE
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(Color.parseColor("#F20B1220"))
-                    setStroke(dp(1), Color.parseColor("#66F59E0B"))
-                }
-                setPadding(dp(8), dp(6), dp(8), dp(6))
-            }
-            val btnRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-            }
-            val cancelBtn = TextView(this).apply {
-                text = "Cancel"
-                textSize = 11f
-                setTextColor(Color.parseColor("#E2E8F0"))
-                setPadding(dp(10), dp(4), dp(10), dp(4))
-                setOnClickListener {
-                    onConfirmDecision?.invoke(false)
-                    hideConfirmationUi()
-                }
-            }
-            val allowBtn = TextView(this).apply {
-                text = "Allow"
-                textSize = 11f
-                setTextColor(Color.parseColor("#0B1220"))
-                setPadding(dp(10), dp(4), dp(10), dp(4))
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(Color.parseColor("#F59E0B"))
-                }
-                setOnClickListener {
-                    onConfirmDecision?.invoke(true)
-                    hideConfirmationUi()
-                }
-            }
-            btnRow.addView(cancelBtn)
-            btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(6), 1) })
-            btnRow.addView(allowBtn)
-            confirmContainer.addView(reasonView)
-            confirmContainer.addView(btnRow)
-
-            root.addView(orbFrame)
-            root.addView(confirmContainer)
-
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT,
-            ).apply {
-                gravity = Gravity.TOP or Gravity.END
-                x = dp(18)
-                y = dp(96)
-            }
-
-            var initialX = 0
-            var initialY = 0
-            var touchX = 0f
-            var touchY = 0f
-            var moved = false
-            orbFrame.setOnTouchListener { v, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialX = params.x
-                        initialY = params.y
-                        touchX = event.rawX
-                        touchY = event.rawY
-                        moved = false
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (touchX - event.rawX).toInt()
-                        val dy = (event.rawY - touchY).toInt()
-                        if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
-                        params.x = (initialX + dx).coerceAtLeast(0)
-                        params.y = (initialY + dy).coerceAtLeast(dp(12))
-                        runCatching { wm.updateViewLayout(root, params) }
-                        true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        if (!moved) {
-                            v.performClick()
-                            onStopRequested?.invoke()
-                        }
-                        true
-                    }
-                    else -> false
-                }
-            }
-
-            wm.addView(root, params)
-            pillView = root
-            pillLayoutParams = params
-            confirmRow = confirmContainer
-            confirmText = reasonView
-            activeStrokeBg = orbFrame.background as? GradientDrawable
         }
     }
 
@@ -884,53 +712,18 @@ class StardiveSessionService : Service() {
     ) {
         val density = resources.displayMetrics.density
         val isProtected = isScreenProtected
-        val offlineHybridReady = isProtected &&
-            com.example.core.offline.LocalProtectedScreenFallback.hasReadyOfflineModel(this)
-
-        pillView?.let { view ->
-            pillLayoutParams?.let { lp ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val wantGlassBlur = isProtected && !offlineHybridReady
-                    val hadBlur = (lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0
-                    if (wantGlassBlur != hadBlur) {
-                        if (wantGlassBlur) {
-                            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                            lp.blurBehindRadius = (18 * density).toInt().coerceAtLeast(12)
-                        } else {
-                            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-                            lp.blurBehindRadius = 0
-                        }
-                        runCatching { windowManager?.updateViewLayout(view, lp) }
-                    }
-                }
-            }
-        }
-
         val strokeColor = when {
-            offlineHybridReady -> "#E010B981"
             isProtected -> "#E038BDF8"
             needsApproval -> "#CCF59E0B"
             phase == AgentPhase.ERROR -> "#CCF43F5E"
             phase == AgentPhase.ACTING -> "#9934D399"
             else -> "#6638BDF8"
         }
-        activeStrokeBg?.setStroke(
-            (density * if (isProtected || needsApproval) 1.5f else 1f).toInt().coerceAtLeast(1),
-            Color.parseColor(strokeColor),
-        )
-        activeStrokeBg?.setColor(
-            Color.parseColor(
-                when {
-                    offlineHybridReady -> "#E60B1E1A"
-                    isProtected -> "#991E293B" // Translucent frosted glass sheen
-                    else -> "#F20B1220"
-                },
-            ),
-        )
+        activeStrokeBg?.setStroke((density * if (isProtected || needsApproval) 1.5f else 1f).toInt().coerceAtLeast(1), Color.parseColor(strokeColor))
+        activeStrokeBg?.setColor(Color.parseColor(if (isProtected) "#D01E293B" else "#F20B1220"))
 
         val color = when {
-            offlineHybridReady -> "#34D399"
-            isProtected -> "#7DD3FC"
+            isProtected -> "#38BDF8"
             phase == AgentPhase.LISTENING -> "#38BDF8"
             phase == AgentPhase.THINKING -> "#818CF8"
             phase == AgentPhase.ACTING -> "#34D399"
@@ -940,19 +733,21 @@ class StardiveSessionService : Service() {
             else -> "#38BDF8"
         }
         pillLabel?.apply {
-            text = when {
-                offlineHybridReady -> "Stardive · Offline AI Shield"
-                isProtected -> "Stardive · Glassy Shield (Hidden)"
-                countdown != null -> "$label · ${countdown}s"
-                else -> label
+            text = if (isProtected) {
+                "Stardive · Protected (Can't view)"
+            } else if (countdown != null) {
+                "$label · ${countdown}s"
+            } else {
+                label
             }
             setTextColor(Color.parseColor(color))
         }
-        pillDetail?.text = when {
-            offlineHybridReady -> "Protected screen checked strictly offline"
-            isProtected -> protectedReason.ifBlank { "No offline model — screen hidden from cloud" }.take(40)
-            needsApproval -> "Human approval required"
-            else -> detail.ifEmpty { "Drag to move · Stop to end" }.take(34)
+        pillDetail?.text = if (isProtected) {
+            protectedReason.ifBlank { "Secure screen — content hidden from AI" }.take(38)
+        } else if (needsApproval) {
+            "Human approval required"
+        } else {
+            detail.ifEmpty { "Drag to move · Stop to end" }.take(34)
         }
         confirmRow?.visibility = if (needsApproval && !isProtected) View.VISIBLE else View.GONE
         if (needsApproval && !isProtected) {
@@ -1035,7 +830,6 @@ class StardiveSessionService : Service() {
         protectedReason = ""
         pillView?.let { v -> runCatching { windowManager?.removeView(v) } }
         pillView = null
-        pillLayoutParams = null
         pillLabel = null
         pillDetail = null
         confirmRow = null
@@ -1065,7 +859,6 @@ class StardiveSessionService : Service() {
         private const val ACTION_SHOW_AI_FEEDBACK = "com.example.action.SHOW_AI_FEEDBACK"
         private const val ACTION_CLEAR_AI_FEEDBACK = "com.example.action.CLEAR_AI_FEEDBACK"
         private const val ACTION_SET_PROTECTED = "com.example.action.SET_PROTECTED"
-        private const val ACTION_REFRESH_STOP_STYLE = "com.example.action.REFRESH_STOP_STYLE"
         private const val EXTRA_PHASE = "phase"
         private const val EXTRA_LABEL = "label"
         private const val EXTRA_DETAIL = "detail"
@@ -1207,14 +1000,6 @@ class StardiveSessionService : Service() {
             if (!isForegroundActive || !Settings.canDrawOverlays(context)) return
             val intent = Intent(context, StardiveSessionService::class.java).apply {
                 action = ACTION_ENSURE_OVERLAY
-            }
-            runCatching { context.startService(intent) }
-        }
-
-        fun refreshStopStyle(context: Context) {
-            if (!isForegroundActive || !Settings.canDrawOverlays(context)) return
-            val intent = Intent(context, StardiveSessionService::class.java).apply {
-                action = ACTION_REFRESH_STOP_STYLE
             }
             runCatching { context.startService(intent) }
         }

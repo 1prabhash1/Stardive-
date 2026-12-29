@@ -7,8 +7,6 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.AlarmClock
-import com.example.core.appcontrol.AppSelfCommand
-import com.example.core.appcontrol.StardiveAppController
 import com.example.core.protocol.Action
 import com.example.core.protocol.PhoneControl
 import com.example.core.safety.ScreenPrivacyGuard
@@ -39,7 +37,6 @@ class OfflineAgentController(
     private val onSpeak: (String) -> Unit,
     private val onCaption: (String) -> Unit,
     private val onStatus: (String, String) -> Unit,
-    private val onAppSelfCommand: ((AppSelfCommand) -> String?)? = null,
 ) {
     private val scanner = OfflineScreenScanner(context, phone, llmEngine)
 
@@ -380,35 +377,6 @@ class OfflineAgentController(
                     OfflineActionLogStore.append(context, "RULE", "Read screen (${scan.source.label}, ${labels.size} items)", "OK")
                     reply(spoken)
                 }
-            }
-            is FixedOfflineCommand.AppControl -> {
-                val cmd = rule.command
-                val msg = when (cmd) {
-                    is AppSelfCommand.SwitchLogo -> {
-                        StardiveAppController.switchLogo(context, cmd.variant)
-                        "Switched Stardive app icon to ${cmd.variant.label}."
-                    }
-                    is AppSelfCommand.SetSkipCountdowns -> {
-                        OfflineModeStore.setSkipActionCountdowns(context, cmd.skip)
-                        if (cmd.skip) "Action countdowns disabled." else "Action countdowns enabled."
-                    }
-                    is AppSelfCommand.OpenScreen -> {
-                        StardiveAppController.requestNavigate(cmd.route)
-                        "Opening ${cmd.route.replace('_', ' ')}."
-                    }
-                    is AppSelfCommand.SwitchEngine -> {
-                        onAppSelfCommand?.invoke(cmd)
-                            ?: if (cmd.offline) "Already in Offline mode." else "Use Online toggle in Settings when connected."
-                    }
-                    is AppSelfCommand.SwitchInteractionMode -> {
-                        onAppSelfCommand?.invoke(cmd) ?: "Switched to ${cmd.modeWire} mode."
-                    }
-                    is AppSelfCommand.SwitchVoice -> {
-                        onAppSelfCommand?.invoke(cmd) ?: "Updated voice setting."
-                    }
-                }
-                OfflineActionLogStore.append(context, "RULE", msg.take(80), "OK")
-                reply(msg)
             }
         }
     }
