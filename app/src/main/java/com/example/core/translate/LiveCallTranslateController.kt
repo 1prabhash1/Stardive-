@@ -664,4 +664,28 @@ object LiveCallTranslateController {
         stopVoskOnly()
         whisperRecognizer?.stop()
     }
+
+    fun syncPrefs(prefs: CallTranslatePrefs) {
+        _state.value = _state.value.copy(
+            speakerSwitchEnabled = if (prefs.audioTranslateEnabled) _state.value.speakerSwitchEnabled else false,
+        )
+    }
+
+    fun openCircularBubbleForIncomingCall(
+        context: Context,
+        callerLabel: String,
+        callSource: String,
+    ) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        _state.value = _state.value.copy(
+            overlayVisible = true,
+            overlayMinimized = true,
+            statusNote = "$callerLabel ($callSource) · Tap bubble to translate",
+        )
+        runCatching {
+            LiveCallTranslateOverlay.show(ctx)
+        }
+    }
 }
+

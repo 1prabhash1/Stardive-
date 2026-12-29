@@ -57,6 +57,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TasksScreen
 import com.example.ui.screens.VoiceOutputScreen
 import com.example.ui.screens.WakeWordScreen
+import com.example.ui.screens.VisualReaderScreen
 import com.example.ui.screens.summarizePermissions
 import com.example.ui.theme.StardiveTheme
 
@@ -319,6 +320,7 @@ class MainActivity : ComponentActivity() {
                             onOpenPermissions = { navController.navigate(ROUTE_PERMISSIONS) },
                             onOpenLiveCallTranslate = { navController.navigate(ROUTE_LIVE_CALL_TRANSLATE) },
                             onOpenHintTour = { navController.navigate(ROUTE_HINT_TOUR) },
+                            onOpenVisualReader = { navController.navigate(ROUTE_VISUAL_READER) },
                             onSwitchAppLogo = { variant -> session.switchAppLogo(variant) },
                         )
                     }
@@ -520,6 +522,12 @@ class MainActivity : ComponentActivity() {
                             onBack = { navController.popBackStack() },
                         )
                     }
+
+                    composable(ROUTE_VISUAL_READER) {
+                        VisualReaderScreen(
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
                 }
             }
         }
@@ -596,5 +604,6 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_PERMISSIONS = "permissions"
         const val ROUTE_LIVE_CALL_TRANSLATE = "live_call_translate"
         const val ROUTE_HINT_TOUR = "hint_tour"
+        const val ROUTE_VISUAL_READER = "visual_reader"
     }
 }

@@ -1821,6 +1821,12 @@ class SessionController(application: Application) : AndroidViewModel(application
                     "open_permission_settings" -> AssistantToolHandlers.handleOpenPermissionSettings(appContext, args)
                     "ask_other_ai_screenshot" -> AssistantToolHandlers.handleAskOtherAiScreenshot(appContext, args)
                     "save_lesson" -> AssistantToolHandlers.handleSaveLesson(appContext, args)
+                    "check_app_update" -> AssistantToolHandlers.handleCheckAppUpdate(appContext, args)
+                    "show_visual_card" -> AssistantToolHandlers.handleShowVisualCard(appContext, args)
+                    "read_pdf_book" -> AssistantToolHandlers.handleReadPdfBook(appContext, args)
+                    "lookup_contact" -> AssistantToolHandlers.handleLookupContact(appContext, args)
+                    "send_direct_sms" -> AssistantToolHandlers.handleSendDirectSms(appContext, args)
+                    "find_share_media" -> AssistantToolHandlers.handleFindShareMedia(appContext, args)
                     "control_stardive_app" -> handleControlStardiveApp(args)
                     else -> null
                 }
@@ -2033,6 +2039,12 @@ class SessionController(application: Application) : AndroidViewModel(application
                     "open_permission_settings" -> AssistantToolHandlers.handleOpenPermissionSettings(appContext, args)
                     "ask_other_ai_screenshot" -> AssistantToolHandlers.handleAskOtherAiScreenshot(appContext, args)
                     "save_lesson" -> AssistantToolHandlers.handleSaveLesson(appContext, args)
+                    "check_app_update" -> AssistantToolHandlers.handleCheckAppUpdate(appContext, args)
+                    "show_visual_card" -> AssistantToolHandlers.handleShowVisualCard(appContext, args)
+                    "read_pdf_book" -> AssistantToolHandlers.handleReadPdfBook(appContext, args)
+                    "lookup_contact" -> AssistantToolHandlers.handleLookupContact(appContext, args)
+                    "send_direct_sms" -> AssistantToolHandlers.handleSendDirectSms(appContext, args)
+                    "find_share_media" -> AssistantToolHandlers.handleFindShareMedia(appContext, args)
                     "control_stardive_app" -> handleControlStardiveApp(args)
                     else -> null
                 }
