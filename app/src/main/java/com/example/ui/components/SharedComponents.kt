@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -159,7 +160,7 @@ fun ModelPickersCard(
 
     Column(modifier = modifier) {
         NeonGlassCard(
-            cornerRadius = 18.dp,
+            cornerRadius = 22.dp,
             accent = HorizonCyan,
             secondaryAccent = AuroraIndigo,
             modifier = Modifier.fillMaxWidth(),
@@ -168,8 +169,8 @@ fun ModelPickersCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = ScrollableRectMinHeight)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .heightIn(min = 58.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
                     .testTag("action_model_row"),
             ) {
                 Box(
@@ -218,9 +219,9 @@ fun ModelPickersCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = ScrollableRectMinHeight)
+                        .heightIn(min = 58.dp)
                         .clickable(enabled = enabled) { showVoiceMenu = true }
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                         .testTag("voice_model_row"),
                 ) {
                     Box(
@@ -546,3 +547,4 @@ fun ViewMoreToggleButton(
         )
     }
 }
+

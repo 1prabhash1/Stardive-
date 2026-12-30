@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -28,7 +27,6 @@ import com.example.R
 import com.example.ui.components.NeonGlassBackground
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonGlassTopBar
-import com.example.ui.components.ScrollableRectMinHeight
 import com.example.ui.theme.AuroraIndigo
 import com.example.ui.theme.HorizonCyan
 import com.example.ui.theme.NeonBlue
@@ -77,12 +75,10 @@ fun RecentTapsScreen(
                 if (taps.isEmpty()) {
                     item {
                         NeonGlassCard(
-                            cornerRadius = 18.dp,
+                            cornerRadius = 22.dp,
                             accent = HorizonCyan,
                             secondaryAccent = AuroraIndigo,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = ScrollableRectMinHeight),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 text = stringResource(R.string.recent_taps_empty),
@@ -95,18 +91,16 @@ fun RecentTapsScreen(
                 } else {
                     items(taps) { entry ->
                         NeonGlassCard(
-                            cornerRadius = 18.dp,
+                            cornerRadius = 16.dp,
                             accent = NeonBlue,
                             secondaryAccent = AuroraIndigo,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = ScrollableRectMinHeight),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 text = entry,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = StarlightWhite,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             )
                         }
                     }

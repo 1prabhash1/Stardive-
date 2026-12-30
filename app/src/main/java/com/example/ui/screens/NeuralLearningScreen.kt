@@ -120,7 +120,7 @@ fun NeuralLearningScreen(
             ) {
                 item {
                     NeonGlassCard(
-                        cornerRadius = 18.dp,
+                        cornerRadius = 20.dp,
                         accent = AuroraIndigo,
                         secondaryAccent = HorizonCyan,
                         glowEnabled = false,
@@ -272,7 +272,7 @@ fun NeuralLearningScreen(
                 if (snapshot.recentEvents.isEmpty()) {
                     item {
                         NeonGlassCard(
-                            cornerRadius = 18.dp,
+                            cornerRadius = 20.dp,
                             accent = HorizonCyan,
                             glowEnabled = false,
                             modifier = Modifier
@@ -326,7 +326,7 @@ fun NeuralLearningScreen(
         AlertDialog(
             onDismissRequest = { confirmReset = false },
             containerColor = SurfaceElevated,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(24.dp),
             title = { Text(stringResource(R.string.neural_reset_title), color = StarlightWhite) },
             text = { Text(stringResource(R.string.neural_reset_body), color = StarlightMuted) },
             confirmButton = {

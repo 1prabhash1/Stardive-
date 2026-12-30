@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -92,17 +93,11 @@ import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.NeonBlue
 import com.example.ui.theme.Obsidian
 import com.example.ui.theme.SignalEmerald
-import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.StarlightMuted
 import com.example.ui.theme.StarlightWhite
 
 /**
- * Standard minimum height for scrollable item rectangles, matching Settings' API Setup & Keys card.
- */
-val ScrollableRectMinHeight: Dp = 68.dp
-
-/**
- * Solar Cosmos obsidian background (#0B0502 -> #030201 -> #000000) shared across all pages.
+ * Clean midnight navy gradient background (#071426 -> #020916) without outer glow auras.
  */
 @Composable
 fun NeonGlassBackground(
@@ -116,8 +111,8 @@ fun NeonGlassBackground(
             .background(
                 Brush.verticalGradient(
                     0.0f to DeepSpace,
-                    0.35f to Obsidian,
-                    1.0f to Color.Black,
+                    0.42f to Obsidian,
+                    1.0f to Obsidian,
                 ),
             ),
         content = content,
@@ -125,10 +120,11 @@ fun NeonGlassBackground(
 }
 
 /**
- * Reusable Solar obsidian glass surface matching SolarGlassCard (18.dp radius by default).
+ * Reusable diagonal translucent glass surface with crisp gradient border
+ * and subtle top internal highlight (no outer halo glow).
  */
 fun Modifier.neonGlassSurface(
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = 22.dp,
     accent: Color = HorizonCyan,
     secondaryAccent: Color = NeonBlue,
     highlighted: Boolean = false,
@@ -153,17 +149,17 @@ fun Modifier.neonGlassSurface(
             val borderBrush = if (highlighted) {
                 Brush.linearGradient(
                     colors = listOf(
-                        accent.copy(alpha = 0.88f),
-                        secondaryAccent.copy(alpha = 0.68f),
-                        accent.copy(alpha = 0.62f),
+                        accent.copy(alpha = 0.95f),
+                        secondaryAccent.copy(alpha = 0.72f),
+                        accent.copy(alpha = 0.68f),
                     ),
                 )
             } else {
                 Brush.linearGradient(
                     colors = listOf(
-                        BorderSubtle,
-                        BorderSubtle.copy(alpha = 0.85f),
-                        BorderSubtle,
+                        accent.copy(alpha = 0.44f),
+                        MutedSlate.copy(alpha = 0.78f),
+                        secondaryAccent.copy(alpha = 0.36f),
                     ),
                 )
             }
@@ -215,7 +211,7 @@ fun Modifier.neonGlassSurface(
 @Composable
 fun NeonGlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = 22.dp,
     accent: Color = HorizonCyan,
     secondaryAccent: Color = NeonBlue,
     highlighted: Boolean = false,
@@ -369,7 +365,11 @@ fun NeonGlassTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(DeepSpace.copy(alpha = 0.85f))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(GlassOverlayBar, DeepSpace.copy(alpha = 0.72f)),
+                ),
+            )
             .statusBarsPadding(),
     ) {
         Row(
@@ -378,38 +378,29 @@ fun NeonGlassTopBar(
                 .fillMaxWidth()
                 .widthIn(max = 680.dp)
                 .align(Alignment.CenterHorizontally)
-                .heightIn(min = 60.dp)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             if (onBack != null) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(GlassFillTop)
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-                        .clickable(onClick = onBack)
-                        .then(if (backTestTag != null) Modifier.testTag(backTestTag) else Modifier),
+                NeonGlassIconButton(
+                    onClick = onBack,
+                    modifier = if (backTestTag != null) Modifier.testTag(backTestTag) else Modifier,
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
-                        tint = NeonBlue,
+                        tint = StarlightWhite,
                         modifier = Modifier.size(20.dp),
                     )
                 }
                 Spacer(Modifier.width(12.dp))
             } else {
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(6.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    fontFamily = SpaceGroteskFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp,
+                    style = MaterialTheme.typography.titleLarge,
                     color = StarlightWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -417,7 +408,7 @@ fun NeonGlassTopBar(
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = subtitleColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -434,7 +425,17 @@ fun NeonGlassTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(BorderSubtle.copy(alpha = 0.55f)),
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            MutedSlate,
+                            HorizonCyan.copy(alpha = 0.35f),
+                            MutedSlate,
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
         )
     }
 }
@@ -806,22 +807,22 @@ fun NeonSectionHeader(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier.padding(start = 2.dp, bottom = 2.dp),
+        modifier = modifier.padding(start = 6.dp, bottom = 2.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(width = 3.dp, height = 13.dp)
+                .size(6.dp)
                 .clip(CircleShape)
                 .background(accent),
         )
         Text(
             text = title.uppercase(),
             fontFamily = JetBrainsMonoFontFamily,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Medium,
             fontSize = 11.sp,
             lineHeight = 14.sp,
-            letterSpacing = 1.2.sp,
-            color = NeonBlue,
+            letterSpacing = 1.4.sp,
+            color = StarlightMuted,
         )
     }
 }
@@ -834,7 +835,7 @@ fun NeonGlassDivider(
     modifier: Modifier = Modifier,
 ) {
     HorizontalDivider(
-        color = BorderSubtle.copy(alpha = 0.5f),
+        color = MutedSlate.copy(alpha = 0.85f),
         thickness = 1.dp,
         modifier = modifier,
     )
@@ -1015,3 +1016,4 @@ fun StardiveSliderSwitch(
         }
     }
 }
+

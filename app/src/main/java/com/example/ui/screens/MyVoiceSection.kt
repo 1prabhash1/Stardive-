@@ -91,7 +91,6 @@ import com.example.ui.theme.SignalCrimson
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.StarlightMuted
 import com.example.ui.theme.StarlightWhite
-import com.example.ui.theme.SurfaceElevated
 import java.util.Locale
 
 @Composable
@@ -200,7 +199,7 @@ fun MyVoiceSection(
         )
 
         NeonGlassCard(
-            cornerRadius = 18.dp,
+            cornerRadius = 20.dp,
             accent = when {
                 isActiveSpeaker -> SignalEmerald
                 canUseMyVoice -> HorizonCyan
@@ -824,8 +823,7 @@ fun MyVoiceSection(
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            containerColor = SurfaceElevated,
-            shape = RoundedCornerShape(18.dp),
+            containerColor = DeepSpace,
             title = {
                 Text("Delete my voice?", color = StarlightWhite, fontWeight = FontWeight.Bold)
             },

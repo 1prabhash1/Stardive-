@@ -1,24 +1,17 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,38 +24,42 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.core.offline.OfflineModelSpec
+import com.example.ui.components.NeonGlassCard
+import com.example.ui.components.NeonGlassDivider
+import com.example.ui.components.NeonGlowBadge
+import com.example.ui.components.NeonSectionHeader
 import com.example.ui.components.StardiveSliderSwitch
+import com.example.ui.theme.AuroraIndigo
+import com.example.ui.theme.DeepSpace
+import com.example.ui.theme.HorizonCyan
+import com.example.ui.theme.NeonBlue
+import com.example.ui.theme.Obsidian
+import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.SignalEmerald
+import com.example.ui.theme.StarlightMuted
+import com.example.ui.theme.StarlightWhite
 
 /**
- * Solar obsidian/amber Online / Offline sliding toggle rectangle matching every other Settings card.
- * Supports both horizontal swipe drag and tap selection.
+ * Prominent Online / Offline segmented pill matching the neon glass Settings layout.
  */
 @Composable
 internal fun OnlineOfflineModeToggle(
@@ -71,93 +68,32 @@ internal fun OnlineOfflineModeToggle(
     onSelectOffline: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val activeAccent = SolarPalette.SolarOrange
-    val density = LocalDensity.current
-
-    BoxWithConstraints(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(SOLAR_SETTINGS_CARD_RADIUS))
-            .background(SolarPalette.CardSurface)
-            .border(1.dp, SolarPalette.CardBorder, RoundedCornerShape(SOLAR_SETTINGS_CARD_RADIUS))
-            .padding(4.dp)
-            .testTag("settings_mode_slider"),
+            .clip(RoundedCornerShape(22.dp))
+            .background(DeepSpace.copy(alpha = 0.72f))
+            .border(1.dp, NeonBlue.copy(alpha = 0.25f), RoundedCornerShape(22.dp))
+            .padding(3.dp),
     ) {
-        val segmentWidth = maxWidth / 2f
-        val segmentWidthPx = with(density) { segmentWidth.toPx() }.coerceAtLeast(1f)
-        var dragX by remember { mutableFloatStateOf(0f) }
-
-        val thumbOffset by animateDpAsState(
-            targetValue = if (isOffline) segmentWidth else 0.dp,
-            animationSpec = spring(
-                dampingRatio = 0.74f,
-                stiffness = Spring.StiffnessMediumLow,
-            ),
-            label = "online_offline_thumb_offset",
+        ToggleHalf(
+            selected = !isOffline,
+            title = stringResource(R.string.engine_toggle_online),
+            subtitle = stringResource(R.string.engine_toggle_online_sub),
+            isOfflineHalf = false,
+            onClick = onSelectOnline,
+            testTag = "settings_mode_online_button",
+            modifier = Modifier.weight(1f),
         )
-        val thumbBorder by animateColorAsState(
-            targetValue = activeAccent.copy(alpha = 0.85f),
-            animationSpec = tween(220),
-            label = "online_offline_thumb_border",
+        ToggleHalf(
+            selected = isOffline,
+            title = stringResource(R.string.engine_toggle_offline),
+            subtitle = stringResource(R.string.engine_toggle_offline_sub),
+            isOfflineHalf = true,
+            onClick = onSelectOffline,
+            testTag = "settings_mode_offline_button",
+            modifier = Modifier.weight(1f),
         )
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .pointerInput(isOffline) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset -> dragX = offset.x },
-                        onHorizontalDrag = { _, dragAmount ->
-                            dragX += dragAmount
-                            val targetOffline = dragX >= segmentWidthPx
-                            if (targetOffline != isOffline) {
-                                if (targetOffline) onSelectOffline() else onSelectOnline()
-                            }
-                        },
-                    )
-                },
-        ) {
-            Box(
-                modifier = Modifier
-                    .offset(x = thumbOffset)
-                    .width(segmentWidth)
-                    .height(SOLAR_SCROLL_RECT_MIN_HEIGHT)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                activeAccent.copy(alpha = 0.22f),
-                                SolarPalette.CardSurfaceElevated,
-                            ),
-                        ),
-                    )
-                    .border(1.5.dp, thumbBorder, RoundedCornerShape(14.dp)),
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                ToggleHalf(
-                    selected = !isOffline,
-                    title = stringResource(R.string.engine_toggle_online),
-                    subtitle = stringResource(R.string.engine_toggle_online_sub),
-                    isOfflineHalf = false,
-                    onClick = onSelectOnline,
-                    testTag = "settings_mode_online_button",
-                    modifier = Modifier.weight(1f),
-                )
-                ToggleHalf(
-                    selected = isOffline,
-                    title = stringResource(R.string.engine_toggle_offline),
-                    subtitle = stringResource(R.string.engine_toggle_offline_sub),
-                    isOfflineHalf = true,
-                    onClick = onSelectOffline,
-                    testTag = "settings_mode_offline_button",
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
     }
 }
 
@@ -171,14 +107,27 @@ private fun ToggleHalf(
     testTag: String,
     modifier: Modifier = Modifier,
 ) {
-    val activeAccent = SolarPalette.SolarOrange
+    val activeAccent = if (isOfflineHalf) SignalEmerald else HorizonCyan
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) activeAccent else Color.Transparent,
+        animationSpec = tween(220),
+        label = "toggle_border",
+    )
+    val bgTop = if (selected) activeAccent.copy(alpha = 0.22f) else Color.Transparent
+    val bgBottom = if (selected) DeepSpace.copy(alpha = 0.85f) else Color.Transparent
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
-            .heightIn(min = SOLAR_SCROLL_RECT_MIN_HEIGHT)
-            .clip(RoundedCornerShape(14.dp))
+            .heightIn(min = 66.dp)
+            .clip(RoundedCornerShape(19.dp))
+            .background(Brush.verticalGradient(listOf(bgTop, bgBottom)))
+            .border(
+                width = if (selected) 2.dp else 0.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(19.dp),
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(testTag),
@@ -186,21 +135,21 @@ private fun ToggleHalf(
         Icon(
             imageVector = if (isOfflineHalf) Icons.Rounded.CloudOff else Icons.Rounded.Cloud,
             contentDescription = null,
-            tint = if (selected) activeAccent else SolarPalette.TextDim,
-            modifier = Modifier.size(22.dp),
+            tint = if (selected) activeAccent else StarlightMuted,
+            modifier = Modifier.size(24.dp),
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = if (selected) SolarPalette.TextWhite else SolarPalette.TextWarmMuted,
+                color = if (selected) StarlightWhite else StarlightMuted,
                 maxLines = 1,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (selected) SolarPalette.TextWarmMuted else SolarPalette.TextDim,
+                color = if (selected) StarlightWhite.copy(alpha = 0.82f) else StarlightMuted.copy(alpha = 0.72f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -209,101 +158,35 @@ private fun ToggleHalf(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(22.dp)
                     .clip(CircleShape)
-                    .background(SolarPalette.ReadyGreen),
+                    .background(activeAccent),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = "$title active",
-                    tint = SolarPalette.VoidBlack,
-                    modifier = Modifier.size(13.dp),
+                    tint = Obsidian,
+                    modifier = Modifier.size(14.dp),
                 )
             }
         }
     }
 }
 
-/**
- * Shared Model Specification toggle row placed inside the Active Engine card
- * in BOTH Online and Offline modes.
- */
-@Composable
-internal fun ActiveEngineSpecRow(
-    specificationEnabled: Boolean,
-    onToggleSpecification: (Boolean) -> Unit,
-    onOpenModelSpecification: () -> Unit,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = SOLAR_SCROLL_RECT_MIN_HEIGHT)
-            .clickable(onClick = onOpenModelSpecification)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag("settings_model_spec_row"),
-    ) {
-        SolarIconBadge(
-            icon = Icons.Rounded.Tune,
-            accent = if (specificationEnabled) SolarPalette.SolarOrange else SolarPalette.TextDim,
-            size = 34.dp,
-            iconSize = 18.dp,
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Model Specification",
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = SolarPalette.TextWhite,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = if (specificationEnabled) "Custom routing on · Tap to edit" else "Assign models per task",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (specificationEnabled) SolarPalette.AmberGlow else SolarPalette.TextWarmMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        StardiveSliderSwitch(
-            checked = specificationEnabled,
-            onCheckedChange = onToggleSpecification,
-            checkedAccent = SolarPalette.SolarOrange,
-            uncheckedAccent = SolarPalette.TextDim,
-            modifier = Modifier.testTag("active_engine_spec_switch"),
-        )
-        Spacer(Modifier.width(4.dp))
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = "Open Model Specification",
-            tint = SolarPalette.TextDim,
-            modifier = Modifier.size(18.dp),
-        )
-    }
-}
-
 @Composable
 internal fun OfflineSettingsDashboard(
+    activeModelLabel: String,
     activeModelReady: Boolean,
-    availableModels: List<OfflineModelSpec>,
-    downloadedModelIds: Set<String>,
-    activeModelId: String?,
-    onSelectOfflineModel: (String?) -> Unit,
-    activeVoskLabel: String,
-    activeOutputLabel: String,
-    useOfflineForProtectedScreens: Boolean,
+    voskInstalledCount: Int,
+    piperInstalledCount: Int,
+    myVoiceReady: Boolean,
     skipCountdowns: Boolean,
     permissionsCompleted: Int,
     permissionsTotal: Int,
     actionLogCount: Int,
-    onToggleProtectedScreenHybrid: (Boolean) -> Unit,
     onToggleSkipCountdowns: (Boolean) -> Unit,
     onOpenModels: () -> Unit,
-    onOpenVoiceInput: () -> Unit,
-    onOpenVoiceOutput: () -> Unit,
+    onOpenSpeech: () -> Unit,
     onOpenPermissions: () -> Unit,
     onOpenControlLog: () -> Unit,
 ) {
@@ -313,99 +196,80 @@ internal fun OfflineSettingsDashboard(
             .fillMaxWidth()
             .padding(horizontal = 20.dp),
     ) {
-        // 1. ACTIVE ENGINE (identical full-width sliding carousel + options card to Online mode)
-        SolarSettingsSectionBlock(
-            title = stringResource(R.string.section_active_engine),
-            accent = SolarPalette.SolarOrange,
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OfflineEngineCarousel(
-                    availableModels = availableModels,
-                    downloadedModelIds = downloadedModelIds,
-                    activeModelId = activeModelId,
-                    onSelectOfflineModel = onSelectOfflineModel,
-                    onOpenModels = onOpenModels,
-                )
-
-                SolarGlassCard(
-                    cornerRadius = SOLAR_SETTINGS_CARD_RADIUS,
-                    accent = SolarPalette.SolarOrange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("offline_settings_active_engine_card"),
+        // ACTIVE ENGINE
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NeonSectionHeader(title = stringResource(R.string.section_active_engine), accent = SignalEmerald)
+            NeonGlassCard(
+                cornerRadius = 22.dp,
+                accent = if (activeModelReady) SignalEmerald else SignalAmber,
+                highlighted = true,
+                glowEnabled = activeModelReady,
+                onClick = onOpenModels,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("offline_settings_active_engine_card"),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(16.dp),
                 ) {
-                    Column {
-                        OfflineEngineOptionsSlider(
-                            availableModels = availableModels,
-                            downloadedModelIds = downloadedModelIds,
-                            activeModelId = activeModelId,
-                            onSelectOfflineModel = onSelectOfflineModel,
-                            onOpenModels = onOpenModels,
-                            modifier = Modifier.padding(top = 12.dp),
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background((if (activeModelReady) SignalEmerald else SignalAmber).copy(alpha = 0.22f))
+                            .border(
+                                1.5.dp,
+                                (if (activeModelReady) SignalEmerald else SignalAmber).copy(alpha = 0.65f),
+                                RoundedCornerShape(14.dp),
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Memory,
+                            contentDescription = null,
+                            tint = if (activeModelReady) SignalEmerald else SignalAmber,
+                            modifier = Modifier.size(28.dp),
                         )
-                        SolarGlassDivider(modifier = Modifier.padding(start = 62.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = SOLAR_SCROLL_RECT_MIN_HEIGHT)
-                                .clickable { onToggleProtectedScreenHybrid(!useOfflineForProtectedScreens) }
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                .testTag("offline_protected_hybrid_row"),
-                        ) {
-                            SolarIconBadge(
-                                icon = Icons.Rounded.VisibilityOff,
-                                accent = if (useOfflineForProtectedScreens) SolarPalette.SolarOrange else SolarPalette.TextDim,
-                                size = 34.dp,
-                                iconSize = 18.dp,
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Use with Online (Protected)",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
-                                    color = SolarPalette.TextWhite,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = when {
-                                        useOfflineForProtectedScreens && activeModelReady ->
-                                            "Active — offline model views protected screens"
-                                        useOfflineForProtectedScreens ->
-                                            "Download an offline model or use glassy privacy"
-                                        else ->
-                                            "Let offline model safely handle protected screens"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (useOfflineForProtectedScreens) SolarPalette.AmberGlow else SolarPalette.TextWarmMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            StardiveSliderSwitch(
-                                checked = useOfflineForProtectedScreens,
-                                onCheckedChange = onToggleProtectedScreenHybrid,
-                                checkedAccent = SolarPalette.SolarOrange,
-                                uncheckedAccent = SolarPalette.TextDim,
-                                modifier = Modifier.testTag("offline_protected_hybrid_switch"),
-                            )
-                        }
                     }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = "Offline Model",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = StarlightWhite,
+                        )
+                        Text(
+                            text = activeModelLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StarlightMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        NeonGlowBadge(
+                            text = if (activeModelReady) "✓ Active" else "Setup Needed",
+                            accent = if (activeModelReady) SignalEmerald else SignalAmber,
+                        )
+                    }
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Manage offline models",
+                        tint = StarlightMuted,
+                    )
                 }
             }
         }
 
-        // 2. ENGINE SETUP (mirrors Online API Setup & Keys card)
-        SolarSettingsSectionBlock(
-            title = stringResource(R.string.section_engine_setup),
-            accent = SolarPalette.SolarOrange,
-        ) {
-            SolarGlassCard(
-                cornerRadius = SOLAR_SETTINGS_CARD_RADIUS,
-                accent = if (activeModelReady) SolarPalette.ReadyGreen else SolarPalette.SolarOrange,
+        // ENGINE SETUP
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NeonSectionHeader(title = stringResource(R.string.section_engine_setup), accent = HorizonCyan)
+            NeonGlassCard(
+                cornerRadius = 20.dp,
+                accent = NeonBlue,
                 onClick = onOpenModels,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -414,52 +278,49 @@ internal fun OfflineSettingsDashboard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = SOLAR_SCROLL_RECT_MIN_HEIGHT)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
-                    SolarIconBadge(
-                        icon = Icons.Rounded.Download,
-                        accent = if (activeModelReady) SolarPalette.ReadyGreen else SolarPalette.SolarOrange,
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(HorizonCyan.copy(alpha = 0.16f)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = HorizonCyan,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Download Model",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = SolarPalette.TextWhite,
+                            color = StarlightWhite,
                         )
                         Text(
                             text = "Approved Hugging Face catalog, Vision & OCR",
                             style = MaterialTheme.typography.bodySmall,
-                            color = SolarPalette.TextWarmMuted,
+                            color = StarlightMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    SolarBadgePill(
-                        text = if (activeModelReady) "Ready" else "Browse",
-                        accent = if (activeModelReady) SolarPalette.ReadyGreen else SolarPalette.AmberGlow,
-                    )
-                    Icon(
-                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = SolarPalette.TextDim,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    CompactActionPill(label = "Browse", accent = HorizonCyan)
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = StarlightMuted)
                 }
             }
         }
 
-        // 3. VOICE PACKAGE (identical 2-row 18.dp card to Online mode)
-        SolarSettingsSectionBlock(
-            title = stringResource(R.string.section_voice_packages),
-            accent = SolarPalette.SolarOrange,
-        ) {
-            SolarGlassCard(
-                cornerRadius = SOLAR_SETTINGS_CARD_RADIUS,
-                accent = SolarPalette.SolarOrange,
+        // VOICE PACKAGES (All offline speech lives inside Offline Mode)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NeonSectionHeader(title = stringResource(R.string.section_voice_packages), accent = AuroraIndigo)
+            NeonGlassCard(
+                cornerRadius = 20.dp,
+                accent = AuroraIndigo,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column {
@@ -468,93 +329,77 @@ internal fun OfflineSettingsDashboard(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = SOLAR_SCROLL_RECT_MIN_HEIGHT)
-                            .clickable(onClick = onOpenVoiceInput)
+                            .heightIn(min = 66.dp)
+                            .clickable(onClick = onOpenSpeech)
                             .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .testTag("offline_settings_vosk_row"),
+                            .testTag("offline_settings_voice_package_row"),
                     ) {
-                        SolarIconBadge(
-                            icon = Icons.Rounded.Mic,
-                            accent = SolarPalette.SolarOrange,
-                            size = 36.dp,
-                            iconSize = 18.dp,
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(AuroraIndigo.copy(alpha = 0.22f))
+                                .border(1.dp, AuroraIndigo.copy(alpha = 0.5f), CircleShape),
+                        ) {
+                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = AuroraIndigo, modifier = Modifier.size(22.dp))
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Voice Input",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = SolarPalette.TextWhite,
+                                text = "Voice Package & My Voice",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = StarlightWhite,
                             )
                             Text(
-                                text = activeVoskLabel,
+                                text = "$piperInstalledCount Piper voice(s)" + if (myVoiceReady) " · My Voice ready" else "",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = SolarPalette.TextWarmMuted,
+                                color = StarlightMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Icon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "Configure offline voice input",
-                            tint = SolarPalette.TextDim,
-                            modifier = Modifier.size(18.dp),
+                        CompactActionPill(
+                            label = if (piperInstalledCount > 0) "Manage" else "Download",
+                            accent = AuroraIndigo,
                         )
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = StarlightMuted)
                     }
-
-                    SolarGlassDivider(modifier = Modifier.padding(start = 64.dp))
-
+                    NeonGlassDivider(modifier = Modifier.padding(start = 72.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = SOLAR_SCROLL_RECT_MIN_HEIGHT)
-                            .clickable(onClick = onOpenVoiceOutput)
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .testTag("offline_settings_voice_package_row"),
+                            .heightIn(min = 60.dp)
+                            .clickable(onClick = onOpenSpeech)
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .testTag("offline_settings_vosk_row"),
                     ) {
-                        SolarIconBadge(
-                            icon = Icons.Rounded.RecordVoiceOver,
-                            accent = SolarPalette.AmberGlow,
-                            size = 36.dp,
-                            iconSize = 18.dp,
+                        Text(
+                            text = "Speech Input (Vosk)",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = StarlightWhite,
+                            modifier = Modifier.weight(1f),
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Voice Output",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = SolarPalette.TextWhite,
-                            )
-                            Text(
-                                text = activeOutputLabel,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SolarPalette.TextWarmMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Icon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "Configure offline voice output",
-                            tint = SolarPalette.TextDim,
-                            modifier = Modifier.size(18.dp),
+                        Text(
+                            text = if (voskInstalledCount > 0) "$voskInstalledCount installed" else "Download",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (voskInstalledCount > 0) SignalEmerald else HorizonCyan,
                         )
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = StarlightMuted)
                     }
                 }
             }
         }
 
-        // 4. PERMISSIONS & CONTROL (identical 18.dp card to Online mode)
-        val permDone = permissionsCompleted == permissionsTotal
-        val permAccent = if (permDone) SolarPalette.ReadyGreen else SolarPalette.WarningAmber
-        SolarSettingsSectionBlock(
-            title = stringResource(R.string.section_system),
-            accent = permAccent,
-        ) {
-            SolarGlassCard(
-                cornerRadius = SOLAR_SETTINGS_CARD_RADIUS,
-                accent = permAccent,
-                highlighted = !permDone,
+        // PERMISSIONS (all permissions as in Online mode)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NeonSectionHeader(title = stringResource(R.string.section_system), accent = SignalEmerald)
+            val permDone = permissionsCompleted == permissionsTotal
+            NeonGlassCard(
+                cornerRadius = 20.dp,
+                accent = if (permDone) SignalEmerald else HorizonCyan,
                 onClick = onOpenPermissions,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -563,44 +408,44 @@ internal fun OfflineSettingsDashboard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = SOLAR_SCROLL_RECT_MIN_HEIGHT)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
-                    SolarIconBadge(icon = Icons.Rounded.VerifiedUser, accent = permAccent)
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = null,
+                        tint = if (permDone) SignalEmerald else HorizonCyan,
+                        modifier = Modifier.size(24.dp),
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Permissions & Control",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = SolarPalette.TextWhite,
+                            color = StarlightWhite,
                         )
                         Text(
-                            text = if (permDone) "All complete" else "${permissionsTotal - permissionsCompleted} remaining",
+                            text = "Complete all required permissions for offline control",
                             style = MaterialTheme.typography.bodySmall,
-                            color = SolarPalette.TextWarmMuted,
+                            color = StarlightMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    SolarBadgePill(text = "$permissionsCompleted/$permissionsTotal", accent = permAccent)
-                    Icon(
-                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = "Open Permissions & Control",
-                        tint = SolarPalette.TextDim,
-                        modifier = Modifier.size(18.dp),
+                    CompactActionPill(
+                        label = "$permissionsCompleted/$permissionsTotal",
+                        accent = if (permDone) SignalEmerald else SignalAmber,
                     )
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = StarlightMuted)
                 }
             }
         }
 
-        // 5. SAFETY (identical 18.dp card to Online mode)
-        val safeAccent = if (skipCountdowns) SolarPalette.WarningAmber else SolarPalette.SolarOrange
-        SolarSettingsSectionBlock(
-            title = stringResource(R.string.section_safety),
-            accent = safeAccent,
-        ) {
-            SolarGlassCard(
-                cornerRadius = SOLAR_SETTINGS_CARD_RADIUS,
+        // SAFETY — Toggle to skip action countdown (matching Online mode)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NeonSectionHeader(title = stringResource(R.string.section_safety), accent = if (skipCountdowns) SignalAmber else SignalEmerald)
+            val safeAccent = if (skipCountdowns) SignalAmber else SignalEmerald
+            NeonGlassCard(
+                cornerRadius = 22.dp,
                 accent = safeAccent,
                 highlighted = skipCountdowns,
                 modifier = Modifier
@@ -612,73 +457,96 @@ internal fun OfflineSettingsDashboard(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = SOLAR_SCROLL_RECT_MIN_HEIGHT)
+                        .heightIn(min = 68.dp)
                         .clickable { onToggleSkipCountdowns(!skipCountdowns) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(16.dp),
                 ) {
-                    SolarIconBadge(icon = Icons.Rounded.Shield, accent = safeAccent, size = 36.dp, iconSize = 19.dp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(safeAccent.copy(alpha = 0.2f)),
+                    ) {
+                        Icon(Icons.Rounded.Shield, contentDescription = null, tint = safeAccent, modifier = Modifier.size(26.dp))
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = stringResource(R.string.label_skip_countdowns),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = SolarPalette.TextWhite,
+                            text = "Safety Diagnostic Permission",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = StarlightWhite,
                         )
                         Text(
-                            text = if (skipCountdowns) "Runs immediately" else "Shows countdown first",
+                            text = if (skipCountdowns) "Action countdown skipped · Runs immediately" else "Skip action countdown before offline steps",
                             style = MaterialTheme.typography.bodySmall,
-                            color = SolarPalette.TextWarmMuted,
+                            color = StarlightMuted,
                         )
                     }
                     StardiveSliderSwitch(
                         checked = skipCountdowns,
                         onCheckedChange = onToggleSkipCountdowns,
-                        checkedAccent = SolarPalette.WarningAmber,
-                        uncheckedAccent = SolarPalette.TextDim,
+                        checkedAccent = SignalAmber,
                         modifier = Modifier.testTag("offline_skip_countdowns_switch"),
                     )
                 }
             }
         }
 
-        // 6. DIAGNOSTICS (identical Solar card to Online mode)
-        SolarSettingsSectionBlock(
-            title = stringResource(R.string.section_diagnostics),
-            accent = SolarPalette.SolarOrange,
-        ) {
-            SolarGlassCard(
-                cornerRadius = SOLAR_SETTINGS_CARD_RADIUS,
-                accent = SolarPalette.SolarOrange,
-                onClick = onOpenControlLog,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("offline_settings_action_log_row"),
+        // DIAGNOSTICS (Learning & Memory and Recent taps removed per user request)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NeonSectionHeader(title = stringResource(R.string.section_diagnostics), accent = NeonBlue)
+            NeonGlassCard(
+                cornerRadius = 20.dp,
+                accent = HorizonCyan,
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = SOLAR_SCROLL_RECT_MIN_HEIGHT)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .heightIn(min = 60.dp)
+                        .clickable(onClick = onOpenControlLog)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("offline_settings_action_log_row"),
                 ) {
-                    SolarIconBadge(icon = Icons.Rounded.GraphicEq, accent = SolarPalette.AmberGlow, size = 36.dp, iconSize = 18.dp)
+                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = SignalEmerald, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(12.dp))
                     Text(
                         text = stringResource(R.string.label_local_action_log),
                         style = MaterialTheme.typography.bodyLarge,
-                        color = SolarPalette.TextWhite,
+                        color = StarlightWhite,
                         modifier = Modifier.weight(1f),
                     )
                     if (actionLogCount > 0) {
-                        SolarBadgePill(text = "$actionLogCount", accent = SolarPalette.SolarOrange)
+                        NeonGlowBadge(text = "$actionLogCount", accent = SignalEmerald, modifier = Modifier.padding(end = 6.dp))
                     }
-                    Icon(
-                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = SolarPalette.TextDim,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = StarlightMuted)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CompactActionPill(
+    label: String,
+    accent: Color,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(DeepSpace.copy(alpha = 0.85f))
+            .border(1.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = accent,
+            maxLines = 1,
+        )
     }
 }

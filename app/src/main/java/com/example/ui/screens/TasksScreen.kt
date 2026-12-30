@@ -380,7 +380,7 @@ private fun PermissionReadinessCard(
     onRequestNotifications: () -> Unit,
 ) {
     NeonGlassCard(
-        cornerRadius = 18.dp,
+        cornerRadius = 20.dp,
         accent = SignalAmber,
         highlighted = true,
         fillTop = SignalAmberContainer,
@@ -447,7 +447,7 @@ private fun PermissionReadinessCard(
 @Composable
 private fun EmptyTasksCard() {
     NeonGlassCard(
-        cornerRadius = 18.dp,
+        cornerRadius = 22.dp,
         accent = HorizonCyan,
         modifier = Modifier
             .fillMaxWidth()
@@ -581,7 +581,7 @@ private fun TaskItemCard(
     }
 
     NeonGlassCard(
-        cornerRadius = 18.dp,
+        cornerRadius = 20.dp,
         accent = badgeColor,
         highlighted = status == TaskStatus.RUNNING || status.isWaiting,
         onClick = { expanded = !expanded },
@@ -773,10 +773,10 @@ private fun RunLogCard(log: TaskRunLogEntity) {
         else -> HorizonCyan
     }
     NeonGlassCard(
-        cornerRadius = 18.dp,
+        cornerRadius = 16.dp,
         accent = accent,
         glowEnabled = false,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {

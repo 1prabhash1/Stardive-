@@ -59,7 +59,6 @@ import com.example.ui.components.NeonGlassDivider
 import com.example.ui.components.NeonGlassOutlinedButton
 import com.example.ui.components.NeonGlassTopBar
 import com.example.ui.components.NeonGlowBadge
-import com.example.ui.components.ScrollableRectMinHeight
 import com.example.ui.components.StardiveSliderSwitch
 import com.example.ui.theme.DeepSpace
 import com.example.ui.theme.HorizonCyan
@@ -171,7 +170,7 @@ fun PermissionsScreen(
             ) {
                 item(key = "permissions_progress") {
                     NeonGlassCard(
-                        cornerRadius = 18.dp,
+                        cornerRadius = 22.dp,
                         accent = accent,
                         highlighted = true,
                         modifier = Modifier
@@ -249,7 +248,7 @@ fun PermissionsScreen(
 
                 item(key = "permissions_list") {
                     NeonGlassCard(
-                        cornerRadius = 18.dp,
+                        cornerRadius = 22.dp,
                         accent = accent,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -373,9 +372,9 @@ private fun ChecklistNavRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = ScrollableRectMinHeight)
+            .heightIn(min = 66.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
             .testTag(testTag),
     ) {
         Box(
@@ -415,9 +414,9 @@ private fun ChecklistToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = ScrollableRectMinHeight)
+            .heightIn(min = 66.dp)
             .clickable(onClick = onRowClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
             .testTag(testTag),
     ) {
         Box(

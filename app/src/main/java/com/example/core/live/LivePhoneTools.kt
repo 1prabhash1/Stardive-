@@ -3120,29 +3120,11 @@ object LivePhoneTools {
             .put("mode", "hint")
             .put("message", message)
 
-    private fun privacyBlockedJson(reason: String): JSONObject {
-        val ctx = com.example.service.StardiveAccessibilityService.instance.value
-        val hybridStatus = ctx?.let { com.example.core.offline.HybridProtectedScreenAnalyzer.status(it) }
-            ?: com.example.core.offline.HybridProtectedScreenAnalyzer.Status.DISABLED
-        val obj = JSONObject()
+    private fun privacyBlockedJson(reason: String): JSONObject =
+        JSONObject()
             .put("status", "privacy_blocked")
             .put("blocked", true)
             .put("reason", reason)
-        when (hybridStatus) {
-            com.example.core.offline.HybridProtectedScreenAnalyzer.Status.READY -> {
-                obj.put("offline_hybrid_ready", true)
-                obj.put("privacy_mode", "local_offline_only")
-                obj.put("note", "Screen stays hidden from cloud AI; local offline model may analyze privately on-device.")
-            }
-            com.example.core.offline.HybridProtectedScreenAnalyzer.Status.MODEL_MISSING -> {
-                obj.put("offline_model_missing", true)
-                obj.put("privacy_ui", "glassy_overlay")
-                obj.put("note", "Offline fallback enabled but no offline model downloaded. Showing glassy privacy overlay.")
-            }
-            com.example.core.offline.HybridProtectedScreenAnalyzer.Status.DISABLED -> Unit
-        }
-        return obj
-    }
 
     private fun cancelledByUserJson(reason: String): JSONObject =
         JSONObject()

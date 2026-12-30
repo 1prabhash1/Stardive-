@@ -94,7 +94,6 @@ import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonGlassDivider
 import com.example.ui.components.NeonGlassTopBar
 import com.example.ui.components.NeonSectionHeader
-import com.example.ui.components.ScrollableRectMinHeight
 import com.example.ui.components.StardiveSliderSwitch
 import com.example.ui.components.neonTextFieldColors
 import com.example.ui.theme.AuroraIndigo
@@ -386,7 +385,7 @@ fun WakeWordScreen(
                 item {
                     val accent = if (config.enabled && serviceListening) SignalEmerald else HorizonCyan
                     NeonGlassCard(
-                        cornerRadius = 18.dp,
+                        cornerRadius = 22.dp,
                         accent = accent,
                         highlighted = config.enabled && serviceListening,
                         modifier = Modifier.fillMaxWidth(),
@@ -399,7 +398,7 @@ fun WakeWordScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = ScrollableRectMinHeight)
+                                    .heightIn(min = 56.dp)
                                     .clickable {
                                         if (!config.enabled && !config.isReady) {
                                             val msg = "Record at least 1 voice sample below first to enable."
@@ -555,7 +554,7 @@ fun WakeWordScreen(
                     val accent = if (config.shakeToListenEnabled) SignalEmerald else AuroraIndigo
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         NeonSectionHeader(title = "Shake to Listen (Minimal Mic)", accent = accent)
-                        NeonGlassCard(cornerRadius = 18.dp, accent = accent) {
+                        NeonGlassCard(cornerRadius = 20.dp, accent = accent) {
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.padding(14.dp),
@@ -564,7 +563,7 @@ fun WakeWordScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = ScrollableRectMinHeight)
+                                        .heightIn(min = 56.dp)
                                         .clickable { onSetShakeToListenEnabled(!config.shakeToListenEnabled) },
                                 ) {
                                     Box(
@@ -698,7 +697,7 @@ fun WakeWordScreen(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         NeonSectionHeader(title = "Audio Boost & Voice Lock", accent = SignalEmerald)
-                        NeonGlassCard(cornerRadius = 18.dp, accent = SignalEmerald) {
+                        NeonGlassCard(cornerRadius = 20.dp, accent = SignalEmerald) {
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.padding(14.dp),
@@ -707,7 +706,7 @@ fun WakeWordScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = ScrollableRectMinHeight)
+                                        .heightIn(min = 56.dp)
                                         .clickable { onSetAutoAmplifyEnabled(!config.autoAmplifyEnabled) },
                                 ) {
                                     Box(
@@ -751,7 +750,7 @@ fun WakeWordScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = ScrollableRectMinHeight)
+                                        .heightIn(min = 56.dp)
                                         .clickable { onSetVoiceLockEnabled(!config.voiceLockEnabled) },
                                 ) {
                                     Box(
@@ -807,7 +806,7 @@ fun WakeWordScreen(
                             title = "Voice Samples (${config.templates.size}/${WakeWordStore.MAX_TEMPLATES})",
                             accent = NeonBlue,
                         )
-                        NeonGlassCard(cornerRadius = 18.dp, accent = NeonBlue) {
+                        NeonGlassCard(cornerRadius = 20.dp, accent = NeonBlue) {
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.padding(16.dp),
@@ -964,7 +963,7 @@ fun WakeWordScreen(
                     val thresholdPct = (WakeWordClassifier.thresholdForSensitivity(config.sensitivity) * 100).roundToInt()
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         NeonSectionHeader(title = "Sensitivity & Offline Test", accent = SignalEmerald)
-                        NeonGlassCard(cornerRadius = 18.dp, accent = SignalEmerald) {
+                        NeonGlassCard(cornerRadius = 20.dp, accent = SignalEmerald) {
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.padding(16.dp),

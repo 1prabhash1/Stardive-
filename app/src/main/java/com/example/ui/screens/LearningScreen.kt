@@ -433,7 +433,7 @@ fun LearningScreen(
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
             containerColor = SurfaceElevated,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(24.dp),
             title = { Text("Reset Learning & Memory?", color = StarlightWhite) },
             text = {
                 Text(
@@ -492,7 +492,7 @@ private fun UnifiedMetricsCard(
     lessonCount: Int,
 ) {
     NeonGlassCard(
-        cornerRadius = 18.dp,
+        cornerRadius = 20.dp,
         accent = AuroraIndigo,
         secondaryAccent = HorizonCyan,
         glowEnabled = false,

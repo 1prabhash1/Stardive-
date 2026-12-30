@@ -76,7 +76,6 @@ import com.example.ui.components.NeonGlassTopBar
 import com.example.ui.components.NeonPrimaryButton
 import com.example.ui.components.NeonSectionHeader
 import com.example.ui.components.OpenRouterModelSelectorCard
-import com.example.ui.components.ScrollableRectMinHeight
 import com.example.ui.components.neonTextFieldColors
 import com.example.ui.theme.HorizonCyan
 import com.example.ui.theme.NeonBlue
@@ -159,7 +158,7 @@ fun KeyEditorScreen(
                     .padding(20.dp),
             ) {
                 NeonGlassCard(
-                    cornerRadius = 18.dp,
+                    cornerRadius = 20.dp,
                     accent = if (!editing) SignalEmerald else HorizonCyan,
                     highlighted = !editing,
                     modifier = Modifier.fillMaxWidth(),
@@ -312,7 +311,7 @@ fun KeyEditorScreen(
 
                 // Test Connection
                 NeonGlassCard(
-                    cornerRadius = 18.dp,
+                    cornerRadius = 20.dp,
                     accent = when (checkResult?.ok) {
                         true -> SignalEmerald
                         false -> SignalAmber
@@ -396,7 +395,7 @@ fun KeyEditorScreen(
 
                 // Links & Removal
                 NeonGlassCard(
-                    cornerRadius = 18.dp,
+                    cornerRadius = 20.dp,
                     accent = HorizonCyan,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -405,7 +404,7 @@ fun KeyEditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = ScrollableRectMinHeight)
+                                .heightIn(min = 58.dp)
                                 .clickable {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(provider.dashboardUrl)))
                                 }
@@ -432,9 +431,9 @@ fun KeyEditorScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = ScrollableRectMinHeight)
+                                    .heightIn(min = 58.dp)
                                     .clickable { editingBackend = true }
-                                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                                    .padding(horizontal = 18.dp, vertical = 8.dp)
                                     .testTag("live_backend_row"),
                             ) {
                                 Icon(
@@ -473,7 +472,7 @@ fun KeyEditorScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = ScrollableRectMinHeight)
+                                    .heightIn(min = 58.dp)
                                     .clickable { confirmingRemove = true }
                                     .padding(horizontal = 18.dp)
                                     .testTag("remove_key_button"),
@@ -513,7 +512,7 @@ fun KeyEditorScreen(
         AlertDialog(
             onDismissRequest = { editingBackend = false },
             containerColor = SurfaceElevated,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(24.dp),
             title = { Text("Live Token Backend", color = StarlightWhite) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -620,7 +619,7 @@ fun KeyEditorScreen(
         AlertDialog(
             onDismissRequest = { confirmingRemove = false },
             containerColor = SurfaceElevated,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(24.dp),
             title = { Text("Remove ${provider.displayName} key?", color = StarlightWhite) },
             text = {
                 Text(

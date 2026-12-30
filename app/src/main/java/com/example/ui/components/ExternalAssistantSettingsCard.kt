@@ -132,7 +132,7 @@ fun LazyListScope.modelSpecificationSection(
                 modifier = Modifier.padding(bottom = 8.dp),
             )
             NeonGlassCard(
-                cornerRadius = 18.dp,
+                cornerRadius = 20.dp,
                 accent = HorizonCyan,
                 secondaryAccent = NeonBlue,
                 modifier = Modifier.fillMaxWidth(),
@@ -142,7 +142,7 @@ fun LazyListScope.modelSpecificationSection(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = ScrollableRectMinHeight)
+                            .heightIn(min = 66.dp)
                             .clickable { onSetSpecificationEnabled(!enabled) }
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                             .testTag("specification_master_row"),
@@ -513,7 +513,7 @@ fun ExternalAssistantFallbackCard(
         if (selected != null) listOf(selected) + all.filterNot { it.equals(selected, ignoreCase = true) } else all
     }
     NeonGlassCard(
-        cornerRadius = 18.dp,
+        cornerRadius = 22.dp,
         accent = NeonBlue,
         secondaryAccent = AuroraIndigo,
         modifier = modifier.fillMaxWidth(),

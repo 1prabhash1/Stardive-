@@ -95,19 +95,8 @@ import kotlinx.coroutines.launch
 
 enum class OfflineModeTab(val label: String) {
     MODELS("Models"),
-    VOICE_INPUT("Voice In"),
-    VOICE_OUTPUT("Voice Out"),
-    CONTROL("Control");
-
-    companion object {
-        fun fromWire(raw: String?): OfflineModeTab = when (raw?.uppercase()) {
-            "VOICE_INPUT", "INPUT" -> VOICE_INPUT
-            "VOICE_OUTPUT", "OUTPUT", "SPEECH" -> VOICE_OUTPUT
-            "CONTROL" -> CONTROL
-            "MODELS" -> MODELS
-            else -> MODELS
-        }
-    }
+    SPEECH("Speech"),
+    CONTROL("Control"),
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -566,57 +555,9 @@ fun OfflineModeScreen(
                         }
                     }
 
-                    OfflineModeTab.VOICE_INPUT -> {
-                        item(key = "voice_input_summary_card") {
-                            val selectedVoskId = offlineSettings.activeVoskModelId ?: installedVosk.firstOrNull()
-                            val selectedVoskSpec = VoskCatalog.findSpec(selectedVoskId)
-                            val micReady = selectedVoskId != null && installedVosk.contains(selectedVoskId)
-                            NeonGlassCard(
-                                cornerRadius = 18.dp,
-                                accent = if (micReady) SignalEmerald else AuroraIndigo,
-                                highlighted = micReady,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("offline_voice_input_summary"),
-                            ) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(16.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        NeonGlowBadge(
-                                            text = "VOICE INPUT (MIC)",
-                                            accent = if (micReady) SignalEmerald else HorizonCyan,
-                                        )
-                                        NeonGlowBadge(
-                                            text = "${installedVosk.size}/${VoskCatalog.SUPPORTED_MODELS.size} ready",
-                                            accent = AuroraIndigo,
-                                        )
-                                    }
-                                    Text(
-                                        text = if (micReady && selectedVoskSpec != null) {
-                                            "Active Mic: ${selectedVoskSpec.displayName}"
-                                        } else {
-                                            "Download an on-device Vosk speech recognizer"
-                                        },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = StarlightWhite,
-                                    )
-                                    Text(
-                                        text = "Converts your spoken voice to text 100% locally on this device. Separate from offline speaker voices.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = StarlightMuted,
-                                    )
-                                }
-                            }
-                        }
-
+                    OfflineModeTab.SPEECH -> {
                         item(key = "vosk_header") {
-                            NeonSectionHeader(title = "OFFLINE VOICE INPUT MODELS (VOSK)", accent = AuroraIndigo)
+                            NeonSectionHeader(title = "SPEECH INPUT (VOSK)", accent = AuroraIndigo)
                         }
 
                         items(VoskCatalog.SUPPORTED_MODELS, key = { it.id }) { spec ->
@@ -644,55 +585,10 @@ fun OfflineModeScreen(
                                 },
                             )
                         }
-                    }
-
-                    OfflineModeTab.VOICE_OUTPUT -> {
-                        item(key = "voice_output_summary_card") {
-                            val activeSpeakerLabel = when {
-                                isMyVoiceActive -> "My Voice (Pocket TTS)"
-                                activeOfflineSpec != null -> "${activeOfflineSpec.displayName} (Piper)"
-                                else -> "Android Default TextToSpeech"
-                            }
-                            NeonGlassCard(
-                                cornerRadius = 18.dp,
-                                accent = HorizonCyan,
-                                highlighted = isMyVoiceActive || activeOfflineSpec != null,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("offline_voice_output_summary"),
-                            ) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(16.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        NeonGlowBadge(text = "VOICE OUTPUT (SPEAKER)", accent = HorizonCyan)
-                                        NeonGlowBadge(
-                                            text = "${installedPiper.size}/${SherpaVoiceCatalog.SUPPORTED_VOICES.size} installed",
-                                            accent = SignalEmerald,
-                                        )
-                                    }
-                                    Text(
-                                        text = "Active Speaker: $activeSpeakerLabel",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = StarlightWhite,
-                                    )
-                                    Text(
-                                        text = "Speaks Stardive’s replies aloud offline using My Voice cloning or Sherpa-ONNX Piper voices.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = StarlightMuted,
-                                    )
-                                }
-                            }
-                        }
 
                         item(key = "offline_speech_settings_header") {
                             NeonSectionHeader(
-                                title = "OFFLINE VOICE OUTPUT SETTINGS",
+                                title = "OFFLINE SPEECH SETTINGS",
                                 accent = HorizonCyan,
                                 modifier = Modifier.padding(top = 6.dp),
                             )
@@ -858,7 +754,7 @@ fun OfflineModeScreen(
                     OfflineModeTab.CONTROL -> {
                         item(key = "offline_permissions_card") {
                             NeonGlassCard(
-                                cornerRadius = 18.dp,
+                                cornerRadius = 20.dp,
                                 accent = if (permissionsCompleted == permissionsTotal) SignalEmerald else HorizonCyan,
                                 onClick = onOpenPermissions,
                                 modifier = Modifier
@@ -868,10 +764,7 @@ fun OfflineModeScreen(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 68.dp)
-                                        .padding(16.dp),
+                                    modifier = Modifier.padding(16.dp),
                                 ) {
                                     Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = if (permissionsCompleted == permissionsTotal) SignalEmerald else HorizonCyan, modifier = Modifier.size(22.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -889,7 +782,7 @@ fun OfflineModeScreen(
 
                         item(key = "safety_rules_summary") {
                             NeonGlassCard(
-                                cornerRadius = 18.dp,
+                                cornerRadius = 20.dp,
                                 accent = SignalEmerald,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {

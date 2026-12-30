@@ -102,7 +102,7 @@ internal fun GgufModelCard(
         else -> NeonBlue
     }
     NeonGlassCard(
-        cornerRadius = 18.dp,
+        cornerRadius = 20.dp,
         accent = accent,
         highlighted = isSelected || isRecommended,
         glowEnabled = isSelected,
@@ -330,7 +330,7 @@ internal fun SmolVlmVisionCard(
     )
     val totalBytes = spec.totalSizeBytes(metadataOverrides)
     NeonGlassCard(
-        cornerRadius = 18.dp,
+        cornerRadius = 20.dp,
         accent = if (isInstalled) SignalEmerald else AuroraIndigo,
         highlighted = isInstalled,
         modifier = Modifier
@@ -424,7 +424,7 @@ internal fun OfflineOcrCard(
     val isInstalled = installedLangs.containsAll(listOf("eng", "hin"))
     val active = downloadState?.status in setOf(OfflineDownloadStatus.QUEUED, OfflineDownloadStatus.DOWNLOADING)
     NeonGlassCard(
-        cornerRadius = 18.dp,
+        cornerRadius = 20.dp,
         accent = if (isInstalled) SignalEmerald else HorizonCyan,
         modifier = Modifier
             .fillMaxWidth()
@@ -511,7 +511,7 @@ internal fun VoskModelCard(
         OfflineDownloadStatus.EXTRACTING,
     )
     NeonGlassCard(
-        cornerRadius = 18.dp,
+        cornerRadius = 20.dp,
         accent = if (isSelected && isInstalled) SignalEmerald else AuroraIndigo,
         highlighted = isSelected && isInstalled,
         modifier = Modifier
@@ -640,7 +640,7 @@ internal fun ActionLogCard(
     onClear: () -> Unit,
 ) {
     NeonGlassCard(
-        cornerRadius = 18.dp,
+        cornerRadius = 20.dp,
         accent = NeonBlue,
         modifier = Modifier
             .fillMaxWidth()

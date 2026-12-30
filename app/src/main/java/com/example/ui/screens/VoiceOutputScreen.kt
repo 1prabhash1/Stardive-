@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -54,6 +56,7 @@ import com.example.core.live.GEMINI_4_LIVE_MODEL
 import com.example.core.live.GeminiLiveVoicePreview
 import com.example.core.live.GeminiVoicePreviewStatus
 import com.example.core.live.LiveTransport
+import com.example.data.KeyProvider
 import com.example.speech.VoiceOutputSettings
 import com.example.speech.VoiceOutputStore
 import com.example.ui.components.NeonGlassBackground
@@ -74,6 +77,7 @@ import com.example.ui.theme.StarlightMuted
 import com.example.ui.theme.StarlightWhite
 import kotlinx.coroutines.CoroutineScope
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VoiceOutputScreen(
     elevenLabsSaved: Boolean = false,
@@ -82,7 +86,7 @@ fun VoiceOutputScreen(
     geminiAvailable: Boolean = true,
     previewLiveModelId: String = GEMINI_4_LIVE_MODEL,
     previewTransportFactory: (CoroutineScope) -> LiveTransport? = { null },
-    onOpenEngineSetup: () -> Unit = {},
+    onOpenKeyEditor: (KeyProvider) -> Unit = {},
     onOpenOfflineSpeech: () -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -150,7 +154,7 @@ fun VoiceOutputScreen(
                             accent = HorizonCyan,
                         )
                         NeonGlassCard(
-                            cornerRadius = 18.dp,
+                            cornerRadius = 20.dp,
                             accent = if (geminiAvailable) HorizonCyan else SignalAmber,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -160,17 +164,17 @@ fun VoiceOutputScreen(
                             ) {
                                 if (!geminiAvailable) {
                                     Text(
-                                        text = "Configure Gemini in Settings → API Setup & Keys (or enable Firebase No-Key) to choose and preview Gemini Live voices.",
+                                        text = "Add a Gemini API key in Settings → API Keys (or enable Firebase No-Key) to choose and preview Gemini Live voices.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = StarlightMuted,
                                     )
                                     NeonGlassOutlinedButton(
-                                        onClick = onOpenEngineSetup,
+                                        onClick = { onOpenKeyEditor(KeyProvider.GEMINI) },
                                         accent = HorizonCyan,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 48.dp)
-                                            .testTag("voice_open_api_setup_gemini"),
+                                            .testTag("voice_setup_gemini_key_button"),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Key,
@@ -180,7 +184,7 @@ fun VoiceOutputScreen(
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text(
-                                            text = "Open API Setup",
+                                            text = "Setup Gemini API Key",
                                             color = StarlightWhite,
                                             fontWeight = FontWeight.SemiBold,
                                         )
@@ -321,7 +325,7 @@ fun VoiceOutputScreen(
                             accent = NeonBlue,
                         )
                         NeonGlassCard(
-                            cornerRadius = 18.dp,
+                            cornerRadius = 20.dp,
                             accent = NeonBlue,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -331,30 +335,45 @@ fun VoiceOutputScreen(
                             ) {
                                 if (configuredCloudProviders.isEmpty()) {
                                     Text(
-                                        text = "Add ElevenLabs, Google Cloud TTS, or Murf AI keys in Settings → API Setup & Keys to select Cloud TTS voices here.",
+                                        text = "Add a voice API key in Settings → API Keys → Voice to unlock Cloud TTS providers:",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = StarlightMuted,
                                     )
-                                    NeonGlassOutlinedButton(
-                                        onClick = onOpenEngineSetup,
-                                        accent = HorizonCyan,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("voice_open_api_setup_tts"),
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Key,
-                                            contentDescription = null,
-                                            tint = HorizonCyan,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = "Open API Setup",
-                                            color = StarlightWhite,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
+                                        listOf(
+                                            KeyProvider.ELEVENLABS,
+                                            KeyProvider.GOOGLE_CLOUD_TTS,
+                                            KeyProvider.MURF_AI,
+                                        ).forEach { provider ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(DeepSpace.copy(alpha = 0.72f))
+                                                    .border(1.dp, BorderSubtle.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                                    .clickable { onOpenKeyEditor(provider) }
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                                    .testTag("setup_cloud_tts_${provider.name.lowercase()}"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Key,
+                                                    contentDescription = null,
+                                                    tint = HorizonCyan,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                                Text(
+                                                    text = "Setup ${provider.displayName}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = StarlightWhite,
+                                                )
+                                            }
+                                        }
                                     }
                                 } else {
                                     val selectableCloudProviders = remember(configuredCloudProviders, voiceSettings.cloudTtsProvider) {
@@ -365,7 +384,7 @@ fun VoiceOutputScreen(
                                         if (selected != null) listOf(selected) + all.filterNot { it == selected } else all
                                     }
                                     Text(
-                                        text = "Select Cloud TTS provider (keys managed in API Setup & Keys):",
+                                        text = "Configured Cloud TTS providers (manage keys in API Keys → Voice):",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = StarlightMuted,
                                     )

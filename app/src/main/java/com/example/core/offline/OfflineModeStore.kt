@@ -15,7 +15,6 @@ data class OfflineModeSettings(
     val modelBenchmarksTokPerSec: Map<String, Float> = emptyMap(),
     val hfMetadataOverrides: Map<String, HfFileMetadata> = emptyMap(),
     val lastCatalogRefreshMs: Long = 0L,
-    val useOfflineForProtectedScreens: Boolean = false,
 )
 
 /**
@@ -33,7 +32,6 @@ object OfflineModeStore {
     private const val KEY_BENCHMARKS_JSON = "model_benchmarks_tok_s_json"
     private const val KEY_HF_CACHE_JSON = "hf_metadata_cache_json"
     private const val KEY_HF_CACHE_TS = "hf_metadata_cache_ts"
-    private const val KEY_OFFLINE_PROTECTED_SCREENS = "use_offline_for_protected_screens"
 
     private val _state = MutableStateFlow(OfflineModeSettings())
     val state: StateFlow<OfflineModeSettings> = _state.asStateFlow()
@@ -55,7 +53,6 @@ object OfflineModeStore {
         val benchmarks = decodeBenchmarks(prefs.getString(KEY_BENCHMARKS_JSON, null))
         val hfCache = HuggingFaceCatalogClient.decodeCache(prefs.getString(KEY_HF_CACHE_JSON, null))
         val hfTs = prefs.getLong(KEY_HF_CACHE_TS, 0L)
-        val hybridProtected = prefs.getBoolean(KEY_OFFLINE_PROTECTED_SCREENS, false)
 
         val next = OfflineModeSettings(
             selectedModelId = validModel,
@@ -66,7 +63,6 @@ object OfflineModeStore {
             modelBenchmarksTokPerSec = benchmarks,
             hfMetadataOverrides = hfCache,
             lastCatalogRefreshMs = hfTs,
-            useOfflineForProtectedScreens = hybridProtected,
         )
         loaded = true
         _state.value = next
@@ -95,11 +91,6 @@ object OfflineModeStore {
 
     fun setSkipActionCountdowns(context: Context, skip: Boolean) {
         val next = current(context).copy(skipActionCountdowns = skip)
-        persist(context, next)
-    }
-
-    fun setUseOfflineForProtectedScreens(context: Context, enabled: Boolean) {
-        val next = current(context).copy(useOfflineForProtectedScreens = enabled)
         persist(context, next)
     }
 
@@ -170,7 +161,6 @@ object OfflineModeStore {
                 putString(KEY_BENCHMARKS_JSON, encodeBenchmarks(settings.modelBenchmarksTokPerSec))
                 putString(KEY_HF_CACHE_JSON, HuggingFaceCatalogClient.encodeCache(settings.hfMetadataOverrides))
                 putLong(KEY_HF_CACHE_TS, settings.lastCatalogRefreshMs)
-                putBoolean(KEY_OFFLINE_PROTECTED_SCREENS, settings.useOfflineForProtectedScreens)
             }
             .apply()
         loaded = true

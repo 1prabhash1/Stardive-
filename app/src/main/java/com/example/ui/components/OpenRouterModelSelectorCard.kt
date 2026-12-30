@@ -213,7 +213,7 @@ fun OpenRouterModelSelectorCard(
         // Routing / Provider / Reasoning preferences card
         if (searchQuery.isBlank()) {
             NeonGlassCard(
-                cornerRadius = 18.dp,
+                cornerRadius = 20.dp,
                 accent = AuroraIndigo,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -307,7 +307,7 @@ fun OpenRouterModelSelectorCard(
 
         // Unified Models Container Card (matches GeminiModelSelectorCard theme)
         NeonGlassCard(
-            cornerRadius = 18.dp,
+            cornerRadius = 20.dp,
             accent = accent,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -372,7 +372,7 @@ fun OpenRouterModelSelectorCard(
                     horizontalArrangement = Arrangement.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = ScrollableRectMinHeight)
+                        .heightIn(min = 52.dp)
                         .clickable(enabled = !loading && !fetchingFromKey) {
                             if (!expandedAllModels) {
                                 val key = readActiveApiKey()?.trim().orEmpty()
@@ -523,9 +523,9 @@ private fun OpenRouterPreferenceRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = ScrollableRectMinHeight)
+            .heightIn(min = 54.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
             .testTag(testTag),
     ) {
         Text(
@@ -577,10 +577,9 @@ private fun OpenRouterModelRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = ScrollableRectMinHeight)
             .background(rowBg)
             .clickable(onClick = onSelect)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag("openrouter_model_row_${model.id.replace('/', '_')}"),
     ) {
         Row(
