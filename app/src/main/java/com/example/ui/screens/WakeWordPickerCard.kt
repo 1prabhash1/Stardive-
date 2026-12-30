@@ -95,7 +95,7 @@ internal fun CustomWakeWordsPickerCard(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         NeonSectionHeader(title = "Choose Wake Word", accent = HorizonCyan)
-        NeonGlassCard(cornerRadius = 20.dp, accent = HorizonCyan) {
+        NeonGlassCard(cornerRadius = 18.dp, accent = HorizonCyan) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.padding(16.dp),

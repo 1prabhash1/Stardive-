@@ -1,21 +1,23 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,8 +26,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -37,86 +42,82 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sms
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.actionmodels.OpenRouterSpeechModel
 import com.example.core.actionmodels.VoiceChoice
+import com.example.core.live.GeminiModelCatalog
+import com.example.core.live.GeminiModelCategory
 import com.example.core.live.LiveAuthMode
+import com.example.core.offline.VoskCatalog
 import com.example.core.protocol.AgentPhase
 import com.example.core.protocol.ExternalAiBridge
 import com.example.core.protocol.InteractionMode
 import com.example.core.tasks.MessageDraftEntity
 import com.example.data.ActionCatalog
+import com.example.speech.MyVoiceCatalog
+import com.example.speech.SherpaVoiceCatalog
+import com.example.speech.VoiceOutputStore
 import com.example.ui.EngineMode
 import com.example.ui.SessionUiState
-import com.example.ui.components.LevelBar
-import com.example.ui.components.ModelPickersCard
-import com.example.ui.components.NeonGlassBackground
-import com.example.ui.components.NeonGlassCard
-import com.example.ui.components.NeonGlassIconButton
-import com.example.ui.components.NeonGlassOutlinedButton
-import com.example.ui.components.NeonGlowBadge
-import com.example.ui.components.NeonPrimaryButton
-import com.example.ui.components.NeonSegmentedToggle
-import com.example.ui.components.StatusChip
-import com.example.ui.components.neonGlassSurface
-import com.example.ui.components.neonTextFieldColors
-import com.example.ui.theme.AuroraIndigo
-import com.example.ui.theme.DeepSpace
-import com.example.ui.theme.HorizonCyan
-import com.example.ui.theme.NeonBlue
-import com.example.ui.theme.Obsidian
-import com.example.ui.theme.SignalAmber
-import com.example.ui.theme.SignalAmberContainer
-import com.example.ui.theme.SignalCrimson
-import com.example.ui.theme.SignalCrimsonContainer
-import com.example.ui.theme.SignalEmerald
-import com.example.ui.theme.StarlightMuted
-import com.example.ui.theme.StarlightWhite
+import com.example.ui.theme.InterFontFamily
+import com.example.ui.theme.SpaceGroteskFontFamily
 
 @Composable
 fun HomeScreen(
@@ -144,48 +145,119 @@ fun HomeScreen(
     onTryNextExternalAi: () -> Unit = {},
     onSelectExternalAi: (String) -> Unit = {},
     onOpenCustomProvider: () -> Unit = {},
-    onOpenOfflineSpeech: () -> Unit = {},
+    onOpenOfflineVoiceInput: () -> Unit = {},
+    onOpenOfflineVoiceOutput: () -> Unit = {},
+    onOpenPermissions: () -> Unit = {},
+    onOpenVoiceOutput: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val offlineSettings by com.example.core.offline.OfflineModeStore.state.collectAsState()
+    val voiceOutputSettings by VoiceOutputStore.state.collectAsState()
     val installedVoskIds = remember(context, offlineSettings, state.engineMode) {
-        com.example.core.offline.VoskCatalog.installedModelIds(context)
+        VoskCatalog.installedModelIds(context)
     }
     var typedCommand by remember { mutableStateOf("") }
-    val pulseTransition = rememberInfiniteTransition(label = "cta_pulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.20f,
-        targetValue = 0.50f,
-        animationSpec = infiniteRepeatable(tween(1500), RepeatMode.Reverse),
-        label = "cta_pulse_alpha",
-    )
+    var showVoiceMenu by remember { mutableStateOf(false) }
+    var selectedAgentId by remember { mutableStateOf(HomeAgentStore.loadSelectedId(context)) }
+    var selectedAgentColor by remember { mutableStateOf(HomeAgentStore.loadSelectedColor(context)) }
 
-    NeonGlassBackground {
-        // Atmospheric orbital horizon hero backdrop blended smoothly into deep navy glass
-        Image(
-            painter = painterResource(id = R.drawable.img_horizon),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(280.dp)
-                .alpha(0.45f)
-                .align(Alignment.TopCenter),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(284.dp)
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to DeepSpace.copy(alpha = 0.28f),
-                        0.55f to DeepSpace.copy(alpha = 0.68f),
-                        1.0f to Color.Transparent,
-                    ),
+    val activeSession = state.isRunning || state.isStarting
+    val isOffline = state.engineMode == EngineMode.OFFLINE
+    val activeVoskSpec = remember(offlineSettings.activeVoskModelId, installedVoskIds) {
+        val chosen = offlineSettings.activeVoskModelId?.takeIf { installedVoskIds.contains(it) }
+            ?: installedVoskIds.firstOrNull()
+        VoskCatalog.findSpec(chosen)
+    }
+
+    // Compute live readiness status for the 3-permission tile
+    val (keyReady, keyClick) = remember(
+        state.engineMode,
+        state.liveAuthMode,
+        state.firebaseLiveAvailable,
+        state.geminiKeySaved,
+        state.liveBackendUrl,
+        state.customProviderConfig.isConfigured,
+        state.openRouterSaved,
+    ) {
+        when (state.engineMode) {
+            EngineMode.GEMINI_LIVE -> {
+                val effective = LiveAuthMode.resolveEffective(
+                    selected = state.liveAuthMode,
+                    firebaseConfigured = state.firebaseLiveAvailable,
+                    userKeySaved = state.geminiKeySaved,
+                )
+                val ready = when (effective) {
+                    LiveAuthMode.FIREBASE_NO_KEY -> state.firebaseLiveAvailable
+                    LiveAuthMode.USER_API_KEY -> state.geminiKeySaved
+                    LiveAuthMode.BACKEND_RELAY -> state.liveBackendUrl.isNotBlank()
+                }
+                val click = when {
+                    effective == LiveAuthMode.USER_API_KEY && !state.geminiKeySaved -> onOpenGeminiKey
+                    effective == LiveAuthMode.FIREBASE_NO_KEY && !state.firebaseLiveAvailable -> onOpenGeminiKey
+                    else -> onOpenSettings
+                }
+                ready to click
+            }
+            EngineMode.CUSTOM_PROVIDER -> state.customProviderConfig.isConfigured to onOpenCustomProvider
+            EngineMode.OPEN_ROUTER -> state.openRouterSaved to onOpenOpenRouterKey
+            EngineMode.OFFLINE -> true to onOpenSettings
+        }
+    }
+
+    val engineDisplay = remember(
+        state.engineMode,
+        state.geminiModelCategory,
+        state.geminiLiveModel,
+        state.geminiStaticModel,
+        state.actionChoice,
+        state.customProviderConfig.providerName,
+    ) {
+        when (state.engineMode) {
+            EngineMode.GEMINI_LIVE -> {
+                val raw = if (state.geminiModelCategory == GeminiModelCategory.LIVE) {
+                    state.geminiLiveModel
+                } else {
+                    state.geminiStaticModel
+                }
+                GeminiModelCatalog.displayNameFor(rawId = raw, category = state.geminiModelCategory)
+            }
+            EngineMode.OPEN_ROUTER -> catalog.model(state.actionChoice.id).name
+            EngineMode.CUSTOM_PROVIDER -> state.customProviderConfig.providerName.ifBlank { "Custom AI" }
+            EngineMode.OFFLINE -> "Offline Mode"
+        }
+    }
+
+    val voiceDisplay = if (isOffline) {
+        activeVoskSpec?.displayName ?: "Install Vosk"
+    } else {
+        state.voiceChoice.title
+    }
+    val voiceOutputDisplay = remember(isOffline, voiceOutputSettings, context) {
+        if (isOffline) {
+            when {
+                MyVoiceCatalog.isReadyToSpeak(context) -> "My Voice"
+                SherpaVoiceCatalog.installedVoiceIds(context).isNotEmpty() -> "Piper"
+                else -> "System TTS"
+            }
+        } else {
+            voiceOutputSettings.geminiLiveVoice.ifBlank { "Default" }
+        }
+    }
+
+    val hasConversation = state.utterances.isNotEmpty() || state.heard.isNotEmpty() || state.assistantCaption.isNotEmpty()
+    val isKeyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to SolarPalette.DeepCosmos,
+                    0.35f to SolarPalette.VoidBlack,
+                    1.0f to Color.Black,
                 ),
-        )
-
+            ),
+    ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -194,214 +266,347 @@ fun HomeScreen(
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .imePadding(),
         ) {
-            // Top bar with glowing glass Tasks button, centered wordmark & Settings button
-            Box(
+            // Top bar: Orbital Mascot Avatar + "Stardive" wordmark | glowing ember Settings gear
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 680.dp)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
             ) {
-                Box(modifier = Modifier.align(Alignment.CenterStart)) {
-                    NeonGlassIconButton(
-                        onClick = onOpenTasks,
-                        accent = if (state.waitingTaskCount > 0) SignalAmber else HorizonCyan,
-                        modifier = Modifier.testTag("tasks_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Schedule,
-                            contentDescription = stringResource(R.string.action_tasks),
-                            tint = if (state.waitingTaskCount > 0) SignalAmber
-                            else if (state.armedTaskCount > 0) HorizonCyan
-                            else StarlightWhite,
-                            modifier = Modifier.size(21.dp),
-                        )
-                    }
-                    val badgeCount = if (state.waitingTaskCount > 0) state.waitingTaskCount else state.armedTaskCount
-                    if (badgeCount > 0) {
-                        Surface(
-                            color = if (state.waitingTaskCount > 0) SignalAmber else HorizonCyan,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 2.dp, end = 2.dp)
-                                .border(1.dp, Obsidian, CircleShape),
-                        ) {
-                            Text(
-                                text = badgeCount.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Obsidian,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                            )
-                        }
-                    }
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.align(Alignment.Center),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
+                    StardiveMascotAvatar(
+                        selectedAgentId = selectedAgentId,
+                        selectedColor = selectedAgentColor,
+                    )
                     Text(
                         text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = StarlightWhite,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    val subtitle = when {
-                        state.isRunning || state.isStarting -> {
-                            val cd = state.status.countdown
-                            if (cd != null) "${state.status.label} · ${cd}s" else state.status.label
-                        }
-                        state.armedTaskCount > 0 || state.waitingTaskCount > 0 -> {
-                            buildString {
-                                append("Resting · ")
-                                if (state.armedTaskCount > 0) append("${state.armedTaskCount} armed")
-                                if (state.waitingTaskCount > 0) {
-                                    if (state.armedTaskCount > 0) append(" · ")
-                                    append("${state.waitingTaskCount} waiting")
-                                }
-                            }
-                        }
-                        else -> stringResource(R.string.tagline_idle)
-                    }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = when {
-                            state.status.phase == AgentPhase.CONFIRMING || state.waitingTaskCount > 0 -> SignalAmber
-                            state.status.phase == AgentPhase.ERROR -> SignalCrimson
-                            state.isRunning || state.armedTaskCount > 0 -> HorizonCyan
-                            else -> StarlightMuted
-                        },
-                        textAlign = TextAlign.Center,
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 23.sp,
+                        letterSpacing = (-0.4).sp,
+                        color = SolarPalette.TextWhite,
                     )
                 }
 
-                NeonGlassIconButton(
-                    onClick = onOpenSettings,
-                    enabled = state.canConfigure,
-                    accent = HorizonCyan,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
+                        .minimumInteractiveComponentSize()
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SolarPalette.CardSurfaceElevated)
+                        .border(1.dp, SolarPalette.CardBorder, RoundedCornerShape(14.dp))
+                        .clickable(enabled = state.canConfigure, onClick = onOpenSettings)
                         .testTag("settings_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = stringResource(R.string.action_settings),
-                        tint = StarlightWhite,
-                        modifier = Modifier.size(21.dp),
+                        tint = if (state.canConfigure) SolarPalette.SolarOrange else SolarPalette.TextDim,
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }
 
-            // Live neon waveform level bar
-            LevelBar(
-                level = state.level,
-                active = state.isRunning,
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .padding(horizontal = 36.dp, vertical = 8.dp),
-            )
-
-            // Readiness status glass chips (horizontally scrollable for narrow screens)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 680.dp)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-            ) {
-                when (state.engineMode) {
-                    EngineMode.GEMINI_LIVE -> {
-                        val effective = LiveAuthMode.resolveEffective(
-                            selected = state.liveAuthMode,
-                            firebaseConfigured = state.firebaseLiveAvailable,
-                            userKeySaved = state.geminiKeySaved,
-                        )
-                        val chipLabel = when (effective) {
-                            LiveAuthMode.FIREBASE_NO_KEY -> if (state.firebaseLiveAvailable) effective.shortLabel else "Add Gemini Key"
-                            LiveAuthMode.USER_API_KEY -> if (state.geminiKeySaved) effective.shortLabel else "Add Gemini Key"
-                            LiveAuthMode.BACKEND_RELAY -> effective.shortLabel
-                        }
-                        val chipReady = when (effective) {
-                            LiveAuthMode.FIREBASE_NO_KEY -> state.firebaseLiveAvailable
-                            LiveAuthMode.USER_API_KEY -> state.geminiKeySaved
-                            LiveAuthMode.BACKEND_RELAY -> state.liveBackendUrl.isNotBlank()
-                        }
-                        val chipClick = when {
-                            effective == LiveAuthMode.USER_API_KEY && !state.geminiKeySaved -> onOpenGeminiKey
-                            effective == LiveAuthMode.FIREBASE_NO_KEY && !state.firebaseLiveAvailable -> onOpenGeminiKey
-                            else -> onOpenSettings
-                        }
-                        StatusChip(
-                            label = chipLabel,
-                            ready = chipReady,
-                            onClick = chipClick,
-                            modifier = Modifier.testTag("status_key_chip"),
-                        )
-                    }
-                    EngineMode.CUSTOM_PROVIDER -> {
-                        val label = if (state.customProviderConfig.isConfigured) {
-                            state.customProviderConfig.providerName.take(14).ifBlank { "Custom AI" }
-                        } else {
-                            "Setup Custom AI"
-                        }
-                        StatusChip(
-                            label = label,
-                            ready = state.customProviderConfig.isConfigured,
-                            onClick = onOpenCustomProvider,
-                            modifier = Modifier.testTag("status_key_chip"),
-                        )
-                    }
-                    EngineMode.OPEN_ROUTER -> {
-                        StatusChip(
-                            label = if (state.openRouterSaved) "API Key" else "Add Key",
-                            ready = state.openRouterSaved,
-                            onClick = onOpenOpenRouterKey,
-                            modifier = Modifier.testTag("status_key_chip"),
-                        )
-                    }
-                    EngineMode.OFFLINE -> {
-                        StatusChip(
-                            label = "Offline Mode",
-                            ready = true,
-                            onClick = onOpenSettings,
-                            modifier = Modifier.testTag("status_key_chip"),
-                        )
-                    }
-                }
-                StatusChip(
-                    label = if (state.accessibilityConnected) "Control On" else "Enable Control",
-                    ready = state.accessibilityConnected,
-                    onClick = onOpenAccessibilitySettings,
-                    modifier = Modifier.testTag("status_accessibility_chip"),
-                )
-                StatusChip(
-                    label = if (state.micPermissionGranted) "Mic Ready" else "Allow Mic",
-                    ready = state.micPermissionGranted,
-                    onClick = onRequestMicPermission,
-                    modifier = Modifier.testTag("status_mic_chip"),
-                )
-            }
-
-            // Scrollable glass content feed
+            // Scrollable cosmic hero + live feed
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .widthIn(max = 680.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                // Hero Orbital Robot Mascot & Planet Horizon + Hello! greeting
+                item(key = "solar_hero") {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (!hasConversation) {
+                            SolarAgentCarouselHero(
+                                selectedAgentId = selectedAgentId,
+                                onSelectAgent = { newId ->
+                                    selectedAgentId = newId
+                                    HomeAgentStore.saveSelectedId(context, newId)
+                                },
+                                selectedColor = selectedAgentColor,
+                                onSelectColor = { newColor ->
+                                    selectedAgentColor = newColor
+                                    HomeAgentStore.saveSelectedColor(context, newColor)
+                                },
+                                agentPhase = state.status.phase,
+                                statusLabel = state.status.label,
+                                activeSession = activeSession,
+                                isRunning = state.isRunning,
+                                assistantCaption = state.assistantCaption,
+                                audioLevel = state.level,
+                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.offset(y = (-8).dp),
+                            ) {
+                                Text(
+                                    text = if (activeSession) state.status.label else "Hello!",
+                                    fontFamily = SpaceGroteskFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 36.sp,
+                                    letterSpacing = (-0.8).sp,
+                                    color = SolarPalette.TextWhite,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = when {
+                                        activeSession && state.status.countdown != null ->
+                                            "Running action in ${state.status.countdown}s…"
+                                        activeSession && state.status.detail.isNotBlank() ->
+                                            state.status.detail
+                                        activeSession ->
+                                            "Listening to your voice command…"
+                                        state.waitingTaskCount > 0 ->
+                                            "${state.waitingTaskCount} scheduled task waiting for approval."
+                                        else ->
+                                            "I’m Stardive, your AI assistant.\nHow can I help you today?"
+                                    },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = when {
+                                        state.status.phase == AgentPhase.CONFIRMING || state.waitingTaskCount > 0 -> SolarPalette.WarningAmber
+                                        state.status.phase == AgentPhase.ERROR -> SolarPalette.CrimsonStop
+                                        else -> SolarPalette.TextWarmMuted
+                                    },
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 22.sp,
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                // Subtle active engine pill
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(SolarPalette.CardSurface)
+                                        .border(1.dp, SolarPalette.CardBorder, CircleShape)
+                                        .clickable(enabled = state.canConfigure) {
+                                            if (state.engineMode == EngineMode.CUSTOM_PROVIDER) onOpenCustomProvider()
+                                            else onOpenSettings()
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                                        .testTag("action_model_row"),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (keyReady) SolarPalette.SolarOrange else SolarPalette.WarningAmber),
+                                    )
+                                    Text(
+                                        text = engineDisplay,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SolarPalette.TextWarmMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                // Compact horizontal Voice In / Voice Out row directly below selected model
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(SolarPalette.CardSurface.copy(alpha = 0.85f))
+                                                .border(1.dp, SolarPalette.CardBorder, CircleShape)
+                                                .clickable(enabled = state.canConfigure) { showVoiceMenu = true }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                                .testTag("home_voice_in_chip"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Mic,
+                                                contentDescription = "Voice input",
+                                                tint = SolarPalette.SolarOrange,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Text(
+                                                text = "In: $voiceDisplay",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SolarPalette.TextWarmMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = showVoiceMenu,
+                                            onDismissRequest = { showVoiceMenu = false },
+                                            containerColor = SolarPalette.CardSurfaceElevated,
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.border(1.dp, SolarPalette.CardBorder, RoundedCornerShape(16.dp)),
+                                        ) {
+                                            if (isOffline) {
+                                                Text(
+                                                    text = "OFFLINE VOICE (VOSK)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = SolarPalette.AmberGlow,
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                                )
+                                                val installedSpecs = VoskCatalog.SUPPORTED_MODELS.filter { installedVoskIds.contains(it.id) }
+                                                if (installedSpecs.isEmpty()) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("No offline model installed", color = SolarPalette.TextWarmMuted) },
+                                                        onClick = {
+                                                            showVoiceMenu = false
+                                                            onOpenOfflineVoiceInput()
+                                                        },
+                                                    )
+                                                } else {
+                                                    installedSpecs.forEach { spec ->
+                                                        SolarVoiceMenuItem(
+                                                            label = "${spec.displayName} (${spec.languageCode})",
+                                                            selected = spec.id == activeVoskSpec?.id,
+                                                            onClick = {
+                                                                com.example.core.offline.OfflineModeStore.selectVoskModel(context, spec.id)
+                                                                showVoiceMenu = false
+                                                            },
+                                                        )
+                                                    }
+                                                }
+                                                HorizontalDivider(color = SolarPalette.CardBorder, modifier = Modifier.padding(vertical = 4.dp))
+                                                DropdownMenuItem(
+                                                    text = { Text("Manage offline voice input →", color = SolarPalette.SolarOrange, fontWeight = FontWeight.SemiBold) },
+                                                    onClick = {
+                                                        showVoiceMenu = false
+                                                        onOpenOfflineVoiceInput()
+                                                    },
+                                                )
+                                            } else {
+                                                val primaries = buildList {
+                                                    add(VoiceChoice.Automatic)
+                                                    if (state.sonioxSaved || state.voiceChoice == VoiceChoice.Soniox) {
+                                                        add(VoiceChoice.Soniox)
+                                                    }
+                                                    add(VoiceChoice.AndroidSpeech)
+                                                }
+                                                primaries.forEach { choice ->
+                                                    SolarVoiceMenuItem(
+                                                        label = choice.title,
+                                                        selected = choice == state.voiceChoice,
+                                                        onClick = {
+                                                            onSelectVoice(choice)
+                                                            showVoiceMenu = false
+                                                        },
+                                                    )
+                                                }
+                                                if (state.openRouterSaved || state.voiceChoice is VoiceChoice.OpenRouter) {
+                                                    HorizontalDivider(color = SolarPalette.CardBorder, modifier = Modifier.padding(vertical = 4.dp))
+                                                    OpenRouterSpeechModel.entries.forEach { model ->
+                                                        val choice = VoiceChoice.OpenRouter(model)
+                                                        SolarVoiceMenuItem(
+                                                            label = choice.title,
+                                                            selected = choice == state.voiceChoice,
+                                                            onClick = {
+                                                                onSelectVoice(choice)
+                                                                showVoiceMenu = false
+                                                            },
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(SolarPalette.CardSurface.copy(alpha = 0.85f))
+                                            .border(1.dp, SolarPalette.CardBorder, CircleShape)
+                                            .clickable(enabled = state.canConfigure) {
+                                                if (isOffline) onOpenOfflineVoiceOutput() else onOpenVoiceOutput()
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                            .testTag("home_voice_out_chip"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.RecordVoiceOver,
+                                            contentDescription = "Voice output",
+                                            tint = SolarPalette.AmberGlow,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = "Out: $voiceOutputDisplay",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SolarPalette.TextWarmMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            // Compact banner when chatting so transcripts stay spacious
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                            ) {
+                                LiveAgentSprite(
+                                    agentId = selectedAgentId,
+                                    color = selectedAgentColor,
+                                    mood = resolveAgentMood(
+                                        activeSession = activeSession,
+                                        isRunning = state.isRunning,
+                                        phase = state.status.phase,
+                                        statusLabel = state.status.label,
+                                        assistantCaption = state.assistantCaption,
+                                        audioLevel = state.level,
+                                    ),
+                                    isActive = true,
+                                    audioLevel = state.level,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (activeSession) SolarPalette.SolarOrange else SolarPalette.ReadyGreen,
+                                        ),
+                                )
+                                Text(
+                                    text = if (activeSession) {
+                                        val cd = state.status.countdown
+                                        if (cd != null) "${state.status.label} · ${cd}s" else state.status.label
+                                    } else {
+                                        engineDisplay
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = SolarPalette.TextWhite,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Live risk confirmation or countdown card
                 if (state.pendingConfirmation != null && !state.overlayPermissionGranted) {
-                    item {
-                        NeonGlassCard(
-                            cornerRadius = 20.dp,
-                            accent = SignalAmber,
+                    item(key = "risk_confirmation") {
+                        SolarGlassCard(
+                            accent = SolarPalette.WarningAmber,
                             highlighted = true,
-                            fillTop = SignalAmberContainer,
-                            fillBottom = DeepSpace.copy(alpha = 0.85f),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("risk_confirmation_card"),
@@ -414,20 +619,20 @@ fun HomeScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.WarningAmber,
                                         contentDescription = null,
-                                        tint = SignalAmber,
-                                        modifier = Modifier.size(22.dp),
+                                        tint = SolarPalette.WarningAmber,
+                                        modifier = Modifier.size(20.dp),
                                     )
                                     Spacer(Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "Confirmation required",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = SignalAmber,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = SolarPalette.WarningAmber,
                                         )
                                         Text(
-                                            text = "${state.pendingConfirmation}\nSay \"OK\" or \"Accepted\", or tap Allow.",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = StarlightWhite,
+                                            text = "${state.pendingConfirmation}\nSay \"OK\" or tap Allow.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SolarPalette.TextWhite,
                                         )
                                     }
                                 }
@@ -436,25 +641,21 @@ fun HomeScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     TextButton(onClick = onOpenOverlaySettings) {
-                                        Text("Enable Floating", color = SignalAmber, fontWeight = FontWeight.SemiBold)
+                                        Text("Enable Overlay", color = SolarPalette.AmberGlow, fontWeight = FontWeight.Medium)
                                     }
                                     TextButton(
                                         onClick = { onConfirmRiskDecision(false) },
                                         modifier = Modifier.testTag("risk_cancel_button"),
                                     ) {
-                                        Text(
-                                            text = stringResource(R.string.action_cancel),
-                                            color = StarlightWhite,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
+                                        Text(stringResource(R.string.action_cancel), color = SolarPalette.TextWarmMuted)
                                     }
                                     Button(
                                         onClick = { onConfirmRiskDecision(true) },
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = SignalAmber,
-                                            contentColor = Obsidian,
+                                            containerColor = SolarPalette.SolarOrange,
+                                            contentColor = Color.Black,
                                         ),
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.testTag("risk_allow_button"),
                                     ) {
                                         Text("Allow", fontWeight = FontWeight.Bold)
@@ -464,44 +665,37 @@ fun HomeScreen(
                         }
                     }
                 } else if (state.status.phase == AgentPhase.CONFIRMING && state.status.countdown != null) {
-                    item {
-                        NeonGlassCard(
-                            cornerRadius = 20.dp,
-                            accent = SignalAmber,
+                    item(key = "confirm_countdown") {
+                        SolarGlassCard(
+                            accent = SolarPalette.WarningAmber,
                             highlighted = true,
-                            fillTop = SignalAmberContainer,
-                            fillBottom = DeepSpace.copy(alpha = 0.85f),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.WarningAmber,
                                     contentDescription = null,
-                                    tint = SignalAmber,
-                                    modifier = Modifier.size(22.dp),
+                                    tint = SolarPalette.WarningAmber,
+                                    modifier = Modifier.size(20.dp),
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Running in ${state.status.countdown}s",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = SignalAmber,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = SolarPalette.WarningAmber,
                                     )
                                     Text(
                                         text = state.status.detail,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = StarlightWhite,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SolarPalette.TextWhite,
                                     )
                                 }
                                 TextButton(onClick = onCancelConfirm) {
-                                    Text(
-                                        text = stringResource(R.string.action_cancel),
-                                        color = SignalAmber,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
+                                    Text(stringResource(R.string.action_cancel), color = SolarPalette.AmberGlow, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -509,8 +703,8 @@ fun HomeScreen(
                 }
 
                 if (drafts.isNotEmpty()) {
-                    item {
-                        PendingDraftsCard(
+                    item(key = "pending_drafts") {
+                        SolarPendingDraftsCard(
                             drafts = drafts,
                             onSendReply = onSendDraftReply,
                             onOpenSms = onOpenSmsDraft,
@@ -521,8 +715,8 @@ fun HomeScreen(
 
                 val activeHelp = state.externalAiHelp
                 if (activeHelp != null && (activeHelp.availableOptions.isNotEmpty() || activeHelp.nextAgentLabel.isNotBlank())) {
-                    item {
-                        ExternalAiFeedbackCard(
+                    item(key = "external_ai_help") {
+                        SolarExternalAiFeedbackCard(
                             help = activeHelp,
                             onHelpful = onExternalAiHelpful,
                             onTryNext = onTryNextExternalAi,
@@ -531,228 +725,112 @@ fun HomeScreen(
                     }
                 }
 
-                if (state.engineMode == EngineMode.CUSTOM_PROVIDER) {
-                    item {
-                        CustomProviderSummaryCard(
-                            providerName = state.customProviderConfig.providerName,
-                            baseUrl = state.customProviderConfig.baseUrl,
-                            modelId = state.customProviderConfig.modelId,
-                            unrestricted = state.customProviderConfig.unrestrictedMode,
-                            sendScreenshots = state.customProviderConfig.sendScreenshots,
-                            speakReplies = state.customProviderConfig.speakReplies,
-                            configured = state.customProviderConfig.isConfigured,
-                            enabled = state.canConfigure,
-                            onConfigure = onOpenCustomProvider,
-                        )
-                    }
-                } else {
-                    item {
-                        ModelPickersCard(
-                            actionChoice = state.actionChoice,
-                            voiceChoice = state.voiceChoice,
-                            catalog = catalog,
-                            enabled = state.canConfigure,
-                            isRunning = state.isRunning,
-                            engineMode = state.engineMode,
-                            geminiModelCategory = state.geminiModelCategory,
-                            geminiLiveModel = state.geminiLiveModel,
-                            geminiStaticModel = state.geminiStaticModel,
-                            sonioxSaved = state.sonioxSaved,
-                            openRouterSaved = state.openRouterSaved,
-                            offlineVoskModelId = offlineSettings.activeVoskModelId,
-                            installedVoskModelIds = installedVoskIds,
-                            onSelectOfflineVosk = { modelId ->
-                                com.example.core.offline.OfflineModeStore.selectVoskModel(context, modelId)
-                            },
-                            onOpenOfflineSpeech = onOpenOfflineSpeech,
-                            onSelectVoice = onSelectVoice,
-                        )
-                    }
-                    if (state.engineMode == EngineMode.OFFLINE) {
-                        item(key = "offline_quick_commands") {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                            ) {
-                                listOf("Turn on torch", "Read screen", "Set alarm 7 AM", "Go home").forEach { cmd ->
-                                    StatusChip(
-                                        label = cmd,
-                                        ready = true,
-                                        onClick = { onSendTextCommand(cmd) },
-                                        modifier = Modifier.testTag("offline_quick_${cmd.lowercase().replace(' ', '_')}"),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (state.utterances.isEmpty() && state.heard.isEmpty()) {
-                    item {
-                        NeonGlassCard(
-                            cornerRadius = 18.dp,
-                            accent = NeonBlue,
-                            glowEnabled = false,
+                // Live conversation feed
+                if (hasConversation) {
+                    itemsIndexed(state.utterances.reversed()) { idx, text ->
+                        val isLatest = idx == 0 && state.isRunning
+                        val parsed = remember(text) { parseSolarLogEntry(text) }
+                        SolarGlassCard(
+                            cornerRadius = 16.dp,
+                            accent = if (isLatest) SolarPalette.SolarOrange else SolarPalette.CardBorder,
+                            highlighted = isLatest,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(16.dp),
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(HorizonCyan.copy(alpha = 0.14f))
-                                        .border(1.dp, HorizonCyan.copy(alpha = 0.35f), CircleShape),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MicOff,
-                                        contentDescription = null,
-                                        tint = HorizonCyan,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                if (parsed.speaker != null || parsed.modelBadge != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        parsed.speaker?.let { sp ->
+                                            Text(
+                                                text = sp,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = when (sp) {
+                                                    "You" -> SolarPalette.AmberGlow
+                                                    "Verified", "Stardive" -> SolarPalette.ReadyGreen
+                                                    "Photo check" -> SolarPalette.WarningAmber
+                                                    else -> SolarPalette.TextWarmMuted
+                                                },
+                                            )
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                        parsed.modelBadge?.let { badge ->
+                                            Text(
+                                                text = badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SolarPalette.AmberBright,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(SolarPalette.SolarOrange.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
                                 }
-                                Spacer(Modifier.width(12.dp))
                                 Text(
-                                    text = "Spoken instructions appear here. Try “Open Calculator and multiply five by five” or “Scroll down”.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = StarlightMuted,
+                                    text = parsed.body,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = SolarPalette.TextWhite,
                                 )
                             }
                         }
                     }
-                }
 
-                itemsIndexed(state.utterances.reversed()) { idx, text ->
-                    val isLatest = idx == 0 && state.isRunning
-                    val parsed = remember(text) { parseLogEntry(text) }
-                    NeonGlassCard(
-                        cornerRadius = 16.dp,
-                        accent = if (isLatest) HorizonCyan else NeonBlue,
-                        highlighted = isLatest,
-                        glowEnabled = isLatest,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        ) {
-                            if (parsed.speaker != null || parsed.modelBadge != null) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    parsed.speaker?.let { sp ->
-                                        Text(
-                                            text = sp,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = when (sp) {
-                                                "You" -> HorizonCyan
-                                                "Verified", "Stardive" -> SignalEmerald
-                                                "Photo check" -> SignalAmber
-                                                else -> StarlightMuted
-                                            },
-                                        )
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    parsed.modelBadge?.let { badge ->
-                                        NeonGlowBadge(
-                                            text = badge,
-                                            accent = if (parsed.speaker == "Photo check") SignalAmber else HorizonCyan,
-                                        )
-                                    }
-                                }
-                            }
+                    if (state.isRunning && state.heard.isNotEmpty() && state.heard != state.utterances.lastOrNull()) {
+                        item(key = "live_heard") {
                             Text(
-                                text = parsed.body,
+                                text = state.heard,
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = StarlightWhite,
+                                color = SolarPalette.AmberGlow,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                         }
                     }
-                }
 
-                if (state.isRunning && state.heard.isNotEmpty() && state.heard != state.utterances.lastOrNull()) {
-                    item {
-                        Text(
-                            text = state.heard,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = HorizonCyan,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-
-                if (state.isRunning && state.assistantCaption.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "Stardive: ${state.assistantCaption}",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = SignalEmerald,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-
-                if (state.isRunning && state.status.detail.isNotEmpty() && state.status.phase == AgentPhase.ACTING) {
-                    item {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(SignalEmerald),
-                            )
-                            Spacer(Modifier.width(8.dp))
+                    if (state.isRunning && state.assistantCaption.isNotEmpty()) {
+                        item(key = "live_caption") {
                             Text(
-                                text = "${state.status.label} · ${state.status.detail}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SignalEmerald,
+                                text = "Stardive: ${state.assistantCaption}",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = SolarPalette.ReadyGreen,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                         }
                     }
                 }
             }
 
-            // Problem banner with smooth reveal
+            // Problem banner
             AnimatedVisibility(
                 visible = state.problem.isNotEmpty(),
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically(),
             ) {
-                NeonGlassCard(
-                    cornerRadius = 16.dp,
-                    accent = SignalCrimson,
+                SolarGlassCard(
+                    cornerRadius = 14.dp,
+                    accent = SolarPalette.CrimsonStop,
                     highlighted = true,
-                    fillTop = SignalCrimsonContainer,
-                    fillBottom = DeepSpace.copy(alpha = 0.86f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 680.dp)
-                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
                         .testTag("problem_banner"),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                        modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
                     ) {
                         Text(
                             text = state.problem,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SignalCrimson,
-                            textAlign = TextAlign.Start,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(vertical = 4.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SolarPalette.CrimsonStop,
+                            modifier = Modifier.weight(1f),
                         )
                         IconButton(
                             onClick = onClearProblem,
@@ -761,7 +839,7 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Dismiss error",
-                                tint = SignalCrimson,
+                                tint = SolarPalette.CrimsonStop,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -769,61 +847,16 @@ fun HomeScreen(
                 }
             }
 
-            // Frosted glass hybrid text command bar
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 680.dp)
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-            ) {
-                OutlinedTextField(
-                    value = typedCommand,
-                    onValueChange = { typedCommand = it },
-                    placeholder = {
-                        Text(
-                            if (state.isRunning) "Type a command…" else "Tap Talk, then speak or type…",
-                        )
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
-                    colors = neonTextFieldColors(),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("text_command_input"),
-                )
-                NeonGlassIconButton(
-                    onClick = {
-                        if (onSendTextCommand(typedCommand)) {
-                            typedCommand = ""
-                        }
-                    },
-                    enabled = typedCommand.isNotBlank(),
-                    accent = HorizonCyan,
-                    modifier = Modifier.testTag("send_text_command_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "Send command",
-                        tint = if (typedCommand.isNotBlank()) HorizonCyan else StarlightMuted,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-
-            // Prompt for Display Over Other Apps when Hint mode needs overlay permission
+            // Overlay notice when Hint mode needs overlay permission (hidden while typing)
             AnimatedVisibility(
-                visible = state.interactionMode == InteractionMode.HINT && !state.overlayPermissionGranted,
+                visible = !isKeyboardOpen && state.interactionMode == InteractionMode.HINT && !state.overlayPermissionGranted,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically(),
             ) {
-                NeonGlassCard(
-                    cornerRadius = 16.dp,
-                    accent = SignalAmber,
+                SolarGlassCard(
+                    cornerRadius = 14.dp,
+                    accent = SolarPalette.WarningAmber,
                     highlighted = true,
-                    fillTop = SignalAmberContainer,
-                    fillBottom = DeepSpace.copy(alpha = 0.86f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 680.dp)
@@ -837,111 +870,218 @@ fun HomeScreen(
                         Icon(
                             imageVector = Icons.Rounded.WarningAmber,
                             contentDescription = null,
-                            tint = SignalAmber,
+                            tint = SolarPalette.WarningAmber,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Allow overlay to see Hint circles & labels over apps.",
+                            text = "Allow overlay to see Hint rings over apps.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = StarlightWhite,
+                            color = SolarPalette.TextWhite,
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(
                             onClick = onOpenOverlaySettings,
                             modifier = Modifier.testTag("enable_overlay_for_hints_button"),
                         ) {
-                            Text("Enable", color = SignalAmber, fontWeight = FontWeight.Bold)
+                            Text("Enable", color = SolarPalette.AmberGlow, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
 
-            // Swipeable Act / Hint segmented toggle with animated sliding glow pill
-            NeonSegmentedToggle(
-                selectedIndex = if (state.interactionMode == InteractionMode.ACT) 0 else 1,
-                firstLabel = InteractionMode.ACT.label,
-                secondLabel = InteractionMode.HINT.label,
-                firstAccent = HorizonCyan,
-                secondAccent = SignalAmber,
-                onSelect = { idx ->
-                    onSelectInteractionMode(if (idx == 0) InteractionMode.ACT else InteractionMode.HINT)
-                },
-                firstIcon = { color ->
-                    Icon(
-                        imageVector = Icons.Rounded.NearMe,
-                        contentDescription = "Act mode with pointer",
-                        tint = color,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-                secondIcon = { color ->
-                    Icon(
-                        imageVector = Icons.Rounded.RadioButtonChecked,
-                        contentDescription = "Hint mode with rings",
-                        tint = color,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-                firstTestTag = "mode_act_button",
-                secondTestTag = "mode_hint_button",
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .padding(horizontal = 20.dp, vertical = 6.dp)
-                    .testTag("interaction_mode_selector"),
-            )
-
-            // Primary luminous neon Talk / Stop CTA with ambient pulse ring
-            val buttonLabel = when {
-                state.isStarting -> stringResource(R.string.action_cancel)
-                state.isStopping -> stringResource(R.string.action_stopping)
-                state.isRunning -> stringResource(R.string.action_stop)
-                else -> stringResource(R.string.action_talk)
-            }
-            val activeSession = state.isRunning || state.isStarting
-            val ctaStart = if (activeSession) SignalCrimson else HorizonCyan
-            val ctaEnd = if (activeSession) AuroraIndigo else NeonBlue
-            val ctaContent = if (activeSession) SignalCrimson else HorizonCyan
-
-            Box(
+            // Bottom Dock: 2×2 Solar Bento Grid + Command Pill + Signature "Tap to Talk" Capsule
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 680.dp)
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                    .drawBehind {
-                        if (activeSession || !state.isStopping) {
-                            val cr = size.height / 2f
-                            drawRoundRect(
-                                color = ctaStart.copy(alpha = if (activeSession) pulseAlpha else pulseAlpha * 0.55f),
-                                cornerRadius = CornerRadius(cr, cr),
-                                style = Stroke(width = if (activeSession) 10.dp.toPx() else 6.dp.toPx()),
-                            )
-                        }
-                    },
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 4.dp, bottom = 8.dp),
             ) {
-                NeonPrimaryButton(
-                    onClick = onTalkClick,
-                    enabled = !state.isStopping,
-                    startColor = ctaStart,
-                    endColor = ctaEnd,
-                    contentColor = ctaContent,
-                    shape = CircleShape,
-                    glowEnabled = true,
-                    contentPadding = PaddingValues(vertical = 16.dp),
+                // Row 1: 3 Permissions (Key / Control / Mic) + Tasks (collapsed when keyboard opens)
+                AnimatedVisibility(
+                    visible = !isKeyboardOpen,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                    // 3 Permissions quick-readiness tile:
+                    // When all 3/3 are ready, clicking opens the Permissions & Control page directly.
+                    // Otherwise each mini icon runs its own setup action.
+                    val readyCount = listOf(keyReady, state.accessibilityConnected, state.micPermissionGranted).count { it }
+                    val allThreeReady = readyCount == 3
+                    SolarGlassCard(
+                        cornerRadius = 18.dp,
+                        onClick = if (allThreeReady) onOpenPermissions else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 74.dp)
+                            .testTag("home_permissions_card"),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = "$readyCount/3 Ready",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (allThreeReady) SolarPalette.ReadyGreen else SolarPalette.TextWarmMuted,
+                                fontSize = 10.sp,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                MiniPermissionButton(
+                                    icon = Icons.Rounded.Key,
+                                    label = "Key",
+                                    ready = keyReady,
+                                    onClick = if (allThreeReady) onOpenPermissions else keyClick,
+                                    testTag = "status_key_chip",
+                                )
+                                MiniPermissionButton(
+                                    icon = Icons.Rounded.Tune,
+                                    label = "Control",
+                                    ready = state.accessibilityConnected,
+                                    onClick = if (allThreeReady) onOpenPermissions else onOpenAccessibilitySettings,
+                                    testTag = "status_accessibility_chip",
+                                )
+                                MiniPermissionButton(
+                                    icon = Icons.Rounded.Mic,
+                                    label = "Mic",
+                                    ready = state.micPermissionGranted,
+                                    onClick = if (allThreeReady) onOpenPermissions else onRequestMicPermission,
+                                    testTag = "status_mic_chip",
+                                )
+                            }
+                        }
+                    }
+
+                    // Tasks tile
+                    val taskSubtitle = when {
+                        state.waitingTaskCount > 0 -> "${state.waitingTaskCount} waiting"
+                        state.armedTaskCount > 0 -> "${state.armedTaskCount} armed"
+                        else -> "Schedule & logs"
+                    }
+                    SolarBentoActionTile(
+                        icon = Icons.Rounded.Schedule,
+                        title = "Tasks",
+                        subtitle = taskSubtitle,
+                        accent = if (state.waitingTaskCount > 0) SolarPalette.WarningAmber else SolarPalette.SolarOrange,
+                        highlighted = state.waitingTaskCount > 0,
+                        badgeDot = when {
+                            state.waitingTaskCount > 0 -> SolarPalette.WarningAmber
+                            state.armedTaskCount > 0 -> SolarPalette.ReadyGreen
+                            else -> null
+                        },
+                        onClick = onOpenTasks,
+                        testTag = "tasks_button",
+                        modifier = Modifier.weight(1f),
+                    )
+                    }
+                }
+
+                // Full-width animated Act / Hint mode slider (stays visible with textbox when keyboard opens)
+                SolarActHintSlider(
+                    mode = state.interactionMode,
+                    onSelectMode = onSelectInteractionMode,
+                    needsOverlayHint = state.interactionMode == InteractionMode.HINT && !state.overlayPermissionGranted,
+                )
+
+                // Compact obsidian text command pill
+                val canSend = typedCommand.isNotBlank()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("talk_button"),
+                        .heightIn(min = 48.dp)
+                        .clip(CircleShape)
+                        .background(SolarPalette.CardSurfaceElevated)
+                        .border(1.dp, SolarPalette.CardBorder, CircleShape)
+                        .padding(start = 18.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                 ) {
-                    Icon(
-                        imageVector = if (activeSession) Icons.Rounded.Stop else Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = buttonLabel,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
+                    Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.weight(1f)) {
+                        if (typedCommand.isEmpty()) {
+                            Text(
+                                text = "Or type a command…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = SolarPalette.TextDim,
+                                maxLines = 1,
+                            )
+                        }
+                        BasicTextField(
+                            value = typedCommand,
+                            onValueChange = { typedCommand = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                fontFamily = InterFontFamily,
+                                fontSize = 14.sp,
+                                color = SolarPalette.TextWhite,
+                            ),
+                            cursorBrush = SolidColor(SolarPalette.AmberGlow),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(
+                                onSend = {
+                                    if (typedCommand.isNotBlank() && onSendTextCommand(typedCommand)) {
+                                        typedCommand = ""
+                                    }
+                                },
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                                .testTag("text_command_input"),
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (canSend) SolarPalette.SolarOrange else SolarPalette.DeepEmber)
+                            .clickable(enabled = canSend) {
+                                if (onSendTextCommand(typedCommand)) {
+                                    typedCommand = ""
+                                }
+                            }
+                            .testTag("send_text_command_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowUpward,
+                            contentDescription = "Send command",
+                            tint = if (canSend) Color.White else SolarPalette.TextWarmMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
+                // Signature glowing "Tap to Talk" capsule with sonic ripples (collapsed when keyboard opens)
+                AnimatedVisibility(
+                    visible = !isKeyboardOpen,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    val buttonLabel = when {
+                        state.isStarting -> stringResource(R.string.action_cancel)
+                        state.isStopping -> stringResource(R.string.action_stopping)
+                        state.isRunning -> stringResource(R.string.action_stop)
+                        else -> "Tap to Talk"
+                    }
+                    SolarTapToTalkButton(
+                        label = buttonLabel,
+                        activeSession = activeSession,
+                        isStopping = state.isStopping,
+                        audioLevel = state.level,
+                        onClick = onTalkClick,
                     )
                 }
             }
@@ -950,15 +1090,209 @@ fun HomeScreen(
 }
 
 @Composable
-private fun PendingDraftsCard(
+private fun MiniPermissionButton(
+    icon: ImageVector,
+    label: String,
+    ready: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val tint = if (ready) SolarPalette.SolarOrange else SolarPalette.TextDim
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .testTag(testTag),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(19.dp),
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            fontWeight = if (ready) FontWeight.Medium else FontWeight.Normal,
+            color = if (ready) SolarPalette.TextWarmMuted else SolarPalette.TextDim,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SolarActHintSlider(
+    mode: InteractionMode,
+    onSelectMode: (InteractionMode) -> Unit,
+    needsOverlayHint: Boolean,
+) {
+    val isHint = mode == InteractionMode.HINT
+    val thumbAccent by animateColorAsState(
+        targetValue = if (isHint) SolarPalette.AmberGlow else SolarPalette.SolarOrange,
+        animationSpec = tween(durationMillis = 240),
+        label = "act_hint_thumb_accent",
+    )
+    val actTint by animateColorAsState(
+        targetValue = if (!isHint) SolarPalette.TextWhite else SolarPalette.TextWarmMuted,
+        animationSpec = tween(durationMillis = 200),
+        label = "act_mode_content_tint",
+    )
+    val hintTint by animateColorAsState(
+        targetValue = if (isHint) SolarPalette.TextWhite else SolarPalette.TextWarmMuted,
+        animationSpec = tween(durationMillis = 200),
+        label = "hint_mode_content_tint",
+    )
+    val containerShape = RoundedCornerShape(18.dp)
+    val thumbShape = RoundedCornerShape(14.dp)
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(containerShape)
+            .background(SolarPalette.CardSurface)
+            .border(1.dp, SolarPalette.CardBorder, containerShape)
+            .padding(4.dp)
+            .testTag("interaction_mode_selector"),
+    ) {
+        val halfWidth = maxWidth / 2f
+        val thumbOffset by animateDpAsState(
+            targetValue = if (isHint) halfWidth else 0.dp,
+            animationSpec = spring(
+                dampingRatio = 0.72f,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+            label = "act_hint_thumb_offset",
+        )
+
+        // Sliding glowing thumb
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffset)
+                .width(halfWidth)
+                .height(48.dp)
+                .clip(thumbShape)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            thumbAccent.copy(alpha = 0.28f),
+                            thumbAccent.copy(alpha = 0.16f),
+                        ),
+                    ),
+                )
+                .border(1.dp, thumbAccent.copy(alpha = 0.75f), thumbShape),
+        )
+
+        // Interactive labels sitting over the sliding thumb
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(thumbShape)
+                    .clickable { onSelectMode(InteractionMode.ACT) }
+                    .testTag("interaction_mode_act"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.NearMe,
+                    contentDescription = "Act Mode",
+                    tint = actTint,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Act Mode",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (!isHint) FontWeight.SemiBold else FontWeight.Medium,
+                    color = actTint,
+                    maxLines = 1,
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(thumbShape)
+                    .clickable { onSelectMode(InteractionMode.HINT) }
+                    .testTag("interaction_mode_hint"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RadioButtonChecked,
+                    contentDescription = "Hint Mode",
+                    tint = hintTint,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Hint Mode",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (isHint) FontWeight.SemiBold else FontWeight.Medium,
+                    color = hintTint,
+                    maxLines = 1,
+                )
+                if (needsOverlayHint) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(SolarPalette.WarningAmber),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SolarVoiceMenuItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = label,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) SolarPalette.SolarOrange else SolarPalette.TextWhite,
+            )
+        },
+        trailingIcon = if (selected) {
+            {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Selected",
+                    tint = SolarPalette.SolarOrange,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else null,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun SolarPendingDraftsCard(
     drafts: List<MessageDraftEntity>,
     onSendReply: (MessageDraftEntity) -> Unit,
     onOpenSms: (MessageDraftEntity) -> Unit,
     onDiscard: (MessageDraftEntity) -> Unit,
 ) {
-    NeonGlassCard(
-        cornerRadius = 20.dp,
-        accent = HorizonCyan,
+    SolarGlassCard(
+        accent = SolarPalette.SolarOrange,
         highlighted = true,
         modifier = Modifier
             .fillMaxWidth()
@@ -975,13 +1309,13 @@ private fun PendingDraftsCard(
                 Icon(
                     imageVector = Icons.Rounded.Sms,
                     contentDescription = null,
-                    tint = HorizonCyan,
+                    tint = SolarPalette.SolarOrange,
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
                     text = "Pending Drafts (${drafts.size})",
                     style = MaterialTheme.typography.titleSmall,
-                    color = StarlightWhite,
+                    color = SolarPalette.TextWhite,
                 )
             }
             drafts.take(3).forEach { draft ->
@@ -990,39 +1324,37 @@ private fun PendingDraftsCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .neonGlassSurface(
-                            cornerRadius = 14.dp,
-                            accent = if (isSms) SignalEmerald else NeonBlue,
-                            glowEnabled = false,
-                        )
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SolarPalette.VoidBlack.copy(alpha = 0.65f))
+                        .border(1.dp, SolarPalette.CardBorder, RoundedCornerShape(14.dp))
                         .padding(12.dp)
                         .testTag("draft_item_${draft.id}"),
                 ) {
                     Text(
                         text = if (isSms) "SMS · ${draft.recipient}" else "${draft.appName.ifBlank { "App" }} · ${draft.recipient}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = HorizonCyan,
+                        color = SolarPalette.AmberGlow,
                         fontWeight = FontWeight.SemiBold,
                     )
                     if (draft.safetyBlockReason != null) {
                         Text(
                             text = "Approval required: ${draft.safetyBlockReason}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = SignalAmber,
+                            color = SolarPalette.WarningAmber,
                         )
                     }
                     if (!isSms && draft.incomingSnippet.isNotBlank()) {
                         Text(
                             text = "From message: ${draft.incomingSnippet}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = StarlightMuted,
+                            color = SolarPalette.TextWarmMuted,
                             maxLines = 2,
                         )
                     }
                     Text(
                         text = draft.draftText,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = StarlightWhite,
+                        color = SolarPalette.TextWhite,
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -1032,13 +1364,13 @@ private fun PendingDraftsCard(
                             onClick = { onDiscard(draft) },
                             modifier = Modifier.testTag("discard_draft_${draft.id}"),
                         ) {
-                            Text("Discard", color = StarlightMuted)
+                            Text("Discard", color = SolarPalette.TextWarmMuted)
                         }
                         Button(
                             onClick = { if (isSms) onOpenSms(draft) else onSendReply(draft) },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isSms) SignalEmerald else HorizonCyan,
-                                contentColor = Obsidian,
+                                containerColor = SolarPalette.SolarOrange,
+                                contentColor = Color.Black,
                             ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.testTag("send_draft_${draft.id}"),
@@ -1056,18 +1388,16 @@ private fun PendingDraftsCard(
 }
 
 @Composable
-private fun ExternalAiFeedbackCard(
+private fun SolarExternalAiFeedbackCard(
     help: ExternalAiBridge.HelpAttemptState,
     onHelpful: () -> Unit,
     onTryNext: () -> Unit,
     onSelectAgent: (String) -> Unit,
 ) {
     val isChooser = help.choosingOnly || help.lastAgent.isBlank()
-    NeonGlassCard(
-        cornerRadius = 20.dp,
-        accent = HorizonCyan,
+    SolarGlassCard(
+        accent = SolarPalette.SolarOrange,
         highlighted = true,
-        glowEnabled = false,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("external_ai_feedback_card"),
@@ -1083,7 +1413,7 @@ private fun ExternalAiFeedbackCard(
                 Icon(
                     imageVector = Icons.Rounded.AutoAwesome,
                     contentDescription = null,
-                    tint = HorizonCyan,
+                    tint = SolarPalette.SolarOrange,
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
@@ -1093,25 +1423,15 @@ private fun ExternalAiFeedbackCard(
                         stringResource(R.string.ai_feedback_title, help.lastAgent)
                     },
                     style = MaterialTheme.typography.titleSmall,
-                    color = StarlightWhite,
+                    color = SolarPalette.TextWhite,
                 )
-                if (!isChooser && help.lastUsedWeb) {
-                    NeonGlowBadge(text = "Web AI", accent = SignalAmber)
-                }
             }
             if (!help.sourceUrl.isNullOrBlank()) {
                 Text(
                     text = "URL included: ${help.sourceUrl}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = HorizonCyan,
+                    color = SolarPalette.AmberGlow,
                     maxLines = 2,
-                )
-            }
-            if (help.triedAgents.size > 1) {
-                Text(
-                    text = "Tried: ${help.triedAgents.joinToString(" → ")}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = StarlightMuted,
                 )
             }
             Text(
@@ -1121,7 +1441,7 @@ private fun ExternalAiFeedbackCard(
                     stringResource(R.string.ai_feedback_prompt)
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = StarlightMuted,
+                color = SolarPalette.TextWarmMuted,
             )
 
             val untriedOptions = remember(help.availableOptions) {
@@ -1135,7 +1455,29 @@ private fun ExternalAiFeedbackCard(
                         .horizontalScroll(rememberScrollState()),
                 ) {
                     untriedOptions.forEach { option ->
-                        ExternalAiOptionChip(option = option, onSelect = { onSelectAgent(option.displayName) })
+                        Surface(
+                            onClick = { onSelectAgent(option.displayName) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = SolarPalette.VoidBlack.copy(alpha = 0.7f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (option.isInstalled) SolarPalette.SolarOrange.copy(alpha = 0.65f) else SolarPalette.CardBorder,
+                            ),
+                            modifier = Modifier.testTag("external_ai_option_${option.displayName.lowercase()}"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Text(option.displayName, style = MaterialTheme.typography.labelLarge, color = SolarPalette.TextWhite)
+                                Text(
+                                    text = if (option.isInstalled) "App" else "Web",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (option.isInstalled) SolarPalette.AmberGlow else SolarPalette.TextDim,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1144,43 +1486,32 @@ private fun ExternalAiFeedbackCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                NeonGlassOutlinedButton(
+                OutlinedButton(
                     onClick = onHelpful,
-                    accent = if (isChooser) StarlightMuted else SignalEmerald,
+                    border = BorderStroke(1.dp, SolarPalette.CardBorder),
+                    shape = CircleShape,
                     modifier = Modifier.testTag("external_ai_good_button"),
                 ) {
                     if (!isChooser) {
-                        Icon(
-                            imageVector = Icons.Rounded.ThumbUp,
-                            contentDescription = null,
-                            tint = SignalEmerald,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Icon(Icons.Rounded.ThumbUp, contentDescription = null, tint = SolarPalette.ReadyGreen, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(
-                        text = if (isChooser) {
-                            stringResource(R.string.action_ai_dismiss)
-                        } else {
-                            stringResource(R.string.action_ai_good)
-                        },
-                        color = if (isChooser) StarlightMuted else SignalEmerald,
+                        text = if (isChooser) stringResource(R.string.action_ai_dismiss) else stringResource(R.string.action_ai_good),
+                        color = if (isChooser) SolarPalette.TextWarmMuted else SolarPalette.ReadyGreen,
                     )
                 }
                 if (!isChooser && help.nextAgentLabel.isNotBlank()) {
                     Button(
                         onClick = onTryNext,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = HorizonCyan,
-                            contentColor = Obsidian,
+                            containerColor = SolarPalette.SolarOrange,
+                            contentColor = Color.Black,
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.testTag("external_ai_try_next_button"),
                     ) {
-                        Text(
-                            text = stringResource(R.string.action_ai_try_next, help.nextAgentLabel),
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Text(stringResource(R.string.action_ai_try_next, help.nextAgentLabel), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1188,166 +1519,49 @@ private fun ExternalAiFeedbackCard(
     }
 }
 
-@Composable
-private fun ExternalAiOptionChip(
-    option: ExternalAiBridge.AgentOption,
-    onSelect: () -> Unit,
-) {
-    Surface(
-        onClick = onSelect,
-        shape = RoundedCornerShape(14.dp),
-        color = if (option.isInstalled) {
-            HorizonCyan.copy(alpha = 0.16f)
-        } else {
-            DeepSpace.copy(alpha = 0.72f)
-        },
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            if (option.isInstalled) HorizonCyan.copy(alpha = 0.65f) else NeonBlue.copy(alpha = 0.4f),
-        ),
-        modifier = Modifier
-            .testTag("external_ai_option_${option.displayName.lowercase()}"),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-        ) {
-            Text(
-                text = option.displayName,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = StarlightWhite,
-            )
-            Text(
-                text = if (option.isInstalled) "App" else "Web",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (option.isInstalled) HorizonCyan else StarlightMuted,
-            )
-        }
-    }
-}
-
-@Composable
-private fun CustomProviderSummaryCard(
-    providerName: String,
-    baseUrl: String,
-    modelId: String,
-    unrestricted: Boolean,
-    sendScreenshots: Boolean,
-    speakReplies: Boolean,
-    configured: Boolean,
-    enabled: Boolean,
-    onConfigure: () -> Unit,
-) {
-    NeonGlassCard(
-        cornerRadius = 20.dp,
-        accent = if (configured) HorizonCyan else SignalAmber,
-        highlighted = !configured,
-        onClick = { if (enabled) onConfigure() },
-        enabled = enabled,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("custom_provider_summary_card"),
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(16.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = if (configured) HorizonCyan else SignalAmber,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = providerName.ifBlank { stringResource(R.string.custom_provider_title) },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = StarlightWhite,
-                    )
-                }
-                Text(
-                    text = if (configured) "Edit" else "Setup",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (configured) HorizonCyan else SignalAmber,
-                )
-            }
-            Text(
-                text = if (configured) {
-                    "$modelId · ${baseUrl.removePrefix("https://").removePrefix("http://")}"
-                } else {
-                    "Tap to configure your self-hosted or custom OpenAI-compatible AI endpoint."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = StarlightMuted,
-                maxLines = 2,
-            )
-            if (configured) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (unrestricted) NeonGlowBadge(text = "Unrestricted", accent = SignalEmerald)
-                    if (sendScreenshots) NeonGlowBadge(text = "Vision", accent = HorizonCyan)
-                    if (speakReplies) NeonGlowBadge(text = "Voice TTS", accent = AuroraIndigo)
-                }
-            }
-        }
-    }
-}
-
-private data class ParsedLogEntry(
+private data class SolarParsedLogEntry(
     val speaker: String?,
     val modelBadge: String?,
     val body: String,
 )
 
-private fun parseLogEntry(raw: String): ParsedLogEntry {
+private fun parseSolarLogEntry(raw: String): SolarParsedLogEntry {
     val trimmed = raw.trim()
     if (trimmed.startsWith("You:")) {
-        return ParsedLogEntry(
-            speaker = "You",
-            modelBadge = null,
-            body = trimmed.removePrefix("You:").trim(),
-        )
+        return SolarParsedLogEntry("You", null, trimmed.removePrefix("You:").trim())
     }
     if (trimmed.startsWith("Stardive [")) {
         val closeIdx = trimmed.indexOf("]:")
         if (closeIdx > "Stardive [".length) {
-            val badge = trimmed.substring("Stardive [".length, closeIdx).trim().ifBlank { null }
-            val body = trimmed.substring(closeIdx + 2).trim()
-            return ParsedLogEntry(speaker = "Stardive", modelBadge = badge, body = body)
+            return SolarParsedLogEntry(
+                "Stardive",
+                trimmed.substring("Stardive [".length, closeIdx).trim().ifBlank { null },
+                trimmed.substring(closeIdx + 2).trim(),
+            )
         }
     }
     if (trimmed.startsWith("Stardive:")) {
-        return ParsedLogEntry(
-            speaker = "Stardive",
-            modelBadge = null,
-            body = trimmed.removePrefix("Stardive:").trim(),
-        )
+        return SolarParsedLogEntry("Stardive", null, trimmed.removePrefix("Stardive:").trim())
     }
     if (trimmed.startsWith("Verified (")) {
         val closeIdx = trimmed.indexOf("):")
         if (closeIdx > "Verified (".length) {
-            val badge = trimmed.substring("Verified (".length, closeIdx).trim().ifBlank { null }
-            val body = trimmed.substring(closeIdx + 2).trim()
-            return ParsedLogEntry(speaker = "Verified", modelBadge = badge, body = body)
+            return SolarParsedLogEntry(
+                "Verified",
+                trimmed.substring("Verified (".length, closeIdx).trim().ifBlank { null },
+                trimmed.substring(closeIdx + 2).trim(),
+            )
         }
     }
     if (trimmed.startsWith("Photo check (")) {
         val closeIdx = trimmed.indexOf("):")
         if (closeIdx > "Photo check (".length) {
-            val badge = trimmed.substring("Photo check (".length, closeIdx).trim().ifBlank { null }
-            val body = trimmed.substring(closeIdx + 2).trim()
-            return ParsedLogEntry(speaker = "Photo check", modelBadge = badge, body = body)
+            return SolarParsedLogEntry(
+                "Photo check",
+                trimmed.substring("Photo check (".length, closeIdx).trim().ifBlank { null },
+                trimmed.substring(closeIdx + 2).trim(),
+            )
         }
     }
-    return ParsedLogEntry(speaker = null, modelBadge = null, body = raw)
+    return SolarParsedLogEntry(null, null, raw)
 }

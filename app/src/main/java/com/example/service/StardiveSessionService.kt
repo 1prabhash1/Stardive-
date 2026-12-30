@@ -712,7 +712,16 @@ class StardiveSessionService : Service() {
     ) {
         val density = resources.displayMetrics.density
         val isProtected = isScreenProtected
+        val hybridStatus = if (isProtected) {
+            com.example.core.offline.HybridProtectedScreenAnalyzer.status(this)
+        } else {
+            com.example.core.offline.HybridProtectedScreenAnalyzer.Status.DISABLED
+        }
+        val hybridReady = hybridStatus == com.example.core.offline.HybridProtectedScreenAnalyzer.Status.READY
+        val hybridMissingModel = hybridStatus == com.example.core.offline.HybridProtectedScreenAnalyzer.Status.MODEL_MISSING
+
         val strokeColor = when {
+            hybridReady -> "#E0FF8811"
             isProtected -> "#E038BDF8"
             needsApproval -> "#CCF59E0B"
             phase == AgentPhase.ERROR -> "#CCF43F5E"
@@ -720,9 +729,19 @@ class StardiveSessionService : Service() {
             else -> "#6638BDF8"
         }
         activeStrokeBg?.setStroke((density * if (isProtected || needsApproval) 1.5f else 1f).toInt().coerceAtLeast(1), Color.parseColor(strokeColor))
-        activeStrokeBg?.setColor(Color.parseColor(if (isProtected) "#D01E293B" else "#F20B1220"))
+        // Keep translucent glassy background when protected and no offline model is ready.
+        activeStrokeBg?.setColor(
+            Color.parseColor(
+                when {
+                    hybridReady -> "#E81C0E06"
+                    isProtected -> "#C81E293B"
+                    else -> "#F20B1220"
+                },
+            ),
+        )
 
         val color = when {
+            hybridReady -> "#FFA524"
             isProtected -> "#38BDF8"
             phase == AgentPhase.LISTENING -> "#38BDF8"
             phase == AgentPhase.THINKING -> "#818CF8"
@@ -733,21 +752,21 @@ class StardiveSessionService : Service() {
             else -> "#38BDF8"
         }
         pillLabel?.apply {
-            text = if (isProtected) {
-                "Stardive · Protected (Can't view)"
-            } else if (countdown != null) {
-                "$label · ${countdown}s"
-            } else {
-                label
+            text = when {
+                hybridReady -> "Stardive · Offline Safe View"
+                hybridMissingModel -> "Stardive · Protected (No model)"
+                isProtected -> "Stardive · Protected (Can't view)"
+                countdown != null -> "$label · ${countdown}s"
+                else -> label
             }
             setTextColor(Color.parseColor(color))
         }
-        pillDetail?.text = if (isProtected) {
-            protectedReason.ifBlank { "Secure screen — content hidden from AI" }.take(38)
-        } else if (needsApproval) {
-            "Human approval required"
-        } else {
-            detail.ifEmpty { "Drag to move · Stop to end" }.take(34)
+        pillDetail?.text = when {
+            hybridReady -> "Local offline model viewing privately"
+            hybridMissingModel -> "Download offline model in Settings"
+            isProtected -> protectedReason.ifBlank { "Secure screen — content hidden from AI" }.take(38)
+            needsApproval -> "Human approval required"
+            else -> detail.ifEmpty { "Drag to move · Stop to end" }.take(34)
         }
         confirmRow?.visibility = if (needsApproval && !isProtected) View.VISIBLE else View.GONE
         if (needsApproval && !isProtected) {

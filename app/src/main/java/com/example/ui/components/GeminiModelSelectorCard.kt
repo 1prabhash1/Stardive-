@@ -235,7 +235,7 @@ fun GeminiModelSelectorCard(
         )
 
         NeonGlassCard(
-            cornerRadius = 20.dp,
+            cornerRadius = 18.dp,
             accent = accent,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -298,7 +298,7 @@ fun GeminiModelSelectorCard(
                     horizontalArrangement = Arrangement.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
+                        .heightIn(min = ScrollableRectMinHeight)
                         .clickable(enabled = !isFetching) {
                             if (!isExpanded) {
                                 triggerFetch(selectedCategory)
@@ -427,9 +427,10 @@ private fun GeminiModelRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = ScrollableRectMinHeight)
             .background(rowBg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
             .testTag("gemini_model_row_${option.bareId}"),
     ) {
         Row(

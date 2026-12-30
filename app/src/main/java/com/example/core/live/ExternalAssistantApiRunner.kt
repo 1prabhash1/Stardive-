@@ -84,6 +84,65 @@ class AndroidExternalAssistantApiRunner(
         ApiAssistantOption.NONE -> false
     }
 
+    /**
+     * Routes a direct typed command when live Talk is not running to the first available
+     * free/static API (Cloud Gemini via Firebase AI Logic first, then Gemini REST key,
+     * OpenRouter, or Custom API).
+     */
+    suspend fun askFirstAvailableStatic(
+        question: String,
+        appPackage: String = "",
+        screenSummary: String = "",
+    ): ApiAssistantResult {
+        val request = ApiAssistantRequest(
+            feature = null,
+            question = question,
+            appPackage = appPackage,
+            screenSummary = screenSummary,
+            jpegBytes = null,
+            settings = ExternalAssistantSettings(),
+        )
+        val candidates = listOf(
+            ApiAssistantOption.FIREBASE_GEMINI,
+            ApiAssistantOption.GEMINI_KEY,
+            ApiAssistantOption.OPEN_ROUTER,
+            ApiAssistantOption.CUSTOM_PROVIDER,
+        ).filter { isConfigured(it) }
+
+        if (candidates.isEmpty()) {
+            return ApiAssistantResult.FailedOrUnconfigured(
+                reason = "No static API is available right now. Tap Talk or add an API key in Settings.",
+                unconfiguredOnly = true,
+            )
+        }
+
+        var lastFailure: ApiAssistantResult.FailedOrUnconfigured? = null
+        for (option in candidates) {
+            val result = try {
+                when (option) {
+                    ApiAssistantOption.FIREBASE_GEMINI -> queryFirebaseGemini(request)
+                    ApiAssistantOption.GEMINI_KEY -> queryGeminiApiKey(request)
+                    ApiAssistantOption.OPEN_ROUTER -> queryOpenRouter(request)
+                    ApiAssistantOption.CUSTOM_PROVIDER -> queryCustomProvider(request)
+                    else -> ApiAssistantResult.FailedOrUnconfigured("Unsupported API option.", unconfiguredOnly = true)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                ApiAssistantResult.FailedOrUnconfigured(e.localizedMessage ?: "Static API request failed.")
+            }
+            if (result is ApiAssistantResult.Answered) {
+                return result
+            }
+            if (result is ApiAssistantResult.FailedOrUnconfigured) {
+                lastFailure = result
+            }
+        }
+        return lastFailure ?: ApiAssistantResult.FailedOrUnconfigured(
+            reason = "Couldn’t reach a static API right now.",
+        )
+    }
+
     suspend fun ask(request: ApiAssistantRequest): ApiAssistantResult {
         val selected = request.settings.effectiveApiFor(request.feature)
         if (selected == ApiAssistantOption.NONE) {

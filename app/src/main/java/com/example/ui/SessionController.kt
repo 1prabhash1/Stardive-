@@ -19,6 +19,7 @@ import com.example.core.agentloop.AgentLoop
 import com.example.core.agentloop.AgentLoopConfig
 import com.example.core.agentloop.LocalCommand
 import com.example.core.live.AndroidExternalAssistantApiRunner
+import com.example.core.live.ApiAssistantResult
 import com.example.core.live.CustomProviderSessionRunner
 import com.example.core.live.DirectGeminiKeyTokenProvider
 import com.example.core.live.FirebaseGeminiLiveTransport
@@ -312,6 +313,7 @@ class SessionController(application: Application) : AndroidViewModel(application
     private val offlineLlmEngine = OfflineLlmEngine(appContext)
     private var offlineController: OfflineAgentController? = null
     private var offlineUtteranceJob: Job? = null
+    private var staticCommandJob: Job? = null
     private var ttsSpeaker: AndroidTtsSpeaker? = null
     private val voiceAudioSession = VoiceAudioSession(appContext)
     private var pendingConfirmDeferred: CompletableDeferred<Boolean>? = null
@@ -881,8 +883,7 @@ class SessionController(application: Application) : AndroidViewModel(application
             return true
         }
         if (!state.isRunning) {
-            _uiState.update { it.copy(problem = "Tap Talk first to start the assistant, then speak or type a command.") }
-            return false
+            return submitStaticTextCommand(trimmed)
         }
         return when (state.engineMode) {
             EngineMode.GEMINI_LIVE -> sendLiveText(trimmed)
@@ -905,6 +906,53 @@ class SessionController(application: Application) : AndroidViewModel(application
                 true
             }
         }
+    }
+
+    private fun submitStaticTextCommand(text: String): Boolean {
+        _uiState.update { s ->
+            s.copy(
+                problem = "",
+                utterances = (s.utterances + "You: $text").takeLast(40),
+                assistantCaption = "",
+                status = AgentStatus(
+                    phase = AgentPhase.THINKING,
+                    label = "Thinking",
+                    detail = "Sending to free static API",
+                ),
+            )
+        }
+        staticCommandJob?.cancel()
+        staticCommandJob = viewModelScope.launch(Dispatchers.IO) {
+            val result = apiAssistantRunner.askFirstAvailableStatic(question = text)
+            when (result) {
+                is ApiAssistantResult.Answered -> {
+                    _uiState.update { s ->
+                        s.copy(
+                            utterances = (s.utterances + "Stardive [${result.providerLabel}]: ${result.answerText}").takeLast(40),
+                            assistantCaption = result.answerText,
+                            status = AgentStatus(
+                                phase = AgentPhase.DONE,
+                                label = "Answered",
+                                detail = result.providerLabel,
+                            ),
+                        )
+                    }
+                }
+                is ApiAssistantResult.FailedOrUnconfigured -> {
+                    _uiState.update { s ->
+                        s.copy(
+                            problem = result.reason,
+                            status = AgentStatus(
+                                phase = AgentPhase.ERROR,
+                                label = "Static API unavailable",
+                                detail = result.reason.take(64),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        return true
     }
 
     fun pauseOrResumeTask(taskId: String, pause: Boolean) {

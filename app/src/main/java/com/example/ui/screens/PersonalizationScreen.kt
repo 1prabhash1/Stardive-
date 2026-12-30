@@ -73,6 +73,7 @@ import com.example.ui.components.NeonGlassBackground
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonGlassTopBar
 import com.example.ui.components.NeonSectionHeader
+import com.example.ui.components.ScrollableRectMinHeight
 import com.example.ui.components.StardiveSliderSwitch
 import com.example.ui.components.neonTextFieldColors
 import com.example.ui.theme.AuroraIndigo
@@ -84,6 +85,7 @@ import com.example.ui.theme.SignalCrimson
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.StarlightMuted
 import com.example.ui.theme.StarlightWhite
+import com.example.ui.theme.SurfaceElevated
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -150,7 +152,7 @@ fun PersonalizationScreen(
                 item {
                     val accent = if (config.enabled) SignalEmerald else HorizonCyan
                     NeonGlassCard(
-                        cornerRadius = 22.dp,
+                        cornerRadius = 18.dp,
                         accent = accent,
                         highlighted = config.enabled,
                         modifier = Modifier.fillMaxWidth(),
@@ -159,9 +161,9 @@ fun PersonalizationScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 60.dp)
+                                .heightIn(min = ScrollableRectMinHeight)
                                 .clickable { onSetEnabled(!config.enabled) }
-                                .padding(16.dp),
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -259,7 +261,7 @@ fun PersonalizationScreen(
 
                 if (config.items.isEmpty()) {
                     item {
-                        NeonGlassCard(cornerRadius = 20.dp, accent = NeonBlue) {
+                        NeonGlassCard(cornerRadius = 18.dp, accent = NeonBlue) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -359,7 +361,8 @@ fun PersonalizationScreen(
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
-            containerColor = DeepSpace,
+            containerColor = SurfaceElevated,
+            shape = RoundedCornerShape(18.dp),
             title = { Text("Delete all personal details?", color = StarlightWhite) },
             text = {
                 Text(
@@ -409,7 +412,7 @@ private fun PersonalDetailCard(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 64.dp)
+                .heightIn(min = ScrollableRectMinHeight)
                 .clickable(onClick = onEdit)
                 .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
                 .testTag("personalization_item_${item.id}"),
@@ -490,7 +493,8 @@ private fun PersonalDetailEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = DeepSpace,
+        containerColor = SurfaceElevated,
+        shape = RoundedCornerShape(18.dp),
         title = { Text(title, color = StarlightWhite) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -48,6 +48,7 @@ import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonGlassTopBar
 import com.example.ui.components.NeonGlowBadge
 import com.example.ui.components.NeonSelectedCheckmark
+import com.example.ui.components.ScrollableRectMinHeight
 import com.example.ui.components.neonTextFieldColors
 import com.example.ui.theme.AuroraIndigo
 import com.example.ui.theme.HorizonCyan
@@ -210,7 +211,7 @@ private fun EndpointRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 62.dp)
+                .heightIn(min = ScrollableRectMinHeight)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

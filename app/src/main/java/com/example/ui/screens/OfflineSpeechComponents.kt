@@ -72,7 +72,7 @@ internal fun OfflineSpeechSettingsCard(
     onUseAndroidDefault: () -> Unit,
 ) {
     NeonGlassCard(
-        cornerRadius = 20.dp,
+        cornerRadius = 18.dp,
         accent = AuroraIndigo,
         secondaryAccent = NeonBlue,
         modifier = Modifier.fillMaxWidth(),
@@ -82,9 +82,9 @@ internal fun OfflineSpeechSettingsCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 62.dp)
+                    .heightIn(min = 68.dp)
                     .clickable { onSetSpeakStatic(!voiceSettings.speakRepliesInStaticModes) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
                     .testTag("voice_speak_static_row"),
             ) {
                 Column(modifier = Modifier.weight(1f)) {

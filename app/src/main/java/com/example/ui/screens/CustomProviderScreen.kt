@@ -77,6 +77,7 @@ import com.example.ui.components.NeonGlassOutlinedButton
 import com.example.ui.components.NeonGlassTopBar
 import com.example.ui.components.NeonPrimaryButton
 import com.example.ui.components.NeonSectionHeader
+import com.example.ui.components.ScrollableRectMinHeight
 import com.example.ui.components.StardiveSliderSwitch
 import com.example.ui.components.neonTextFieldColors
 import com.example.ui.theme.AuroraIndigo
@@ -191,7 +192,7 @@ fun CustomProviderScreen(
                 // Connection details card
                 item {
                     NeonGlassCard(
-                        cornerRadius = 20.dp,
+                        cornerRadius = 18.dp,
                         accent = HorizonCyan,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -372,7 +373,7 @@ fun CustomProviderScreen(
                 // Autonomous execution toggles
                 item {
                     NeonGlassCard(
-                        cornerRadius = 20.dp,
+                        cornerRadius = 18.dp,
                         accent = NeonBlue,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -410,7 +411,7 @@ fun CustomProviderScreen(
                 // Expandable advanced settings
                 item {
                     NeonGlassCard(
-                        cornerRadius = 20.dp,
+                        cornerRadius = 18.dp,
                         accent = AuroraIndigo,
                         highlighted = showAdvanced,
                         modifier = Modifier.fillMaxWidth(),
@@ -420,9 +421,9 @@ fun CustomProviderScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 56.dp)
+                                    .heightIn(min = ScrollableRectMinHeight)
                                     .clickable { showAdvanced = !showAdvanced }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                             ) {
                                 Icon(
                                     Icons.Rounded.AutoFixHigh,
@@ -492,7 +493,7 @@ fun CustomProviderScreen(
                     item {
                         val accent = if (ok) SignalEmerald else SignalAmber
                         NeonGlassCard(
-                            cornerRadius = 16.dp,
+                            cornerRadius = 18.dp,
                             accent = accent,
                             highlighted = true,
                             fillTop = accent.copy(alpha = 0.20f),

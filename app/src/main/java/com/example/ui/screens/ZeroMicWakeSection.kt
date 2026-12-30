@@ -51,6 +51,7 @@ import com.example.core.wakeword.ZeroMicWakeHelper
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonGlassDivider
 import com.example.ui.components.NeonSectionHeader
+import com.example.ui.components.ScrollableRectMinHeight
 import com.example.ui.components.StardiveSliderSwitch
 import com.example.ui.theme.AuroraIndigo
 import com.example.ui.theme.BorderSubtle
@@ -69,7 +70,7 @@ internal fun WakeModeSelectorCard(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         NeonSectionHeader(title = "Wake Mode", accent = HorizonCyan)
-        NeonGlassCard(cornerRadius = 20.dp, accent = HorizonCyan) {
+        NeonGlassCard(cornerRadius = 18.dp, accent = HorizonCyan) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.padding(8.dp),
@@ -114,7 +115,7 @@ private fun ModeOptionRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
+            .heightIn(min = ScrollableRectMinHeight)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .border(1.dp, borderColor, RoundedCornerShape(14.dp))
@@ -176,7 +177,7 @@ internal fun ZeroMicWakeSection(
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         // Active zero-mic confirmation banner
         NeonGlassCard(
-            cornerRadius = 20.dp,
+            cornerRadius = 18.dp,
             accent = SignalEmerald,
             highlighted = true,
             modifier = Modifier.fillMaxWidth(),
@@ -220,7 +221,7 @@ internal fun ZeroMicWakeSection(
         if (capabilities.heyGoogleAvailable) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 NeonSectionHeader(title = "Hey Google Handoff", accent = AuroraIndigo)
-                NeonGlassCard(cornerRadius = 20.dp, accent = AuroraIndigo) {
+                NeonGlassCard(cornerRadius = 18.dp, accent = AuroraIndigo) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.padding(16.dp),
@@ -272,7 +273,7 @@ internal fun ZeroMicWakeSection(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 52.dp)
+                                .heightIn(min = ScrollableRectMinHeight)
                                 .clickable { onSetAutoStartOnExternalWake(!autoStartOnExternalWake) },
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -312,7 +313,7 @@ internal fun ZeroMicWakeSection(
         if (hasAnyInstantTrigger) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 NeonSectionHeader(title = "Instant Zero-Mic Triggers", accent = NeonBlue)
-                NeonGlassCard(cornerRadius = 20.dp, accent = NeonBlue) {
+                NeonGlassCard(cornerRadius = 18.dp, accent = NeonBlue) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier.padding(14.dp),
@@ -434,7 +435,7 @@ private fun TriggerActionRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp),
+            .heightIn(min = ScrollableRectMinHeight),
     ) {
         Box(
             contentAlignment = Alignment.Center,

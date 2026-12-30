@@ -169,7 +169,7 @@ fun LessonsScreen(
                 if (filtered.isEmpty()) {
                     item {
                         NeonGlassCard(
-                            cornerRadius = 20.dp,
+                            cornerRadius = 18.dp,
                             accent = HorizonCyan,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -251,7 +251,7 @@ fun LessonsScreen(
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             containerColor = SurfaceElevated,
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(18.dp),
             title = { Text(stringResource(R.string.lessons_clear), color = StarlightWhite) },
             text = { Text("Remove all saved lessons? Future scheduled tasks will start fresh.", color = StarlightMuted) },
             confirmButton = {
