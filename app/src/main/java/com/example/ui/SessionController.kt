@@ -36,6 +36,8 @@ import com.example.core.live.LiveTransport
 import com.example.core.live.WorkCompletionVerifier
 import com.example.core.neural.NeuralLearningSnapshot
 import com.example.core.neural.StepLearningEngine
+import com.example.core.visual.VisualSummary
+import com.example.core.visual.WikipediaVisualClient
 import com.google.firebase.FirebaseApp
 import com.example.core.protocol.ActionModel
 import com.example.core.protocol.AgentPhase
@@ -207,6 +209,7 @@ data class SessionUiState(
     val wakeWordLastError: String? = null,
     val personalizationEnabled: Boolean = false,
     val personalizationCount: Int = 0,
+    val activeVisualSummary: VisualSummary? = null,
 ) {
     val isRunning: Boolean get() = lifecycle == SessionLifecycle.RUNNING
     val isStarting: Boolean get() = lifecycle == SessionLifecycle.STARTING
@@ -226,6 +229,7 @@ class SessionController(application: Application) : AndroidViewModel(application
     private val _navEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val navEvents: SharedFlow<String> = _navEvents.asSharedFlow()
     private var writingJob: Job? = null
+    private var visualJob: Job? = null
 
     private val initialFirebaseStatus = checkFirebaseStatus()
 
@@ -992,6 +996,53 @@ class SessionController(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun dismissVisualSummary() {
+        _uiState.update { it.copy(activeVisualSummary = null) }
+    }
+
+    fun speakSlideText(text: String) {
+        val speaker = ttsSpeaker ?: AndroidTtsSpeaker(appContext).also { ttsSpeaker = it }
+        speaker.speak(text.take(600))
+    }
+
+    fun runVisualWikipediaCommand(prompt: String) {
+        _uiState.update { s ->
+            s.copy(
+                problem = "",
+                assistantCaption = "Searching Wikipedia & visuals…",
+                utterances = (s.utterances + "You: $prompt").takeLast(40),
+                status = AgentStatus(AgentPhase.THINKING, "Searching…", "Wikipedia"),
+            )
+        }
+        visualJob?.cancel()
+        visualJob = viewModelScope.launch {
+            val result = WikipediaVisualClient.fetchVisualSummary(prompt)
+            result.onSuccess { summary ->
+                _uiState.update { s ->
+                    s.copy(
+                        activeVisualSummary = summary,
+                        assistantCaption = summary.slide1Extract,
+                        utterances = (s.utterances + "Deepx: ${summary.fullTextResponse}").takeLast(40),
+                        status = if (s.isRunning) AgentStatus.Listening else AgentStatus(AgentPhase.LISTENING, "Ready"),
+                    )
+                }
+                if (VoiceOutputStore.current(appContext).speakRepliesInStaticModes) {
+                    val speaker = ttsSpeaker ?: AndroidTtsSpeaker(appContext).also { ttsSpeaker = it }
+                    speaker.speak(summary.slide1Extract.take(400))
+                }
+            }.onFailure { err ->
+                val fallbackErr = err.localizedMessage ?: "Could not find Wikipedia summary for '$prompt'."
+                _uiState.update { s ->
+                    s.copy(
+                        problem = fallbackErr,
+                        assistantCaption = "",
+                        status = if (s.isRunning) AgentStatus.Listening else AgentStatus(AgentPhase.ERROR, "Visual request failed", fallbackErr),
+                    )
+                }
+            }
+        }
+    }
+
     /**
      * Executes an app-level modification ONLY for spoken voice utterances when the user
      * has enabled voice-only app modification permission.
@@ -1638,6 +1689,8 @@ class SessionController(application: Application) : AndroidViewModel(application
                             confirmPendingAction(decision == VoiceConfirmationParser.Decision.ACCEPT)
                         } else if (tryHandleVoiceAppCommand(event.text)) {
                             // Handled as voice-only app modification.
+                        } else if (WikipediaVisualClient.isVisualOrKnowledgeQuery(event.text)) {
+                            runVisualWikipediaCommand(event.text)
                         } else if (WritingStaticModelRouter.isWritingCommand(event.text)) {
                             runFreeStaticWritingCommand(event.text)
                         } else {

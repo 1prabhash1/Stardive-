@@ -241,6 +241,8 @@ class MainActivity : ComponentActivity() {
                                 navController.navigate("$ROUTE_OFFLINE_MODE/${OfflineModeTab.SPEECH.name}")
                             },
                             onOpenVoiceOutput = { navController.navigate(ROUTE_VOICE_OUTPUT) },
+                            onDismissVisualSummary = { session.dismissVisualSummary() },
+                            onSpeakSlide = { text -> session.speakSlideText(text) },
                         )
                     }
 

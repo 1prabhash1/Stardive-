@@ -106,6 +106,7 @@ import com.example.ui.components.NeonGlowBadge
 import com.example.ui.components.NeonPrimaryButton
 import com.example.ui.components.NeonSegmentedToggle
 import com.example.ui.components.StatusChip
+import com.example.ui.components.VisualTopicSlidesCard
 import com.example.ui.components.neonGlassSurface
 import com.example.ui.components.neonTextFieldColors
 import com.example.ui.theme.AppThemeId
@@ -149,6 +150,8 @@ fun HomeScreen(
     onSelectExternalAi: (String) -> Unit = {},
     onOpenOfflineSpeech: () -> Unit = {},
     onOpenVoiceOutput: () -> Unit = {},
+    onDismissVisualSummary: () -> Unit = {},
+    onSpeakSlide: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -421,6 +424,16 @@ fun HomeScreen(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (state.activeVisualSummary != null) {
+                    item {
+                        VisualTopicSlidesCard(
+                            summary = state.activeVisualSummary,
+                            onDismiss = onDismissVisualSummary,
+                            onSpeakSlide = onSpeakSlide,
+                        )
+                    }
+                }
+
                 if (state.pendingConfirmation != null && !state.overlayPermissionGranted) {
                     item {
                         NeonGlassCard(
@@ -664,7 +677,7 @@ fun HomeScreen(
                                             fontWeight = FontWeight.SemiBold,
                                             color = when (sp) {
                                                 "You" -> HorizonCyan
-                                                "Verified", "Stardive" -> SignalEmerald
+                                                "Verified", "Stardive", "Deepx" -> SignalEmerald
                                                 "Photo check" -> SignalAmber
                                                 else -> StarlightMuted
                                             },
@@ -779,6 +792,8 @@ fun HomeScreen(
                 }
             }
 
+
+
             // Frosted glass hybrid text command bar
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -792,9 +807,7 @@ fun HomeScreen(
                     value = typedCommand,
                     onValueChange = { typedCommand = it },
                     placeholder = {
-                        Text(
-                            if (state.isRunning) "Type a command…" else "Tap Talk, then speak or type…",
-                        )
+                        Text("Ask Deepx anything…")
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(18.dp),
@@ -1345,6 +1358,13 @@ private fun parseLogEntry(raw: String): ParsedLogEntry {
             speaker = "Stardive",
             modelBadge = null,
             body = trimmed.removePrefix("Stardive:").trim(),
+        )
+    }
+    if (trimmed.startsWith("Deepx:")) {
+        return ParsedLogEntry(
+            speaker = "Deepx",
+            modelBadge = null,
+            body = trimmed.removePrefix("Deepx:").trim(),
         )
     }
     if (trimmed.startsWith("Verified (")) {
