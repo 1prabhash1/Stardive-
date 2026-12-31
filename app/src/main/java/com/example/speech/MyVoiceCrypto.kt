@@ -49,11 +49,27 @@ object MyVoiceCrypto {
         return cipher.doFinal(ciphertext)
     }
 
-    fun getOrCreateKeystoreKey(): SecretKey {
-        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        val existing = ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry
-        if (existing != null) return existing.secretKey
+    private val keyLock = Any()
 
+    fun getOrCreateKeystoreKey(): SecretKey = synchronized(keyLock) {
+        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        val existing = runCatching { ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry }.getOrNull()
+        if (existing != null) return@synchronized existing.secretKey
+
+        return@synchronized generateNewKey()
+    }
+
+    /** Replaces a corrupted or permanently invalidated Keystore key so the user can re-record cleanly. */
+    fun resetKeystoreKey(): Unit = synchronized(keyLock) {
+        runCatching {
+            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            if (ks.containsAlias(KEY_ALIAS)) {
+                ks.deleteEntry(KEY_ALIAS)
+            }
+        }
+    }
+
+    private fun generateNewKey(): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
         val spec = KeyGenParameterSpec.Builder(
             KEY_ALIAS,

@@ -98,7 +98,9 @@ import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.StarlightMuted
 import com.example.ui.theme.StarlightWhite
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class OfflineModeTab(val label: String) {
     MODELS("Models"),
@@ -110,6 +112,17 @@ private enum class OfflineSpeechSubTab(val label: String) {
     INPUT("Voice Input (Vosk)"),
     OUTPUT("Voice Output (Piper)"),
 }
+
+private data class OfflineScreenSnapshot(
+    val installedPiper: Set<String>,
+    val pocketInstalled: Boolean,
+    val myVoiceMetadata: com.example.speech.MyVoiceMetadata,
+    val hardwareSpecs: com.example.core.offline.DeviceHardwareSpecs,
+    val downloadedGguf: Set<String>,
+    val visionInstalled: Boolean,
+    val ocrInstalledLangs: List<String>,
+    val installedVosk: Set<String>,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -160,26 +173,60 @@ fun OfflineModeScreen(
         onDispose { previewSpeaker.shutdown() }
     }
 
-    var installedPiper by remember { mutableStateOf(SherpaVoiceCatalog.installedVoiceIds(context)) }
-    var pocketInstalled by remember { mutableStateOf(MyVoiceCatalog.isPocketModelInstalled(context)) }
-    var myVoiceMetadata by remember { mutableStateOf(MyVoiceCatalog.loadMetadata(context)) }
+    var installedPiper by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pocketInstalled by remember { mutableStateOf(false) }
+    var myVoiceMetadata by remember { mutableStateOf(com.example.speech.MyVoiceMetadata()) }
+    var hardwareSpecs by remember {
+        mutableStateOf(
+            com.example.core.offline.DeviceHardwareSpecs(
+                totalRamBytes = 0L,
+                availableRamBytes = 0L,
+                freeStorageBytes = 0L,
+                isArm64 = android.os.Build.SUPPORTED_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) },
+                primaryAbi = android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "unknown" },
+            ),
+        )
+    }
+    var downloadedGguf by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var visionInstalled by remember { mutableStateOf(false) }
+    var ocrInstalledLangs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var installedVosk by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     fun refreshVoiceState() {
-        installedPiper = SherpaVoiceCatalog.installedVoiceIds(context)
-        pocketInstalled = MyVoiceCatalog.isPocketModelInstalled(context)
-        myVoiceMetadata = MyVoiceCatalog.loadMetadata(context)
-        VoiceOutputStore.load(context)
+        SherpaVoiceCatalog.invalidateCache()
+        MyVoiceCatalog.invalidateCache()
+        OfflineModelCatalog.invalidateDownloadedCache()
         refreshTick++
     }
 
-    LaunchedEffect(sherpaDownloadStates, pocketDownloadState) {
-        installedPiper = SherpaVoiceCatalog.installedVoiceIds(context)
-        pocketInstalled = MyVoiceCatalog.isPocketModelInstalled(context)
-        myVoiceMetadata = MyVoiceCatalog.loadMetadata(context)
+    LaunchedEffect(refreshTick, downloadStates, sherpaDownloadStates, pocketDownloadState) {
+        val snapshot = withContext(Dispatchers.IO) {
+            OfflineScreenSnapshot(
+                installedPiper = SherpaVoiceCatalog.installedVoiceIds(context),
+                pocketInstalled = MyVoiceCatalog.isPocketModelInstalled(context),
+                myVoiceMetadata = MyVoiceCatalog.loadMetadata(context),
+                hardwareSpecs = OfflineModelCatalog.readDeviceSpecs(context),
+                downloadedGguf = OfflineModelCatalog.downloadedModelIds(context),
+                visionInstalled = OfflineModelCatalog.isVisionInstalled(context),
+                ocrInstalledLangs = OfflineModelCatalog.installedOcrLangCodes(context),
+                installedVosk = VoskCatalog.installedModelIds(context),
+            )
+        }
+        installedPiper = snapshot.installedPiper
+        pocketInstalled = snapshot.pocketInstalled
+        myVoiceMetadata = snapshot.myVoiceMetadata
+        hardwareSpecs = snapshot.hardwareSpecs
+        downloadedGguf = snapshot.downloadedGguf
+        visionInstalled = snapshot.visionInstalled
+        ocrInstalledLangs = snapshot.ocrInstalledLangs
+        installedVosk = snapshot.installedVosk
+
         val active = VoiceOutputStore.current(context).activeVoiceId
-        if (active == VoiceOutputStore.MY_VOICE_ID && !MyVoiceCatalog.isReadyToSpeak(context)) {
+        if (active == VoiceOutputStore.MY_VOICE_ID &&
+            !(snapshot.pocketInstalled && snapshot.myVoiceMetadata.hasSavedRecording && snapshot.myVoiceMetadata.consentAccepted)
+        ) {
             VoiceOutputStore.selectOfflineVoice(context, null)
-        } else if (active != null && active != VoiceOutputStore.MY_VOICE_ID && !installedPiper.contains(active)) {
+        } else if (active != null && active != VoiceOutputStore.MY_VOICE_ID && !snapshot.installedPiper.contains(active)) {
             VoiceOutputStore.selectOfflineVoice(context, null)
         }
     }
@@ -207,12 +254,6 @@ fun OfflineModeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val hardwareSpecs = remember(context, refreshTick) {
-        OfflineModelCatalog.readDeviceSpecs(context)
-    }
-    val downloadedGguf = remember(context, refreshTick, downloadStates) {
-        OfflineModelCatalog.downloadedModelIds(context)
-    }
     val visibleBrainModels = remember(hardwareSpecs, downloadedGguf, offlineSettings.modelBenchmarksTokPerSec, offlineSettings.hfMetadataOverrides) {
         OfflineModelCatalog.compatibleBrainModels(
             specs = hardwareSpecs,
@@ -230,15 +271,6 @@ fun OfflineModeScreen(
     }
     val visionCompatible = remember(hardwareSpecs) {
         OfflineModelCatalog.isVisionCompatible(hardwareSpecs)
-    }
-    val visionInstalled = remember(context, refreshTick, downloadStates) {
-        OfflineModelCatalog.isVisionInstalled(context)
-    }
-    val ocrInstalledLangs = remember(context, refreshTick, downloadStates) {
-        OfflineModelCatalog.installedOcrLangCodes(context)
-    }
-    val installedVosk = remember(context, refreshTick, downloadStates) {
-        VoskCatalog.installedModelIds(context)
     }
     val isMyVoiceActive = remember(voiceSettings.activeVoiceId, pocketInstalled, myVoiceMetadata) {
         voiceSettings.activeVoiceId == VoiceOutputStore.MY_VOICE_ID &&
@@ -901,7 +933,7 @@ fun OfflineModeScreen(
 
                             if (SherpaVoiceCatalog.GLOBAL_VOICES.isNotEmpty()) {
                                 item(key = "global_voices_header") {
-                                    NeonSectionHeader(title = "ENGLISH VOICES (${filteredGlobalVoices.size})", accent = SignalEmerald)
+                                    NeonSectionHeader(title = "GLOBAL VOICES (${filteredGlobalVoices.size})", accent = SignalEmerald)
                                 }
 
                                 if (globalVoicesExpanded) {
@@ -909,7 +941,7 @@ fun OfflineModeScreen(
                                         OfflineSectionSearchBar(
                                             query = globalVoicesSearchQuery,
                                             onQueryChange = { globalVoicesSearchQuery = it },
-                                            placeholder = "Search English voices…",
+                                            placeholder = "Search English & global voices…",
                                             accent = SignalEmerald,
                                             testTag = "offline_voices_search_input",
                                         )

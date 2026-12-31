@@ -552,10 +552,32 @@ object OfflineModelCatalog {
         return if (part.isFile) part.length().coerceAtLeast(0L) else 0L
     }
 
-    fun downloadedModelIds(context: Context): Set<String> =
-        SUPPORTED_MODELS
+    @Volatile
+    private var cachedDownloadedIds: Set<String>? = null
+
+    @Volatile
+    private var cachedDownloadedAtMs: Long = 0L
+
+    private const val DOWNLOAD_CACHE_TTL_MS = 2_500L
+
+    fun invalidateDownloadedCache() {
+        cachedDownloadedIds = null
+        cachedDownloadedAtMs = 0L
+    }
+
+    fun downloadedModelIds(context: Context): Set<String> {
+        val now = System.currentTimeMillis()
+        val cached = cachedDownloadedIds
+        if (cached != null && now - cachedDownloadedAtMs < DOWNLOAD_CACHE_TTL_MS) {
+            return cached
+        }
+        val scanned = SUPPORTED_MODELS
             .filter { isModelDownloaded(context, it.id) }
             .mapTo(linkedSetOf()) { it.id }
+        cachedDownloadedIds = scanned
+        cachedDownloadedAtMs = now
+        return scanned
+    }
 
     fun deleteModel(context: Context, modelId: String): Boolean {
         val spec = findSpec(modelId) ?: return false
@@ -563,6 +585,7 @@ object OfflineModelCatalog {
         val part = partialFile(context, spec)
         runCatching { part.delete() }
         val ok = if (file.exists()) file.delete() else true
+        invalidateDownloadedCache()
         if (OfflineModeStore.current(context).selectedModelId == modelId) {
             OfflineModeStore.selectModel(context, downloadedModelIds(context).firstOrNull())
         }

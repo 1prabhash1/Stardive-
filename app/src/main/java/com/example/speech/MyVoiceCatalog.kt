@@ -108,12 +108,50 @@ object MyVoiceCatalog {
         return null
     }
 
-    fun isPocketModelInstalled(context: Context): Boolean =
-        resolvePocketModelFiles(context) != null
+    @Volatile
+    private var cachedPocketInstalled: Boolean? = null
+
+    @Volatile
+    private var cachedPocketCheckedAtMs: Long = 0L
+
+    @Volatile
+    private var cachedHasRecording: Boolean? = null
+
+    @Volatile
+    private var cachedRecordingCheckedAtMs: Long = 0L
+
+    private const val CACHE_TTL_MS = 2_000L
+
+    fun invalidateCache() {
+        cachedPocketInstalled = null
+        cachedPocketCheckedAtMs = 0L
+        cachedHasRecording = null
+        cachedRecordingCheckedAtMs = 0L
+    }
+
+    fun isPocketModelInstalled(context: Context): Boolean {
+        val now = System.currentTimeMillis()
+        val cached = cachedPocketInstalled
+        if (cached != null && now - cachedPocketCheckedAtMs < CACHE_TTL_MS) {
+            return cached
+        }
+        val installed = resolvePocketModelFiles(context) != null
+        cachedPocketInstalled = installed
+        cachedPocketCheckedAtMs = now
+        return installed
+    }
 
     fun hasSavedRecording(context: Context): Boolean {
+        val now = System.currentTimeMillis()
+        val cached = cachedHasRecording
+        if (cached != null && now - cachedRecordingCheckedAtMs < CACHE_TTL_MS) {
+            return cached
+        }
         val enc = encryptedVoiceFile(context)
-        return enc.isFile && enc.length() > 0L
+        val exists = enc.isFile && enc.length() > 0L
+        cachedHasRecording = exists
+        cachedRecordingCheckedAtMs = now
+        return exists
     }
 
     fun isReadyToSpeak(context: Context): Boolean =
@@ -144,7 +182,7 @@ object MyVoiceCatalog {
         wavBytes: ByteArray,
         durationSeconds: Double,
         sampleRate: Int,
-        encryptor: (ByteArray) -> ByteArray = { bytes -> MyVoiceCrypto.encrypt(bytes) },
+        encryptor: ((ByteArray) -> ByteArray)? = null,
     ): Boolean {
         val dir = myVoiceRootDir(context)
         if (!dir.exists() && !dir.mkdirs()) return false
@@ -152,7 +190,17 @@ object MyVoiceCatalog {
         val finalFile = encryptedVoiceFile(context)
         val tmpFile = File(dir, "reference_voice.wav.enc.tmp")
         return try {
-            val encrypted = encryptor(wavBytes)
+            val encrypted = if (encryptor != null) {
+                encryptor(wavBytes)
+            } else {
+                try {
+                    MyVoiceCrypto.encrypt(wavBytes)
+                } catch (_: Throwable) {
+                    // Recover once if AndroidKeyStore invalidated/corrupted the old key.
+                    MyVoiceCrypto.resetKeystoreKey()
+                    MyVoiceCrypto.encrypt(wavBytes)
+                }
+            }
             tmpFile.outputStream().use { out ->
                 out.write(encrypted)
                 out.fd.sync()
@@ -171,6 +219,7 @@ object MyVoiceCatalog {
                 .putInt(KEY_SAMPLE_RATE, sampleRate)
                 .putLong(KEY_SAVED_AT, System.currentTimeMillis())
                 .apply()
+            invalidateCache()
             true
         } catch (_: Throwable) {
             runCatching { tmpFile.delete() }
@@ -226,6 +275,7 @@ object MyVoiceCatalog {
             .clear()
             .apply()
 
+        invalidateCache()
         if (VoiceOutputStore.current(app).activeVoiceId == MY_VOICE_ID) {
             VoiceOutputStore.selectOfflineVoice(app, null)
         }
@@ -234,6 +284,7 @@ object MyVoiceCatalog {
     fun deletePocketModel(context: Context) {
         val app = context.applicationContext
         runCatching { pocketRootDir(app).deleteRecursively() }
+        invalidateCache()
         if (VoiceOutputStore.current(app).activeVoiceId == MY_VOICE_ID) {
             VoiceOutputStore.selectOfflineVoice(app, null)
         }

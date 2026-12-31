@@ -33,6 +33,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.core.NativeMemoryCoordinator
 import com.example.core.firebase.configureAppCheck
 import com.example.core.wakeword.ZeroMicWakeHelper
 import com.example.data.KeyProvider
@@ -210,6 +211,7 @@ class MainActivity : ComponentActivity() {
                     composable(ROUTE_HOME) {
                         HomeScreen(
                             state = state,
+                            audioLevelFlow = session.audioLevel,
                             catalog = session.catalog,
                             onTalkClick = {
                                 if (!state.micPermissionGranted && state.canConfigure) {
@@ -516,6 +518,18 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         session.refreshEnvironmentState()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        ) {
+            NativeMemoryCoordinator.onTrimMemory(
+                severe = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                    level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE,
+            )
+        }
     }
 
     private fun openAccessibilitySettings() {

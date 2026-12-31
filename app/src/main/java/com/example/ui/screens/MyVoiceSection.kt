@@ -93,6 +93,9 @@ import com.example.ui.theme.SignalCrimson
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.StarlightMuted
 import com.example.ui.theme.StarlightWhite
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
@@ -124,13 +127,13 @@ fun MyVoiceSection(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var alsoDeleteModelOnConfirm by remember { mutableStateOf(false) }
+    var isSavingTake by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
 
     DisposableEffect(recorder, clipPlayer) {
         onDispose {
             recorder.release()
             clipPlayer.stop()
-            MyVoiceCrypto.zeroOut(draftTake?.wavBytes)
         }
     }
 
@@ -626,24 +629,37 @@ fun MyVoiceSection(
                                 }
                                 NeonGlassOutlinedButton(
                                     onClick = {
+                                        if (isSavingTake) return@NeonGlassOutlinedButton
+                                        isSavingTake = true
                                         clipPlayer.stop()
-                                        val saved = MyVoiceCatalog.saveEncryptedRecording(
-                                            context = context,
-                                            wavBytes = take.wavBytes,
-                                            durationSeconds = take.quality.durationSeconds,
-                                            sampleRate = take.sampleRate,
-                                        )
-                                        if (saved) {
-                                            MyVoiceCrypto.zeroOut(take.wavBytes)
-                                            draftTake = null
-                                            previewSpeaker.invalidateMyVoice()
-                                            statusMessage = "Voice encrypted & saved privately on device."
-                                            errorMessage = null
-                                            onRefreshState()
-                                        } else {
-                                            errorMessage = "Could not encrypt and save your voice recording."
+                                        val wavCopy = take.wavBytes.copyOf()
+                                        scope.launch {
+                                            val saved = withContext(Dispatchers.IO) {
+                                                try {
+                                                    MyVoiceCatalog.saveEncryptedRecording(
+                                                        context = context,
+                                                        wavBytes = wavCopy,
+                                                        durationSeconds = take.quality.durationSeconds,
+                                                        sampleRate = take.sampleRate,
+                                                    )
+                                                } finally {
+                                                    MyVoiceCrypto.zeroOut(wavCopy)
+                                                }
+                                            }
+                                            isSavingTake = false
+                                            if (saved) {
+                                                MyVoiceCrypto.zeroOut(take.wavBytes)
+                                                draftTake = null
+                                                previewSpeaker.invalidateMyVoice()
+                                                statusMessage = "Voice encrypted & saved privately on device."
+                                                errorMessage = null
+                                                onRefreshState()
+                                            } else {
+                                                errorMessage = "Could not encrypt and save your voice recording. Please try again."
+                                            }
                                         }
                                     },
+                                    enabled = !isSavingTake,
                                     accent = SignalEmerald,
                                     modifier = Modifier
                                         .weight(1f)
@@ -652,7 +668,7 @@ fun MyVoiceSection(
                                 ) {
                                     Icon(Icons.Rounded.Check, contentDescription = null, tint = SignalEmerald, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Save", color = StarlightWhite, fontWeight = FontWeight.Bold)
+                                    Text(if (isSavingTake) "Saving…" else "Save", color = StarlightWhite, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -716,12 +732,16 @@ fun MyVoiceSection(
                                 if (isPlayingClip) {
                                     clipPlayer.stop()
                                 } else {
-                                    val decrypted = MyVoiceCatalog.loadDecryptedRecording(context)
-                                    if (decrypted != null) {
-                                        previewSpeaker.interrupt()
-                                        clipPlayer.playWav(scope, decrypted)
-                                    } else {
-                                        errorMessage = "Unable to decrypt saved recording."
+                                    scope.launch {
+                                        val decrypted = withContext(Dispatchers.IO) {
+                                            MyVoiceCatalog.loadDecryptedRecording(context)
+                                        }
+                                        if (decrypted != null) {
+                                            previewSpeaker.interrupt()
+                                            clipPlayer.playWav(scope, decrypted, zeroBytesOnFinish = true)
+                                        } else {
+                                            errorMessage = "Unable to decrypt saved recording. Please re-record and save again."
+                                        }
                                     }
                                 }
                             },
@@ -888,21 +908,27 @@ fun MyVoiceSection(
                 TextButton(
                     onClick = {
                         showDeleteDialog = false
+                        val deleteModel = alsoDeleteModelOnConfirm
                         recorder.stop()
                         clipPlayer.stop()
                         previewSpeaker.interrupt()
                         previewSpeaker.invalidateMyVoice()
-                        MyVoiceCrypto.zeroOut(draftTake?.wavBytes)
+                        val oldDraft = draftTake
                         draftTake = null
-                        MyVoiceCatalog.deleteMyVoiceData(context, alsoDeleteModel = alsoDeleteModelOnConfirm)
-                        consentChecked = false
-                        statusMessage = if (alsoDeleteModelOnConfirm) {
-                            "Voice recording, temporary files, and Pocket TTS model deleted."
-                        } else {
-                            "Voice recording and all temporary files deleted."
+                        MyVoiceCrypto.zeroOut(oldDraft?.wavBytes)
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                MyVoiceCatalog.deleteMyVoiceData(context, alsoDeleteModel = deleteModel)
+                            }
+                            consentChecked = false
+                            statusMessage = if (deleteModel) {
+                                "Voice recording, temporary files, and Pocket TTS model deleted."
+                            } else {
+                                "Voice recording and all temporary files deleted."
+                            }
+                            errorMessage = null
+                            onRefreshState()
                         }
-                        errorMessage = null
-                        onRefreshState()
                     },
                     modifier = Modifier
                         .heightIn(min = 48.dp)

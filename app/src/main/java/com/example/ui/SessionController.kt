@@ -319,6 +319,43 @@ class SessionController(application: Application) : AndroidViewModel(application
     )
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
 
+    // Dedicated lightweight flow for mic amplitude frames so HomeScreen doesn't recompose its entire tree.
+    private val _audioLevel = MutableStateFlow(0f)
+    val audioLevel: StateFlow<Float> = _audioLevel.asStateFlow()
+
+    @Volatile
+    private var lastLevelEmitMs: Long = 0L
+
+    private fun emitAudioLevel(lvl: Float) {
+        val clamped = lvl.coerceIn(0f, 1f)
+        val now = System.currentTimeMillis()
+        val prev = _audioLevel.value
+        if (clamped == 0f && prev != 0f || kotlin.math.abs(clamped - prev) >= 0.015f || now - lastLevelEmitMs >= 32L) {
+            lastLevelEmitMs = now
+            _audioLevel.value = clamped
+        }
+    }
+
+    @Volatile
+    private var offlineStreamingActive = false
+
+    private fun resetOfflineStreamingBubble() {
+        offlineStreamingActive = false
+    }
+
+    private fun updateOfflineStreamingBubble(text: String, prefix: String = "Stardive: ") {
+        val line = "$prefix$text"
+        _uiState.update { s ->
+            val updated = if (offlineStreamingActive && s.utterances.isNotEmpty() && s.utterances.last().startsWith(prefix)) {
+                s.utterances.dropLast(1) + line
+            } else {
+                offlineStreamingActive = true
+                (s.utterances + line).takeLast(40)
+            }
+            s.copy(assistantCaption = text, utterances = updated)
+        }
+    }
+
     private var activeLoop: AgentLoop? = null
     private var activeRecognizer: SpeechRecognizing? = null
     private var speechEventsJob: Job? = null
@@ -943,6 +980,7 @@ class SessionController(application: Application) : AndroidViewModel(application
             }
             EngineMode.OFFLINE -> {
                 val ctrl = offlineController ?: return false
+                resetOfflineStreamingBubble()
                 _uiState.update { s -> s.copy(utterances = (s.utterances + "You: $trimmed").takeLast(40)) }
                 offlineUtteranceJob?.cancel()
                 offlineUtteranceJob = viewModelScope.launch {
@@ -1393,12 +1431,16 @@ class SessionController(application: Application) : AndroidViewModel(application
                 }
             },
             onCaption = { caption ->
+                resetOfflineStreamingBubble()
                 _uiState.update { s ->
                     s.copy(
                         assistantCaption = caption,
                         utterances = (s.utterances + "Stardive (Offline): $caption").takeLast(40),
                     )
                 }
+            },
+            onPartialCaption = { partial ->
+                updateOfflineStreamingBubble(partial, prefix = "Stardive (Offline): ")
             },
             onStatus = { label, detail ->
                 val status = AgentStatus(AgentPhase.ACTING, label, detail)
@@ -1711,7 +1753,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                 val mic = MicCapture(
                     sampleRate = 16_000,
                     onPcm = { bytes -> recognizer.append(bytes) },
-                    onLevel = { lvl -> _uiState.update { it.copy(level = lvl) } },
+                    onLevel = { lvl -> emitAudioLevel(lvl) },
                 )
                 if (!mic.start(viewModelScope)) {
                     throw IllegalStateException("Couldn't open microphone for audio capture.")
@@ -2029,7 +2071,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                 sampleRate = 16_000,
                 useVoiceCommunicationSource = true,
                 onPcm = { bytes -> runner.sendMicPcm(bytes) },
-                onLevel = { lvl -> _uiState.update { it.copy(level = lvl) } },
+                onLevel = { lvl -> emitAudioLevel(lvl) },
                 shouldSuppressChunk = runner::shouldSuppressMic,
             )
             if (!mic.start(viewModelScope)) {
@@ -2096,7 +2138,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                 state.voiceChoice
             },
             openRouterKey = openRouterKey,
-        ) ?: AndroidSpeechRecognizer(appContext) { lvl -> _uiState.update { it.copy(level = lvl) } }
+        ) ?: AndroidSpeechRecognizer(appContext) { lvl -> emitAudioLevel(lvl) }
 
         val speaker = if (cfg.speakReplies && VoiceOutputStore.current(appContext).speakRepliesInStaticModes) {
             AndroidTtsSpeaker(appContext)
@@ -2248,7 +2290,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                 val mic = MicCapture(
                     sampleRate = 16_000,
                     onPcm = { bytes -> recognizer.append(bytes) },
-                    onLevel = { lvl -> _uiState.update { it.copy(level = lvl) } },
+                    onLevel = { lvl -> emitAudioLevel(lvl) },
                 )
                 if (!mic.start(viewModelScope)) {
                     throw IllegalStateException("Couldn't open microphone for audio capture.")
@@ -2298,12 +2340,18 @@ class SessionController(application: Application) : AndroidViewModel(application
             onSpeak = { msg -> speaker.speak(msg) },
             onCaption = { msg ->
                 if (sessionGeneration.get() == myGen) {
+                    resetOfflineStreamingBubble()
                     _uiState.update { s ->
                         s.copy(
                             assistantCaption = msg,
                             utterances = (s.utterances + "Stardive: $msg").takeLast(40),
                         )
                     }
+                }
+            },
+            onPartialCaption = { partial ->
+                if (sessionGeneration.get() == myGen) {
+                    updateOfflineStreamingBubble(partial)
                 }
             },
             onStatus = { label, detail ->
@@ -2352,6 +2400,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                             } else if (tryHandleVoiceAppCommand(event.text)) {
                                 // Handled as voice-only app modification.
                             } else {
+                                resetOfflineStreamingBubble()
                                 _uiState.update { s ->
                                     s.copy(
                                         heard = "",
@@ -2376,7 +2425,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                 val mic = MicCapture(
                     sampleRate = 16_000,
                     onPcm = { bytes -> recognizer.append(bytes) },
-                    onLevel = { lvl -> _uiState.update { it.copy(level = lvl) } },
+                    onLevel = { lvl -> emitAudioLevel(lvl) },
                 )
                 if (!mic.start(viewModelScope)) {
                     throw IllegalStateException("Couldn't open microphone for offline capture.")
@@ -2419,7 +2468,11 @@ class SessionController(application: Application) : AndroidViewModel(application
         offlineController = null
         offlineUtteranceJob?.cancel()
         offlineUtteranceJob = null
-        viewModelScope.launch(Dispatchers.IO) { offlineLlmEngine.unload() }
+        resetOfflineStreamingBubble()
+        // Keep GGUF model warm across turns on devices with >= 6 GB RAM to avoid cold reload delays.
+        if (com.example.core.NativeMemoryCoordinator.isLowRamDevice(appContext)) {
+            viewModelScope.launch(Dispatchers.IO) { offlineLlmEngine.unload() }
+        }
         confirmPendingAction(false)
         micCapture?.stop()
         micCapture = null
@@ -2443,6 +2496,7 @@ class SessionController(application: Application) : AndroidViewModel(application
             AlarmPlanner.rescheduleAll(appContext)
             _uiState.update { it.copy(watcherServiceRunning = TriggerWatcherService.isRunning) }
         }
+        _audioLevel.value = 0f
         _uiState.update {
             it.copy(
                 lifecycle = SessionLifecycle.IDLE,
@@ -2479,12 +2533,12 @@ class SessionController(application: Application) : AndroidViewModel(application
                 if (!sonioxKey.isNullOrBlank()) {
                     SonioxSpeechRecognizer(sonioxKey)
                 } else {
-                    AndroidSpeechRecognizer(appContext) { lvl -> _uiState.update { it.copy(level = lvl) } }
+                    AndroidSpeechRecognizer(appContext) { lvl -> emitAudioLevel(lvl) }
                 }
             }
             VoiceChoice.Soniox -> sonioxKey?.takeIf { it.isNotBlank() }?.let { SonioxSpeechRecognizer(it) }
             VoiceChoice.AndroidSpeech ->
-                AndroidSpeechRecognizer(appContext) { lvl -> _uiState.update { it.copy(level = lvl) } }
+                AndroidSpeechRecognizer(appContext) { lvl -> emitAudioLevel(lvl) }
             is VoiceChoice.OpenRouter -> OpenRouterSpeechRecognizer(openRouterKey, choice.model, viewModelScope)
         }
     }
@@ -2520,6 +2574,7 @@ class SessionController(application: Application) : AndroidViewModel(application
         liveRunner?.stop()
         customRunner?.stop()
         ttsSpeaker?.shutdown()
+        viewModelScope.launch(Dispatchers.IO) { offlineLlmEngine.unload() }
         voiceAudioSession.release()
         StardiveSessionService.stop(appContext)
         super.onCleared()

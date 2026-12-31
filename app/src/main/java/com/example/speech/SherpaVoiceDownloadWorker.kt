@@ -157,6 +157,7 @@ class SherpaVoiceDownloadWorker(
             if (SherpaVoiceCatalog.resolveModelFiles(targetDir, voiceId) == null) {
                 throw IOException("Voice verification failed after installation.")
             }
+            SherpaVoiceCatalog.invalidateCache()
 
             setProgress(
                 workDataOf(

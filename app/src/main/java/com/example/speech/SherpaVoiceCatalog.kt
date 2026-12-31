@@ -76,11 +76,44 @@ object SherpaVoiceCatalog {
             languageCode = "hi",
             testPhrase = HINDI_TEST_PHRASE,
         ),
-        // Global English voices
+        SherpaVoiceSpec(
+            id = "ml_IN-meera-medium",
+            displayName = "Meera (Malayalam)",
+            languageLabel = "Malayalam · Female",
+            qualityLabel = "Natural · Medium",
+            accentTag = "ml-IN",
+            approxSizeLabel = "~64 MB",
+            regionGroup = VoiceRegionGroup.INDIAN,
+            languageCode = "ml",
+            testPhrase = "നമസ്കാരം, എനിക്ക് നിങ്ങളെ എങ്ങനെ സഹായിക്കാൻ കഴിയും?",
+        ),
+        SherpaVoiceSpec(
+            id = "ml_IN-arjun-medium",
+            displayName = "Arjun (Malayalam)",
+            languageLabel = "Malayalam · Male",
+            qualityLabel = "Natural · Medium",
+            accentTag = "ml-IN",
+            approxSizeLabel = "~64 MB",
+            regionGroup = VoiceRegionGroup.INDIAN,
+            languageCode = "ml",
+            testPhrase = "നമസ്കാരം, എനിക്ക് നിങ്ങളെ എങ്ങനെ സഹായിക്കാൻ കഴിയും?",
+        ),
+        SherpaVoiceSpec(
+            id = "ne_NP-google-medium",
+            displayName = "Nepali Natural",
+            languageLabel = "Nepali · Natural",
+            qualityLabel = "Natural · Medium",
+            accentTag = "ne-NP",
+            approxSizeLabel = "~64 MB",
+            regionGroup = VoiceRegionGroup.INDIAN,
+            languageCode = "ne",
+            testPhrase = "नमस्ते, म तपाईंलाई कसरी मद्दत गर्न सक्छु?",
+        ),
+        // Global English voices (US)
         SherpaVoiceSpec(
             id = "en_US-amy-low",
             displayName = "Amy (US)",
-            languageLabel = "English · United States",
+            languageLabel = "English · United States · Female",
             qualityLabel = "Fast · Low",
             accentTag = "en-US",
             approxSizeLabel = "~64 MB",
@@ -88,28 +121,213 @@ object SherpaVoiceCatalog {
         SherpaVoiceSpec(
             id = "en_US-ryan-medium",
             displayName = "Ryan (US)",
-            languageLabel = "English · United States",
+            languageLabel = "English · United States · Male",
             qualityLabel = "Natural · Medium",
             accentTag = "en-US",
             approxSizeLabel = "~64 MB",
         ),
         SherpaVoiceSpec(
-            id = "en_GB-alan-medium",
-            displayName = "Alan (UK)",
-            languageLabel = "English · United Kingdom",
-            qualityLabel = "Natural · Medium",
-            accentTag = "en-GB",
+            id = "en_US-lessac-medium",
+            displayName = "Lessac (US)",
+            languageLabel = "English · United States · Female",
+            qualityLabel = "Clear · Medium",
+            accentTag = "en-US",
             approxSizeLabel = "~64 MB",
         ),
         SherpaVoiceSpec(
             id = "en_US-hfc_female-medium",
             displayName = "HFC Female (US)",
-            languageLabel = "English · United States",
+            languageLabel = "English · United States · Female",
             qualityLabel = "Natural · Medium",
             accentTag = "en-US",
             approxSizeLabel = "~64 MB",
         ),
+        SherpaVoiceSpec(
+            id = "en_US-joe-medium",
+            displayName = "Joe (US)",
+            languageLabel = "English · United States · Male",
+            qualityLabel = "Natural · Medium",
+            accentTag = "en-US",
+            approxSizeLabel = "~64 MB",
+        ),
+        SherpaVoiceSpec(
+            id = "en_US-kristin-medium",
+            displayName = "Kristin (US)",
+            languageLabel = "English · United States · Female",
+            qualityLabel = "Natural · Medium",
+            accentTag = "en-US",
+            approxSizeLabel = "~64 MB",
+        ),
+        SherpaVoiceSpec(
+            id = "en_US-ljspeech-medium",
+            displayName = "LJ Speech (US)",
+            languageLabel = "English · United States · Female",
+            qualityLabel = "Story · Medium",
+            accentTag = "en-US",
+            approxSizeLabel = "~64 MB",
+        ),
+        SherpaVoiceSpec(
+            id = "en_US-norman-medium",
+            displayName = "Norman (US)",
+            languageLabel = "English · United States · Male",
+            qualityLabel = "Calm · Medium",
+            accentTag = "en-US",
+            approxSizeLabel = "~64 MB",
+        ),
+        SherpaVoiceSpec(
+            id = "en_US-bryce-medium",
+            displayName = "Bryce (US)",
+            languageLabel = "English · United States · Male",
+            qualityLabel = "Natural · Medium",
+            accentTag = "en-US",
+            approxSizeLabel = "~64 MB",
+        ),
+        SherpaVoiceSpec(
+            id = "en_US-john-medium",
+            displayName = "John (US)",
+            languageLabel = "English · United States · Male",
+            qualityLabel = "Warm · Medium",
+            accentTag = "en-US",
+            approxSizeLabel = "~64 MB",
+        ),
+        SherpaVoiceSpec(
+            id = "en_US-danny-low",
+            displayName = "Danny (US)",
+            languageLabel = "English · United States · Male",
+            qualityLabel = "Fast · Low",
+            accentTag = "en-US",
+            approxSizeLabel = "~64 MB",
+        ),
+        SherpaVoiceSpec(
+            id = "en_US-kathleen-low",
+            displayName = "Kathleen (US)",
+            languageLabel = "English · United States · Female",
+            qualityLabel = "Fast · Low",
+            accentTag = "en-US",
+            approxSizeLabel = "~64 MB",
+        ),
+        SherpaVoiceSpec(
+            id = "en_US-kusal-medium",
+            displayName = "Kusal (US)",
+            languageLabel = "English · United States · Male",
+            qualityLabel = "Natural · Medium",
+            accentTag = "en-US",
+            approxSizeLabel = "~64 MB",
+        ),
+        // Global English voices (UK)
+        SherpaVoiceSpec(
+            id = "en_GB-alan-medium",
+            displayName = "Alan (UK)",
+            languageLabel = "English · United Kingdom · Male",
+            qualityLabel = "Natural · Medium",
+            accentTag = "en-GB",
+            approxSizeLabel = "~64 MB",
+        ),
+        SherpaVoiceSpec(
+            id = "en_GB-alba-medium",
+            displayName = "Alba (UK)",
+            languageLabel = "English · United Kingdom · Female",
+            qualityLabel = "Scottish · Medium",
+            accentTag = "en-GB",
+            approxSizeLabel = "~64 MB",
+        ),
+        SherpaVoiceSpec(
+            id = "en_GB-cori-medium",
+            displayName = "Cori (UK)",
+            languageLabel = "English · United Kingdom · Female",
+            qualityLabel = "Natural · Medium",
+            accentTag = "en-GB",
+            approxSizeLabel = "~64 MB",
+        ),
+        SherpaVoiceSpec(
+            id = "en_GB-jenny_dioco-medium",
+            displayName = "Jenny (UK)",
+            languageLabel = "English · United Kingdom · Female",
+            qualityLabel = "Clear · Medium",
+            accentTag = "en-GB",
+            approxSizeLabel = "~64 MB",
+        ),
+        SherpaVoiceSpec(
+            id = "en_GB-northern_english_male-medium",
+            displayName = "Northern Male (UK)",
+            languageLabel = "English · United Kingdom · Male",
+            qualityLabel = "Natural · Medium",
+            accentTag = "en-GB",
+            approxSizeLabel = "~64 MB",
+        ),
+        SherpaVoiceSpec(
+            id = "en_GB-aru-medium",
+            displayName = "Aru (UK)",
+            languageLabel = "English · United Kingdom",
+            qualityLabel = "Natural · Medium",
+            accentTag = "en-GB",
+            approxSizeLabel = "~64 MB",
+        ),
+        // Popular international voices
+        SherpaVoiceSpec(
+            id = "es_ES-davefx-medium",
+            displayName = "Dave (Spanish)",
+            languageLabel = "Spanish · Spain · Male",
+            qualityLabel = "Natural · Medium",
+            accentTag = "es-ES",
+            approxSizeLabel = "~64 MB",
+            languageCode = "es",
+            testPhrase = "Hola, ¿en qué puedo ayudarte hoy?",
+        ),
+        SherpaVoiceSpec(
+            id = "fr_FR-siwis-medium",
+            displayName = "Siwis (French)",
+            languageLabel = "French · France · Female",
+            qualityLabel = "Natural · Medium",
+            accentTag = "fr-FR",
+            approxSizeLabel = "~64 MB",
+            languageCode = "fr",
+            testPhrase = "Bonjour, comment puis-je vous aider ?",
+        ),
+        SherpaVoiceSpec(
+            id = "de_DE-thorsten-medium",
+            displayName = "Thorsten (German)",
+            languageLabel = "German · Germany · Male",
+            qualityLabel = "Natural · Medium",
+            accentTag = "de-DE",
+            approxSizeLabel = "~64 MB",
+            languageCode = "de",
+            testPhrase = "Hallo, wie kann ich dir heute helfen?",
+        ),
+        SherpaVoiceSpec(
+            id = "it_IT-paola-medium",
+            displayName = "Paola (Italian)",
+            languageLabel = "Italian · Italy · Female",
+            qualityLabel = "Natural · Medium",
+            accentTag = "it-IT",
+            approxSizeLabel = "~64 MB",
+            languageCode = "it",
+            testPhrase = "Ciao, come posso aiutarti oggi?",
+        ),
+        SherpaVoiceSpec(
+            id = "pt_BR-faber-medium",
+            displayName = "Faber (Portuguese)",
+            languageLabel = "Portuguese · Brazil · Male",
+            qualityLabel = "Natural · Medium",
+            accentTag = "pt-BR",
+            approxSizeLabel = "~64 MB",
+            languageCode = "pt",
+            testPhrase = "Olá, como posso ajudar você hoje?",
+        ),
     )
+
+    @Volatile
+    private var cachedInstalledIds: Set<String>? = null
+
+    @Volatile
+    private var cachedInstalledAtMs: Long = 0L
+
+    private const val INSTALL_CACHE_TTL_MS = 3_000L
+
+    fun invalidateCache() {
+        cachedInstalledIds = null
+        cachedInstalledAtMs = 0L
+    }
 
     val INDIAN_VOICES: List<SherpaVoiceSpec>
         get() = SUPPORTED_VOICES.filter { it.regionGroup == VoiceRegionGroup.INDIAN }
@@ -157,12 +375,21 @@ object SherpaVoiceCatalog {
     }
 
     fun isVoiceInstalled(context: Context, voiceId: String): Boolean =
-        resolveModelFiles(context, voiceId) != null
+        installedVoiceIds(context).contains(voiceId)
 
-    fun installedVoiceIds(context: Context): Set<String> =
-        SUPPORTED_VOICES
-            .filter { isVoiceInstalled(context, it.id) }
+    fun installedVoiceIds(context: Context): Set<String> {
+        val now = System.currentTimeMillis()
+        val cached = cachedInstalledIds
+        if (cached != null && now - cachedInstalledAtMs < INSTALL_CACHE_TTL_MS) {
+            return cached
+        }
+        val scanned = SUPPORTED_VOICES
+            .filter { resolveModelFiles(context, it.id) != null }
             .mapTo(linkedSetOf()) { it.id }
+        cachedInstalledIds = scanned
+        cachedInstalledAtMs = now
+        return scanned
+    }
 
     fun deleteVoice(context: Context, voiceId: String): Boolean {
         val root = voicesRootDir(context)
@@ -172,6 +399,7 @@ object SherpaVoiceCatalog {
         runCatching { staging.deleteRecursively() }
         runCatching { downloadTmp.delete() }
         val deleted = if (target.exists()) target.deleteRecursively() else true
+        invalidateCache()
         if (VoiceOutputStore.current(context).activeVoiceId == voiceId) {
             VoiceOutputStore.selectOfflineVoice(context, null)
         }

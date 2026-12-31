@@ -62,11 +62,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
@@ -152,14 +156,18 @@ fun HomeScreen(
     onOpenVoiceOutput: () -> Unit = {},
     onDismissVisualSummary: () -> Unit = {},
     onSpeakSlide: (String) -> Unit = {},
+    audioLevelFlow: StateFlow<Float>? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val isKeyboardOpen = WindowInsets.ime.getBottom(density) > 0
     val offlineSettings by com.example.core.offline.OfflineModeStore.state.collectAsState()
     val voiceOutputSettings by VoiceOutputStore.state.collectAsState()
-    val installedVoskIds = remember(context, offlineSettings, state.engineMode) {
-        com.example.core.offline.VoskCatalog.installedModelIds(context)
+    var installedVoskIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(context, offlineSettings, state.engineMode) {
+        installedVoskIds = withContext(Dispatchers.IO) {
+            com.example.core.offline.VoskCatalog.installedModelIds(context)
+        }
     }
     val voiceOutputLabel = remember(state.engineMode, voiceOutputSettings) {
         if (state.engineMode == EngineMode.OFFLINE) {
@@ -324,9 +332,10 @@ fun HomeScreen(
                 }
             }
 
-            // Live neon waveform level bar
-            LevelBar(
-                level = state.level,
+            // Live neon waveform level bar (isolated scope avoids full-screen recompositions per audio frame)
+            LiveLevelBar(
+                audioLevelFlow = audioLevelFlow,
+                fallbackLevel = state.level,
                 active = state.isRunning,
                 modifier = Modifier
                     .widthIn(max = 680.dp)
@@ -1384,4 +1393,24 @@ private fun parseLogEntry(raw: String): ParsedLogEntry {
         }
     }
     return ParsedLogEntry(speaker = null, modelBadge = null, body = raw)
+}
+
+@Composable
+private fun LiveLevelBar(
+    audioLevelFlow: StateFlow<Float>?,
+    fallbackLevel: Float,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val level = if (audioLevelFlow != null) {
+        val collected by audioLevelFlow.collectAsState()
+        collected
+    } else {
+        fallbackLevel
+    }
+    LevelBar(
+        level = level,
+        active = active,
+        modifier = modifier,
+    )
 }

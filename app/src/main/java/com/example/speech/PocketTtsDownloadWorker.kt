@@ -115,6 +115,7 @@ class PocketTtsDownloadWorker(
             if (MyVoiceCatalog.resolvePocketModelFiles(targetDir) == null) {
                 throw IOException("Pocket TTS verification failed after installation.")
             }
+            MyVoiceCatalog.invalidateCache()
 
             setProgress(
                 workDataOf(

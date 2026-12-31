@@ -322,6 +322,14 @@ class MyVoiceRecorder {
 
             try {
                 audioRecord.startRecording()
+                if (audioRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    keepRecording.set(false)
+                    _isRecording.value = false
+                    withContext(Dispatchers.Main) {
+                        onError("Microphone is busy or unavailable. Stop any active voice session and try again.")
+                    }
+                    return@launch
+                }
                 _isRecording.value = true
 
                 while (isActive && keepRecording.get() && pcmStream.size() < maxBytes) {
@@ -332,12 +340,15 @@ class MyVoiceRecorder {
                         pcmStream.write(readBuffer, 0, read)
                         _level.value = computeLevel(readBuffer, read)
                         _elapsedSeconds.value = (pcmStream.size() / 2.0) / sampleRate.toDouble()
+                    } else if (read == AudioRecord.ERROR_INVALID_OPERATION || read == AudioRecord.ERROR_DEAD_OBJECT) {
+                        break
                     } else if (read < 0) {
                         break
                     }
                 }
             } catch (_: CancellationException) {
                 // Stopped normally
+                return@launch
             } catch (e: Throwable) {
                 keepRecording.set(false)
                 _isRecording.value = false
@@ -349,8 +360,19 @@ class MyVoiceRecorder {
                 keepRecording.set(false)
                 _isRecording.value = false
                 _level.value = 0f
-                runCatching { audioRecord.stop() }
+                runCatching {
+                    if (audioRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                        audioRecord.stop()
+                    }
+                }
                 runCatching { audioRecord.release() }
+            }
+
+            if (pcmStream.size() < 64) {
+                withContext(Dispatchers.Main) {
+                    onError("No microphone audio was captured. Make sure no other app is using the mic.")
+                }
+                return@launch
             }
 
             val pcmBytes = pcmStream.toByteArray()
@@ -438,15 +460,20 @@ class MyVoiceClipPlayer {
     private val activeTrack = AtomicReference<AudioTrack?>(null)
     private var playJob: Job? = null
 
-    fun playWav(scope: CoroutineScope, wavBytes: ByteArray) {
+    fun playWav(scope: CoroutineScope, wavBytes: ByteArray, zeroBytesOnFinish: Boolean = false) {
         val myGen = generation.incrementAndGet()
         stopActiveTrack()
         playJob?.cancel()
 
         playJob = scope.launch(Dispatchers.IO) {
-            val decoded = MyVoiceWavCodec.decodeMonoPcm16Wav(wavBytes) ?: return@launch
+            val decoded = runCatching { MyVoiceWavCodec.decodeMonoPcm16Wav(wavBytes) }.getOrNull()
+            if (decoded == null) {
+                if (zeroBytesOnFinish) MyVoiceCrypto.zeroOut(wavBytes)
+                return@launch
+            }
             val samples = decoded.samples
-            val sampleRate = decoded.sampleRate
+            val sampleRate = decoded.sampleRate.coerceIn(8_000, 48_000)
+            var track: AudioTrack? = null
             try {
                 val pcm = ShortArray(samples.size) { i ->
                     (samples[i].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
@@ -457,52 +484,65 @@ class MyVoiceClipPlayer {
                     AudioFormat.ENCODING_PCM_16BIT,
                 ).coerceAtLeast(4096)
 
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build(),
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(sampleRate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build(),
-                    )
-                    .setBufferSizeInBytes(maxOf(minBuf, (sampleRate / 5) * 2))
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
+                val created = runCatching {
+                    AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build(),
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build(),
+                        )
+                        .setBufferSizeInBytes(maxOf(minBuf, (sampleRate / 5) * 2))
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build()
+                }.getOrNull() ?: return@launch
 
-                activeTrack.set(track)
+                if (created.state != AudioTrack.STATE_INITIALIZED) {
+                    runCatching { created.release() }
+                    return@launch
+                }
+
+                track = created
+                activeTrack.set(created)
                 _isPlaying.value = true
                 try {
-                    track.play()
+                    created.play()
                     var offset = 0
                     val chunk = 2048
                     while (offset < pcm.size && isActive && generation.get() == myGen) {
-                        val written = track.write(pcm, offset, minOf(chunk, pcm.size - offset), AudioTrack.WRITE_BLOCKING)
+                        val written = created.write(pcm, offset, minOf(chunk, pcm.size - offset), AudioTrack.WRITE_BLOCKING)
                         if (written <= 0) break
                         offset += written
                     }
                     if (generation.get() == myGen) {
-                        runCatching { track.stop() }
+                        runCatching { created.stop() }
                     }
                 } finally {
-                    activeTrack.compareAndSet(track, null)
-                    runCatching {
-                        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                            track.pause()
-                            track.flush()
-                        }
-                        track.stop()
-                    }
-                    runCatching { track.release() }
                     pcm.fill(0)
                 }
             } finally {
+                track?.let { t ->
+                    activeTrack.compareAndSet(t, null)
+                    runCatching {
+                        if (t.state == AudioTrack.STATE_INITIALIZED && t.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                            t.pause()
+                            t.flush()
+                        }
+                        if (t.state == AudioTrack.STATE_INITIALIZED) {
+                            t.stop()
+                        }
+                    }
+                    runCatching { t.release() }
+                }
                 MyVoiceCrypto.zeroOut(samples)
+                if (zeroBytesOnFinish) MyVoiceCrypto.zeroOut(wavBytes)
                 if (generation.get() == myGen) {
                     _isPlaying.value = false
                 }

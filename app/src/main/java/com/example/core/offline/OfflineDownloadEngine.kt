@@ -136,6 +136,7 @@ class OfflineAssetDownloadWorker(
                 partFile.copyTo(targetFile, overwrite = true)
                 partFile.delete()
             }
+            OfflineModelCatalog.invalidateDownloadedCache()
 
             if (OfflineModeStore.current(applicationContext).selectedModelId == null) {
                 OfflineModeStore.selectModel(applicationContext, modelId)

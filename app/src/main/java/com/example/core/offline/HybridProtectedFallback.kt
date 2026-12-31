@@ -43,6 +43,7 @@ object HybridProtectedFallback {
         onSpeak: (String) -> Unit,
         onCaption: (String) -> Unit,
         onStatus: (String, String) -> Unit,
+        onPartialCaption: (String) -> Unit = onCaption,
     ): Boolean {
         val spec = activeOfflineSpec(context) ?: return false
         OfflineActionLogStore.append(
@@ -65,6 +66,7 @@ object HybridProtectedFallback {
             onSpeak = onSpeak,
             onCaption = onCaption,
             onStatus = onStatus,
+            onPartialCaption = onPartialCaption,
         )
         controller.handleUtterance(instruction)
         return true

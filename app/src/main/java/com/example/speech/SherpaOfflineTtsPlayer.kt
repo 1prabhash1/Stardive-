@@ -4,6 +4,9 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Handler
+import android.os.Looper
+import com.example.core.NativeMemoryCoordinator
 import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
@@ -24,11 +27,14 @@ import java.util.concurrent.atomic.AtomicReference
  * - VITS Piper voices (model `.onnx`, `tokens.txt`, `espeak-ng-data`)
  * - Pocket TTS voice cloning ("My Voice", English only, using encrypted in-memory WAV reference)
  *
- * All model initialization, synthesis, and [AudioTrack] playback run strictly off the main thread.
+ * All model initialization, synthesis, and [AudioTrack] playback run strictly off the main thread,
+ * serialized via [NativeMemoryCoordinator.sherpaEngineLock] so multiple screens never double-allocate
+ * or free a native ONNX engine mid-inference. All UI callbacks are dispatched onto the main looper.
  */
 class SherpaOfflineTtsPlayer(context: Context) {
 
     private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val workerExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "stardive-sherpa-tts").apply { isDaemon = true }
     }
@@ -39,8 +45,32 @@ class SherpaOfflineTtsPlayer(context: Context) {
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
+    @Volatile
     private var cachedVoiceId: String? = null
+
+    @Volatile
     private var cachedTts: OfflineTts? = null
+
+    private val unregisterMemoryHook: () -> Unit = NativeMemoryCoordinator.registerTtsReleaser {
+        if (!shutdownRequested.get()) {
+            interrupt()
+            runCatching {
+                workerExecutor.execute {
+                    synchronized(NativeMemoryCoordinator.sherpaEngineLock) {
+                        releaseCachedEngineLocked()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun postToMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
 
     fun speak(
         voiceId: String,
@@ -48,7 +78,7 @@ class SherpaOfflineTtsPlayer(context: Context) {
         speed: Float,
         onFallback: (() -> Unit)? = null,
     ) {
-        val clean = text.trim()
+        val clean = sanitizeForTts(text)
         if (clean.isEmpty() || shutdownRequested.get()) return
 
         val myGen = generation.incrementAndGet()
@@ -59,35 +89,42 @@ class SherpaOfflineTtsPlayer(context: Context) {
             workerExecutor.execute {
                 if (shutdownRequested.get() || generation.get() != myGen) return@execute
                 try {
-                    val tts = getOrCreateVitsEngine(voiceId)
-                    if (tts == null) {
-                        clearSpeakingIfCurrent(myGen)
-                        onFallback?.invoke()
+                    val safeSpeed = speed.coerceIn(0.5f, 2.0f)
+                    val generated = synchronized(NativeMemoryCoordinator.sherpaEngineLock) {
+                        if (shutdownRequested.get() || generation.get() != myGen) return@synchronized null
+                        NativeMemoryCoordinator.prepareForTtsLoad(appContext, isPocketCloning = false)
+                        val tts = getOrCreateVitsEngineLocked(voiceId) ?: return@synchronized null
+                        if (shutdownRequested.get() || generation.get() != myGen) return@synchronized null
+                        tts.generate(clean, 0, safeSpeed)
+                    }
+                    if (generated == null) {
+                        if (!shutdownRequested.get() && generation.get() == myGen) {
+                            clearSpeakingIfCurrent(myGen)
+                            onFallback?.let { cb -> postToMain(cb) }
+                        }
                         return@execute
                     }
                     if (shutdownRequested.get() || generation.get() != myGen) return@execute
 
-                    val safeSpeed = speed.coerceIn(0.5f, 2.0f)
-                    val audio = tts.generate(clean, 0, safeSpeed)
-                    if (shutdownRequested.get() || generation.get() != myGen) return@execute
-
-                    val samples = audio.samples
+                    val samples = generated.samples
                     if (samples.isEmpty()) {
                         clearSpeakingIfCurrent(myGen)
-                        onFallback?.invoke()
+                        onFallback?.let { cb -> postToMain(cb) }
                         return@execute
                     }
 
                     playSamples(
                         samples = samples,
-                        sampleRate = audio.sampleRate.takeIf { it > 0 } ?: 22050,
+                        sampleRate = generated.sampleRate.takeIf { it in 8_000..48_000 } ?: 22_050,
                         myGen = myGen,
                     )
                 } catch (_: Throwable) {
                     if (!shutdownRequested.get() && generation.get() == myGen) {
-                        releaseCachedEngine()
+                        synchronized(NativeMemoryCoordinator.sherpaEngineLock) {
+                            releaseCachedEngineLocked()
+                        }
                         clearSpeakingIfCurrent(myGen)
-                        onFallback?.invoke()
+                        onFallback?.let { cb -> postToMain(cb) }
                     }
                 } finally {
                     clearSpeakingIfCurrent(myGen)
@@ -99,7 +136,7 @@ class SherpaOfflineTtsPlayer(context: Context) {
     }
 
     /**
-     * Synthesizes English speech using Pocket TTS and the user's decrypted encrypted reference WAV.
+     * Synthesizes English speech using Pocket TTS and the user's decrypted reference WAV.
      * Refuses Devanagari/Hindi text defensively so Hindi always routes to Piper voices.
      */
     fun speakWithMyVoice(
@@ -108,10 +145,15 @@ class SherpaOfflineTtsPlayer(context: Context) {
         onFallback: (() -> Unit)? = null,
         onError: ((String) -> Unit)? = null,
     ) {
-        val clean = text.trim()
-        if (clean.isEmpty() || shutdownRequested.get()) return
+        val clean = sanitizeForTts(text)
+        if (clean.isEmpty() || shutdownRequested.get()) {
+            if (text.isNotBlank()) {
+                onError?.let { cb -> postToMain { cb("Enter a short English sentence with words to speak.") } }
+            }
+            return
+        }
         if (MyVoiceCatalog.containsDevanagari(clean)) {
-            onFallback?.invoke()
+            onFallback?.let { cb -> postToMain(cb) }
             return
         }
 
@@ -126,65 +168,103 @@ class SherpaOfflineTtsPlayer(context: Context) {
                 try {
                     if (shutdownRequested.get() || generation.get() != myGen) return@execute
 
-                    val tts = getOrCreatePocketEngine()
-                    if (tts == null) {
+                    if (MyVoiceCatalog.resolvePocketModelFiles(appContext) == null) {
                         clearSpeakingIfCurrent(myGen)
-                        onError?.invoke("Pocket TTS model is not installed.")
-                        onFallback?.invoke()
+                        onError?.let { cb -> postToMain { cb("Pocket TTS model is not installed.") } }
+                        onFallback?.let { cb -> postToMain(cb) }
                         return@execute
                     }
 
                     rawWav = MyVoiceCatalog.loadDecryptedRecording(appContext)
-                    val decoded = rawWav?.let { MyVoiceWavCodec.decodeMonoPcm16Wav(it) }
+                    val decoded = rawWav?.let { runCatching { MyVoiceWavCodec.decodeMonoPcm16Wav(it) }.getOrNull() }
                     MyVoiceCrypto.zeroOut(rawWav)
                     rawWav = null
 
-                    if (decoded == null || decoded.samples.isEmpty()) {
+                    if (decoded == null || decoded.samples.isEmpty() || decoded.sampleRate !in 8_000..48_000) {
                         clearSpeakingIfCurrent(myGen)
-                        onError?.invoke("Saved voice recording could not be loaded.")
-                        onFallback?.invoke()
+                        onError?.let { cb -> postToMain { cb("Saved voice recording could not be loaded. Try re-recording and saving it.") } }
+                        onFallback?.let { cb -> postToMain(cb) }
                         return@execute
                     }
-                    refSamples = decoded.samples
+
+                    // Cap reference audio to 10 seconds to prevent native ONNX memory spikes and slow cloning.
+                    val maxRefSamples = decoded.sampleRate * 10
+                    val trimmedRef = if (decoded.samples.size > maxRefSamples) {
+                        val copy = decoded.samples.copyOf(maxRefSamples)
+                        MyVoiceCrypto.zeroOut(decoded.samples)
+                        copy
+                    } else {
+                        decoded.samples
+                    }
+                    refSamples = trimmedRef
+
+                    if (trimmedRef.size < decoded.sampleRate) {
+                        clearSpeakingIfCurrent(myGen)
+                        onError?.let { cb -> postToMain { cb("Voice sample is too short. Record at least 5 seconds and save.") } }
+                        onFallback?.let { cb -> postToMain(cb) }
+                        return@execute
+                    }
 
                     if (shutdownRequested.get() || generation.get() != myGen) return@execute
 
                     val safeSpeed = speed.coerceIn(0.5f, 2.0f)
+                    val safeSteps = if (NativeMemoryCoordinator.isLowRamDevice(appContext)) 3 else 4
                     val genConfig = GenerationConfig(
                         silenceScale = 0.2f,
                         speed = safeSpeed,
                         sid = 0,
-                        referenceAudio = refSamples,
+                        referenceAudio = trimmedRef,
                         referenceSampleRate = decoded.sampleRate,
                         referenceText = MyVoiceCatalog.RECORDING_PROMPT_SENTENCE,
-                        numSteps = 5,
+                        numSteps = safeSteps,
                         extra = emptyMap(),
                     )
 
-                    val audio = tts.generateWithConfigAndCallback(clean, genConfig) { _ ->
-                        if (shutdownRequested.get() || generation.get() != myGen) 0 else 1
+                    val generated = synchronized(NativeMemoryCoordinator.sherpaEngineLock) {
+                        if (shutdownRequested.get() || generation.get() != myGen) return@synchronized null
+                        NativeMemoryCoordinator.prepareForTtsLoad(appContext, isPocketCloning = true)
+                        val tts = getOrCreatePocketEngineLocked() ?: return@synchronized null
+                        if (shutdownRequested.get() || generation.get() != myGen) return@synchronized null
+                        tts.generateWithConfigAndCallback(clean, genConfig) { _ ->
+                            if (shutdownRequested.get() || generation.get() != myGen) 0 else 1
+                        }
                     }
+
                     if (shutdownRequested.get() || generation.get() != myGen) return@execute
 
-                    val samples = audio.samples
-                    if (samples.isEmpty()) {
+                    val samples = generated?.samples
+                    if (samples == null || samples.isEmpty()) {
                         clearSpeakingIfCurrent(myGen)
-                        onError?.invoke("No audio was generated for that text.")
-                        onFallback?.invoke()
+                        onError?.let { cb -> postToMain { cb("Pocket TTS couldn't generate audio. Try a shorter sentence or re-record.") } }
+                        onFallback?.let { cb -> postToMain(cb) }
                         return@execute
                     }
 
                     playSamples(
                         samples = samples,
-                        sampleRate = audio.sampleRate.takeIf { it > 0 } ?: 24000,
+                        sampleRate = generated.sampleRate.takeIf { it in 8_000..48_000 } ?: 24_000,
                         myGen = myGen,
                     )
-                } catch (t: Throwable) {
+                } catch (oom: OutOfMemoryError) {
+                    synchronized(NativeMemoryCoordinator.sherpaEngineLock) {
+                        releaseCachedEngineLocked()
+                    }
                     if (!shutdownRequested.get() && generation.get() == myGen) {
-                        releaseCachedEngine()
                         clearSpeakingIfCurrent(myGen)
-                        onError?.invoke(t.localizedMessage ?: "Pocket TTS synthesis failed.")
-                        onFallback?.invoke()
+                        onError?.let { cb ->
+                            postToMain { cb("Not enough free RAM for My Voice right now. Close other apps or use a Piper voice.") }
+                        }
+                        onFallback?.let { cb -> postToMain(cb) }
+                    }
+                } catch (t: Throwable) {
+                    synchronized(NativeMemoryCoordinator.sherpaEngineLock) {
+                        releaseCachedEngineLocked()
+                    }
+                    if (!shutdownRequested.get() && generation.get() == myGen) {
+                        clearSpeakingIfCurrent(myGen)
+                        val msg = t.localizedMessage?.takeIf { it.isNotBlank() } ?: "My Voice synthesis failed."
+                        onError?.let { cb -> postToMain { cb(msg) } }
+                        onFallback?.let { cb -> postToMain(cb) }
                     }
                 } finally {
                     MyVoiceCrypto.zeroOut(rawWav)
@@ -205,8 +285,10 @@ class SherpaOfflineTtsPlayer(context: Context) {
             _isSpeaking.value = false
             runCatching {
                 workerExecutor.execute {
-                    if (cachedVoiceId == voiceId) {
-                        releaseCachedEngine()
+                    synchronized(NativeMemoryCoordinator.sherpaEngineLock) {
+                        if (cachedVoiceId == voiceId) {
+                            releaseCachedEngineLocked()
+                        }
                     }
                 }
             }
@@ -225,12 +307,15 @@ class SherpaOfflineTtsPlayer(context: Context) {
 
     fun shutdown() {
         if (!shutdownRequested.compareAndSet(false, true)) return
+        unregisterMemoryHook()
         generation.incrementAndGet()
         stopActiveTrack()
         _isSpeaking.value = false
         runCatching {
             workerExecutor.execute {
-                releaseCachedEngine()
+                synchronized(NativeMemoryCoordinator.sherpaEngineLock) {
+                    releaseCachedEngineLocked()
+                }
             }
         }
         runCatching { workerExecutor.shutdown() }
@@ -242,12 +327,13 @@ class SherpaOfflineTtsPlayer(context: Context) {
         }
     }
 
-    private fun getOrCreateVitsEngine(voiceId: String): OfflineTts? {
+    private fun getOrCreateVitsEngineLocked(voiceId: String): OfflineTts? {
         if (cachedVoiceId == voiceId && cachedTts != null) {
             return cachedTts
         }
-        releaseCachedEngine()
+        releaseCachedEngineLocked()
         val resolved = SherpaVoiceCatalog.resolveModelFiles(appContext, voiceId) ?: return null
+        val threads = if (NativeMemoryCoordinator.isLowRamDevice(appContext)) 1 else 2
         val vitsConfig = OfflineTtsVitsModelConfig(
             model = resolved.modelPath,
             tokens = resolved.tokensPath,
@@ -255,7 +341,7 @@ class SherpaOfflineTtsPlayer(context: Context) {
         )
         val modelConfig = OfflineTtsModelConfig(
             vits = vitsConfig,
-            numThreads = 2,
+            numThreads = threads,
             debug = false,
             provider = "cpu",
         )
@@ -269,12 +355,13 @@ class SherpaOfflineTtsPlayer(context: Context) {
         return created
     }
 
-    private fun getOrCreatePocketEngine(): OfflineTts? {
+    private fun getOrCreatePocketEngineLocked(): OfflineTts? {
         if (cachedVoiceId == MyVoiceCatalog.MY_VOICE_ID && cachedTts != null) {
             return cachedTts
         }
-        releaseCachedEngine()
+        releaseCachedEngineLocked()
         val resolved = MyVoiceCatalog.resolvePocketModelFiles(appContext) ?: return null
+        val threads = if (NativeMemoryCoordinator.isLowRamDevice(appContext)) 1 else 2
         val pocketConfig = OfflineTtsPocketModelConfig(
             lmFlow = resolved.lmFlowPath,
             lmMain = resolved.lmMainPath,
@@ -283,11 +370,11 @@ class SherpaOfflineTtsPlayer(context: Context) {
             textConditioner = resolved.textConditionerPath,
             vocabJson = resolved.vocabJsonPath,
             tokenScoresJson = resolved.tokenScoresJsonPath,
-            voiceEmbeddingCacheCapacity = 50,
+            voiceEmbeddingCacheCapacity = 6,
         )
         val modelConfig = OfflineTtsModelConfig(
             pocket = pocketConfig,
-            numThreads = 2,
+            numThreads = threads,
             debug = false,
             provider = "cpu",
         )
@@ -301,10 +388,18 @@ class SherpaOfflineTtsPlayer(context: Context) {
         return created
     }
 
-    private fun releaseCachedEngine() {
+    private fun releaseCachedEngineLocked() {
         runCatching { cachedTts?.release() }
         cachedTts = null
         cachedVoiceId = null
+    }
+
+    private fun sanitizeForTts(raw: String): String {
+        val trimmed = raw.trim().replace(Regex("\\s+"), " ")
+        if (trimmed.isEmpty()) return ""
+        // Strip pure markdown/emoji edge cases that can cause Pocket TTS to return empty audio.
+        val cleaned = trimmed.replace("**", "").replace("`", "").trim()
+        return if (cleaned.any { it.isLetterOrDigit() }) cleaned else ""
     }
 
     private fun playSamples(
@@ -324,23 +419,34 @@ class SherpaOfflineTtsPlayer(context: Context) {
         ).coerceAtLeast(4096)
         val bufferSizeBytes = maxOf(minBuf, (sampleRate / 5) * 2)
 
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build(),
-            )
-            .setBufferSizeInBytes(bufferSizeBytes)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+        val track = runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build(),
+                )
+                .setBufferSizeInBytes(bufferSizeBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+        }.getOrNull() ?: run {
+            pcm.fill(0)
+            return
+        }
+
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            runCatching { track.release() }
+            pcm.fill(0)
+            return
+        }
 
         activeTrack.set(track)
         try {
@@ -359,11 +465,13 @@ class SherpaOfflineTtsPlayer(context: Context) {
         } finally {
             activeTrack.compareAndSet(track, null)
             runCatching {
-                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                if (track.state == AudioTrack.STATE_INITIALIZED && track.playState == AudioTrack.PLAYSTATE_PLAYING) {
                     track.pause()
                     track.flush()
                 }
-                track.stop()
+                if (track.state == AudioTrack.STATE_INITIALIZED) {
+                    track.stop()
+                }
             }
             runCatching { track.release() }
             pcm.fill(0)
@@ -373,11 +481,13 @@ class SherpaOfflineTtsPlayer(context: Context) {
     private fun stopActiveTrack() {
         val current = activeTrack.getAndSet(null) ?: return
         runCatching {
-            if (current.playState == AudioTrack.PLAYSTATE_PLAYING) {
+            if (current.state == AudioTrack.STATE_INITIALIZED && current.playState == AudioTrack.PLAYSTATE_PLAYING) {
                 current.pause()
                 current.flush()
             }
-            current.stop()
+            if (current.state == AudioTrack.STATE_INITIALIZED) {
+                current.stop()
+            }
         }
     }
 }

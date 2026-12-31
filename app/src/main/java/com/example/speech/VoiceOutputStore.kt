@@ -29,6 +29,17 @@ data class VoiceOutputSettings(
             "Leda" to "Bright & crisp",
             "Orus" to "Steady & informative",
             "Zephyr" to "Light & natural",
+            "Achernar" to "Soft & gentle",
+            "Algenib" to "Gravelly & expressive",
+            "Algieba" to "Smooth & warm",
+            "Callirrhoe" to "Easy-going & relaxed",
+            "Despina" to "Smooth & clear",
+            "Enceladus" to "Breathy & calm",
+            "Erinome" to "Clear & poised",
+            "Gacrux" to "Mature & steady",
+            "Iapetus" to "Clear & articulate",
+            "Sulafat" to "Warm & soothing",
+            "Vindemiatrix" to "Gentle & calm",
         )
         val SPEECH_RATES: List<Pair<Float, String>> = listOf(
             0.85f to "0.85x",
