@@ -97,6 +97,7 @@ import com.example.speech.OpenRouterSpeechRecognizer
 import com.example.speech.SonioxSpeechRecognizer
 import com.example.speech.VoiceAudioSession
 import com.example.speech.VoiceOutputStore
+import com.example.core.offline.HybridProtectedFallback
 import com.example.core.offline.OfflineActionLogStore
 import com.example.core.offline.OfflineAgentController
 import com.example.core.offline.OfflineLlmEngine
@@ -104,15 +105,23 @@ import com.example.core.offline.OfflineModeStore
 import com.example.core.offline.OfflineModelCatalog
 import com.example.core.offline.VoskCatalog
 import com.example.core.offline.VoskOfflineRecognizer
+import com.example.core.live.WritingStaticModelRouter
+import com.example.core.protocol.AppVoiceAction
+import com.example.core.protocol.AppVoiceCommandHandler
 import com.example.core.tasks.StepExecutionResult
+import com.example.ui.theme.AppThemeId
+import com.example.ui.theme.AppThemeStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -214,6 +223,9 @@ class SessionController(application: Application) : AndroidViewModel(application
     private val customProviderClient = CustomProviderClient()
     private val workCompletionVerifier = WorkCompletionVerifier()
     private val apiAssistantRunner = AndroidExternalAssistantApiRunner(appContext)
+    private val _navEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val navEvents: SharedFlow<String> = _navEvents.asSharedFlow()
+    private var writingJob: Job? = null
 
     private val initialFirebaseStatus = checkFirebaseStatus()
 
@@ -880,6 +892,23 @@ class SessionController(application: Application) : AndroidViewModel(application
             }
             return true
         }
+        // Strictly voice-only gate: typed text cannot modify app settings or theme.
+        if (AppVoiceCommandHandler.parse(trimmed) != null) {
+            val msg = "App changes are allowed by spoken voice command only."
+            _uiState.update { s ->
+                s.copy(
+                    problem = "",
+                    assistantCaption = msg,
+                    utterances = (s.utterances + "You: $trimmed" + "Stardive: $msg").takeLast(40),
+                )
+            }
+            return true
+        }
+        // Route writing commands to a free static model even when the assistant has not started.
+        if (state.engineMode != EngineMode.OFFLINE && WritingStaticModelRouter.isWritingCommand(trimmed)) {
+            runFreeStaticWritingCommand(trimmed)
+            return true
+        }
         if (!state.isRunning) {
             _uiState.update { it.copy(problem = "Tap Talk first to start the assistant, then speak or type a command.") }
             return false
@@ -888,8 +917,21 @@ class SessionController(application: Application) : AndroidViewModel(application
             EngineMode.GEMINI_LIVE -> sendLiveText(trimmed)
             EngineMode.CUSTOM_PROVIDER -> {
                 val runner = customRunner ?: return false
-                runner.submitUtterance(trimmed)
-                true
+                val phone = StardiveAccessibilityService.instance.value
+                if (phone != null && HybridProtectedFallback.isAvailable(appContext)) {
+                    viewModelScope.launch {
+                        val reason = HybridProtectedFallback.currentScreenBlockReason(phone)
+                        if (reason != null) {
+                            runHybridProtectedOffline(trimmed, reason)
+                        } else {
+                            runner.submitUtterance(trimmed)
+                        }
+                    }
+                    true
+                } else {
+                    runner.submitUtterance(trimmed)
+                    true
+                }
             }
             EngineMode.OPEN_ROUTER -> {
                 activeLoop?.handleUtterance(trimmed)
@@ -905,6 +947,150 @@ class SessionController(application: Application) : AndroidViewModel(application
                 true
             }
         }
+    }
+
+    private fun runFreeStaticWritingCommand(prompt: String) {
+        _uiState.update { s ->
+            s.copy(
+                problem = "",
+                assistantCaption = "Drafting with free static model…",
+                utterances = (s.utterances + "You: $prompt").takeLast(40),
+                status = AgentStatus(AgentPhase.THINKING, "Writing…", "Free static model"),
+            )
+        }
+        writingJob?.cancel()
+        writingJob = viewModelScope.launch {
+            val result = WritingStaticModelRouter.generate(
+                context = appContext,
+                prompt = prompt,
+                secretStore = secretStore,
+                catalog = catalog,
+            )
+            result.onSuccess { response ->
+                val shortModel = response.modelLabel.substringAfterLast('/')
+                _uiState.update { s ->
+                    s.copy(
+                        assistantCaption = response.text,
+                        utterances = (s.utterances + "Stardive [Free Static · $shortModel]: ${response.text}").takeLast(40),
+                        status = if (s.isRunning) AgentStatus.Listening else AgentStatus(AgentPhase.LISTENING, "Ready"),
+                    )
+                }
+                if (VoiceOutputStore.current(appContext).speakRepliesInStaticModes) {
+                    val speaker = ttsSpeaker ?: AndroidTtsSpeaker(appContext).also { ttsSpeaker = it }
+                    speaker.speak(response.text.take(600))
+                }
+            }.onFailure { err ->
+                val errMsg = err.localizedMessage ?: "Couldn't reach a free static writing model."
+                _uiState.update { s ->
+                    s.copy(
+                        problem = errMsg,
+                        assistantCaption = "",
+                        status = if (s.isRunning) AgentStatus.Listening else AgentStatus(AgentPhase.ERROR, "Writing failed", errMsg),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Executes an app-level modification ONLY for spoken voice utterances when the user
+     * has enabled voice-only app modification permission.
+     */
+    private fun tryHandleVoiceAppCommand(spokenText: String): Boolean {
+        val action = AppVoiceCommandHandler.parse(spokenText) ?: return false
+        if (!OfflineModeStore.current(appContext).voiceModifyAppAllowed) {
+            val msg = "Voice app changes are turned off in Settings."
+            _uiState.update { s ->
+                s.copy(
+                    heard = "",
+                    assistantCaption = msg,
+                    utterances = (s.utterances + "You: $spokenText" + "Stardive: $msg").takeLast(40),
+                )
+            }
+            return true
+        }
+        val confirmation = when (action) {
+            is AppVoiceAction.ChangeTheme -> {
+                val id = AppThemeId.fromWire(action.themeWire)
+                AppThemeStore.selectTheme(appContext, id)
+                "Changed app theme and logo to ${action.displayName}."
+            }
+            is AppVoiceAction.SwitchEngineMode -> {
+                val target = if (action.engineWire == "online_restore") {
+                    EngineMode.fromWire(OfflineModeStore.current(appContext).lastOnlineEngineWire)
+                        .takeIf { it != EngineMode.OFFLINE } ?: EngineMode.GEMINI_LIVE
+                } else {
+                    EngineMode.fromWire(action.engineWire)
+                }
+                if (_uiState.value.canConfigure) {
+                    setEngineMode(target)
+                } else {
+                    prefs.edit().putString(KEY_ENGINE_MODE, target.wire).apply()
+                    _uiState.update { it.copy(engineMode = target) }
+                    if (target == EngineMode.OFFLINE) {
+                        OfflineModeStore.rememberLastOnlineEngine(appContext, _uiState.value.engineMode.wire)
+                    } else {
+                        OfflineModeStore.rememberLastOnlineEngine(appContext, target.wire)
+                    }
+                    viewModelScope.launch { stopSession() }
+                }
+                "Switched engine mode to ${target.title}."
+            }
+            is AppVoiceAction.SetSkipCountdowns -> {
+                if (_uiState.value.engineMode == EngineMode.OFFLINE) {
+                    OfflineModeStore.setSkipActionCountdowns(appContext, action.skip)
+                } else {
+                    setSkipActionCountdowns(action.skip)
+                }
+                if (action.skip) "Action countdowns are now skipped." else "Action countdowns are now enabled."
+            }
+            is AppVoiceAction.SetHybridProtectedFallback -> {
+                OfflineModeStore.setHybridProtectedFallback(appContext, action.enabled)
+                if (action.enabled) {
+                    "Hybrid offline fallback enabled for protected screens."
+                } else {
+                    "Hybrid offline fallback disabled."
+                }
+            }
+            is AppVoiceAction.SetSpeakReplies -> {
+                VoiceOutputStore.setSpeakRepliesInStaticModes(appContext, action.enabled)
+                if (action.enabled) "Voice replies turned on." else "Voice replies muted."
+            }
+            is AppVoiceAction.SetWifiOnlyDownloads -> {
+                OfflineModeStore.setWifiOnlyDownloads(appContext, action.wifiOnly)
+                if (action.wifiOnly) "Wi-Fi only downloads enabled." else "Wi-Fi only downloads turned off."
+            }
+            is AppVoiceAction.SetSpeechRate -> {
+                VoiceOutputStore.setSpeechRate(appContext, action.rate)
+                "Set speech speed to ${action.label}."
+            }
+            is AppVoiceAction.SetInteractionMode -> {
+                setInteractionMode(action.mode)
+                "Switched to ${action.mode.name.lowercase().replaceFirstChar { it.uppercase() }} mode."
+            }
+            is AppVoiceAction.NavigateTo -> {
+                _navEvents.tryEmit(action.route)
+                "Opening ${action.label}."
+            }
+        }
+        OfflineActionLogStore.append(
+            context = appContext,
+            source = "VOICE_APP",
+            action = "$spokenText → $confirmation",
+            outcome = "OK",
+        )
+        _uiState.update { s ->
+            s.copy(
+                heard = "",
+                assistantCaption = confirmation,
+                utterances = (s.utterances + "You: $spokenText" + "Stardive: $confirmation").takeLast(40),
+            )
+        }
+        if (VoiceOutputStore.current(appContext).speakRepliesInStaticModes) {
+            val speaker = ttsSpeaker ?: AndroidTtsSpeaker(appContext).also { ttsSpeaker = it }
+            speaker.speak(confirmation)
+        }
+        return true
     }
 
     fun pauseOrResumeTask(taskId: String, pause: Boolean) {
@@ -1119,11 +1305,56 @@ class SessionController(application: Application) : AndroidViewModel(application
     }
 
     private fun sendLiveText(text: String): Boolean {
+        val phone = StardiveAccessibilityService.instance.value
+        if (phone != null && HybridProtectedFallback.isAvailable(appContext)) {
+            _uiState.update { s -> s.copy(utterances = (s.utterances + "You: $text").takeLast(40)) }
+            viewModelScope.launch {
+                val reason = HybridProtectedFallback.currentScreenBlockReason(phone)
+                if (reason != null) {
+                    runHybridProtectedOffline(text, reason)
+                } else {
+                    liveRunner?.sendText(text)
+                }
+            }
+            return true
+        }
         val sent = liveRunner?.sendText(text) == true
         if (sent) {
             _uiState.update { s -> s.copy(utterances = (s.utterances + "You: $text").takeLast(40)) }
         }
         return sent
+    }
+
+    private suspend fun runHybridProtectedOffline(instruction: String, reason: String): Boolean {
+        val phone = StardiveAccessibilityService.instance.value ?: return false
+        if (!HybridProtectedFallback.isAvailable(appContext)) return false
+        return HybridProtectedFallback.runProtectedTask(
+            context = appContext,
+            phone = phone,
+            llmEngine = offlineLlmEngine,
+            instruction = instruction,
+            privacyReason = reason,
+            confirmAction = { prompt -> requestRiskConfirmation(prompt) },
+            onSpeak = { spoken ->
+                if (VoiceOutputStore.current(appContext).speakRepliesInStaticModes) {
+                    val speaker = ttsSpeaker ?: AndroidTtsSpeaker(appContext).also { ttsSpeaker = it }
+                    speaker.speak(spoken)
+                }
+            },
+            onCaption = { caption ->
+                _uiState.update { s ->
+                    s.copy(
+                        assistantCaption = caption,
+                        utterances = (s.utterances + "Stardive (Offline): $caption").takeLast(40),
+                    )
+                }
+            },
+            onStatus = { label, detail ->
+                val status = AgentStatus(AgentPhase.ACTING, label, detail)
+                _uiState.update { it.copy(status = status) }
+                StardiveSessionService.updateStatus(appContext, status)
+            },
+        )
     }
 
     fun confirmPendingAction(approved: Boolean) {
@@ -1379,6 +1610,9 @@ class SessionController(application: Application) : AndroidViewModel(application
             workVerifier = { work -> workCompletionVerifier.captureAndVerify(work, accessibility) },
             stepLearner = stepLearningEngine,
             ttsSpeaker = openRouterSpeaker,
+            onProtectedScreenFallback = { instruction, reason ->
+                runHybridProtectedOffline(instruction, reason)
+            },
         )
         activeLoop = loop
         activeRecognizer = recognizer
@@ -1402,6 +1636,10 @@ class SessionController(application: Application) : AndroidViewModel(application
                         if (decision != null) {
                             _uiState.update { s -> s.copy(heard = "", utterances = (s.utterances + "You: ${event.text}").takeLast(40)) }
                             confirmPendingAction(decision == VoiceConfirmationParser.Decision.ACCEPT)
+                        } else if (tryHandleVoiceAppCommand(event.text)) {
+                            // Handled as voice-only app modification.
+                        } else if (WritingStaticModelRouter.isWritingCommand(event.text)) {
+                            runFreeStaticWritingCommand(event.text)
                         } else {
                             loop.handleUtterance(event.text)
                         }
@@ -1597,11 +1835,17 @@ class SessionController(application: Application) : AndroidViewModel(application
             onInputTranscript = { text, finished ->
                 if (sessionGeneration.get() != myGen) return@GeminiLiveSessionRunner
                 if (finished) {
-                    _uiState.update { s ->
-                        s.copy(
-                            heard = "",
-                            utterances = (s.utterances + "You: $text").takeLast(40),
-                        )
+                    if (tryHandleVoiceAppCommand(text)) {
+                        // Handled as voice-only app modification.
+                    } else if (WritingStaticModelRouter.isWritingCommand(text)) {
+                        runFreeStaticWritingCommand(text)
+                    } else {
+                        _uiState.update { s ->
+                            s.copy(
+                                heard = "",
+                                utterances = (s.utterances + "You: $text").takeLast(40),
+                            )
+                        }
                     }
                 } else {
                     _uiState.update { it.copy(heard = text) }
@@ -1929,6 +2173,10 @@ class SessionController(application: Application) : AndroidViewModel(application
                         if (decision != null) {
                             _uiState.update { s -> s.copy(heard = "", utterances = (s.utterances + "You: ${event.text}").takeLast(40)) }
                             confirmPendingAction(decision == VoiceConfirmationParser.Decision.ACCEPT)
+                        } else if (tryHandleVoiceAppCommand(event.text)) {
+                            // Handled as voice-only app modification.
+                        } else if (WritingStaticModelRouter.isWritingCommand(event.text)) {
+                            runFreeStaticWritingCommand(event.text)
                         } else {
                             runner.submitUtterance(event.text)
                         }
@@ -2040,15 +2288,23 @@ class SessionController(application: Application) : AndroidViewModel(application
                         is SpeechEvent.Utterance -> {
                             val awaiting = pendingConfirmDeferred?.let { !it.isCompleted } == true
                             val decision = if (awaiting) VoiceConfirmationParser.parse(event.text, isPartial = false) else null
-                            _uiState.update { s ->
-                                s.copy(
-                                    heard = "",
-                                    utterances = (s.utterances + "You: ${event.text}").takeLast(40),
-                                )
-                            }
                             if (decision != null) {
+                                _uiState.update { s ->
+                                    s.copy(
+                                        heard = "",
+                                        utterances = (s.utterances + "You: ${event.text}").takeLast(40),
+                                    )
+                                }
                                 confirmPendingAction(decision == VoiceConfirmationParser.Decision.ACCEPT)
+                            } else if (tryHandleVoiceAppCommand(event.text)) {
+                                // Handled as voice-only app modification.
                             } else {
+                                _uiState.update { s ->
+                                    s.copy(
+                                        heard = "",
+                                        utterances = (s.utterances + "You: ${event.text}").takeLast(40),
+                                    )
+                                }
                                 offlineUtteranceJob?.cancel()
                                 offlineUtteranceJob = viewModelScope.launch {
                                     ctrl.handleUtterance(event.text)

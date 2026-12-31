@@ -51,6 +51,7 @@ class AgentLoop(
     private val workVerifier: (suspend (work: String) -> WorkCompletionVerifier.Outcome)? = null,
     private val stepLearner: StepLearningEngine? = null,
     private val ttsSpeaker: AndroidTtsSpeaker? = null,
+    private val onProtectedScreenFallback: (suspend (instruction: String, reason: String) -> Boolean)? = null,
 ) {
     private var currentTask: Job? = null
     private var lastInstruction: String? = null
@@ -208,6 +209,14 @@ class AgentLoop(
                 while (modelCalls < config.maxModelCalls && actionsTaken < config.maxActions) {
                     onStatus(AgentStatus.thinking(instruction))
                     var observation = phone.observe(includeImage = true)
+                    val blockedReason = observation.privacyBlockedReason
+                    if (blockedReason != null && onProtectedScreenFallback != null) {
+                        val handledLocally = onProtectedScreenFallback.invoke(instruction, blockedReason)
+                        if (handledLocally) {
+                            onStatus(AgentStatus.done("Handled offline (protected screen)"))
+                            return@launch
+                        }
+                    }
                     val loadingHint = ScreenLoadingDetector.isLoadingOrFetching(observation)
                     if (loadingHint != null && observation.privacyBlockedReason == null) {
                         var elapsed = 0L

@@ -142,9 +142,9 @@ fun LazyListScope.modelSpecificationSection(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 66.dp)
+                            .height(SettingsRectangleHeight)
                             .clickable { onSetSpecificationEnabled(!enabled) }
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
                             .testTag("specification_master_row"),
                     ) {
                         Box(
@@ -182,7 +182,7 @@ fun LazyListScope.modelSpecificationSection(
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = StarlightMuted,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -232,7 +232,7 @@ fun LazyListScope.modelSpecificationSection(
                         )
                         if (staticModels.isEmpty()) {
                             Text(
-                                text = "No verified static models yet. Check Gemini Static or OpenRouter models in API Keys to add static choices.",
+                                text = "No verified static models yet. Check Gemini Static or OpenRouter models in API Key Setup to add static choices.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SignalAmber,
                                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),

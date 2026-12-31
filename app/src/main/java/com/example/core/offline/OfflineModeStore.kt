@@ -15,6 +15,8 @@ data class OfflineModeSettings(
     val modelBenchmarksTokPerSec: Map<String, Float> = emptyMap(),
     val hfMetadataOverrides: Map<String, HfFileMetadata> = emptyMap(),
     val lastCatalogRefreshMs: Long = 0L,
+    val hybridProtectedFallback: Boolean = true,
+    val voiceModifyAppAllowed: Boolean = true,
 )
 
 /**
@@ -32,6 +34,8 @@ object OfflineModeStore {
     private const val KEY_BENCHMARKS_JSON = "model_benchmarks_tok_s_json"
     private const val KEY_HF_CACHE_JSON = "hf_metadata_cache_json"
     private const val KEY_HF_CACHE_TS = "hf_metadata_cache_ts"
+    private const val KEY_HYBRID_PROTECTED_FALLBACK = "hybrid_protected_fallback"
+    private const val KEY_VOICE_MODIFY_APP_ALLOWED = "voice_modify_app_allowed"
 
     private val _state = MutableStateFlow(OfflineModeSettings())
     val state: StateFlow<OfflineModeSettings> = _state.asStateFlow()
@@ -53,6 +57,8 @@ object OfflineModeStore {
         val benchmarks = decodeBenchmarks(prefs.getString(KEY_BENCHMARKS_JSON, null))
         val hfCache = HuggingFaceCatalogClient.decodeCache(prefs.getString(KEY_HF_CACHE_JSON, null))
         val hfTs = prefs.getLong(KEY_HF_CACHE_TS, 0L)
+        val hybridProtected = prefs.getBoolean(KEY_HYBRID_PROTECTED_FALLBACK, true)
+        val voiceModifyApp = prefs.getBoolean(KEY_VOICE_MODIFY_APP_ALLOWED, true)
 
         val next = OfflineModeSettings(
             selectedModelId = validModel,
@@ -63,6 +69,8 @@ object OfflineModeStore {
             modelBenchmarksTokPerSec = benchmarks,
             hfMetadataOverrides = hfCache,
             lastCatalogRefreshMs = hfTs,
+            hybridProtectedFallback = hybridProtected,
+            voiceModifyAppAllowed = voiceModifyApp,
         )
         loaded = true
         _state.value = next
@@ -91,6 +99,16 @@ object OfflineModeStore {
 
     fun setSkipActionCountdowns(context: Context, skip: Boolean) {
         val next = current(context).copy(skipActionCountdowns = skip)
+        persist(context, next)
+    }
+
+    fun setHybridProtectedFallback(context: Context, enabled: Boolean) {
+        val next = current(context).copy(hybridProtectedFallback = enabled)
+        persist(context, next)
+    }
+
+    fun setVoiceModifyAppAllowed(context: Context, enabled: Boolean) {
+        val next = current(context).copy(voiceModifyAppAllowed = enabled)
         persist(context, next)
     }
 
@@ -161,6 +179,8 @@ object OfflineModeStore {
                 putString(KEY_BENCHMARKS_JSON, encodeBenchmarks(settings.modelBenchmarksTokPerSec))
                 putString(KEY_HF_CACHE_JSON, HuggingFaceCatalogClient.encodeCache(settings.hfMetadataOverrides))
                 putLong(KEY_HF_CACHE_TS, settings.lastCatalogRefreshMs)
+                putBoolean(KEY_HYBRID_PROTECTED_FALLBACK, settings.hybridProtectedFallback)
+                putBoolean(KEY_VOICE_MODIFY_APP_ALLOWED, settings.voiceModifyAppAllowed)
             }
             .apply()
         loaded = true

@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -122,6 +124,7 @@ fun MyVoiceSection(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var alsoDeleteModelOnConfirm by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
 
     DisposableEffect(recorder, clipPlayer) {
         onDispose {
@@ -192,17 +195,12 @@ fun MyVoiceSection(
     val canUseMyVoice = pocketInstalled && metadata.hasSavedRecording && metadata.consentAccepted
     val testHasDevanagari = remember(testSentence) { MyVoiceCatalog.containsDevanagari(testSentence) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        NeonSectionHeader(
-            title = stringResource(R.string.my_voice_title),
-            accent = if (isActiveSpeaker) SignalEmerald else AuroraIndigo,
-        )
-
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         NeonGlassCard(
-            cornerRadius = 20.dp,
+            cornerRadius = 16.dp,
             accent = when {
-                isActiveSpeaker -> SignalEmerald
-                canUseMyVoice -> HorizonCyan
+                isActiveSpeaker -> HorizonCyan
+                canUseMyVoice -> NeonBlue
                 else -> AuroraIndigo
             },
             secondaryAccent = NeonBlue,
@@ -212,58 +210,83 @@ fun MyVoiceSection(
                 .testTag("my_voice_card"),
         ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
-                // Header row
+                // Compact single-row horizontal header (tap to expand/collapse controls)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .clickable { expanded = !expanded }
+                        .testTag("my_voice_expand_row"),
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background((if (isActiveSpeaker) SignalEmerald else AuroraIndigo).copy(alpha = 0.18f)),
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background((if (isActiveSpeaker) HorizonCyan else AuroraIndigo).copy(alpha = 0.16f)),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
                             contentDescription = null,
-                            tint = if (isActiveSpeaker) SignalEmerald else AuroraIndigo,
-                            modifier = Modifier.size(22.dp),
+                            tint = if (isActiveSpeaker) HorizonCyan else AuroraIndigo,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = stringResource(R.string.my_voice_title),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold,
                             color = StarlightWhite,
+                            maxLines = 1,
                         )
-                        Text(
-                            text = stringResource(R.string.my_voice_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StarlightMuted,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            NeonGlowBadge(text = "Pocket TTS", accent = AuroraIndigo)
-                            NeonGlowBadge(text = MyVoiceCatalog.POCKET_TTS_APPROX_SIZE_LABEL, accent = NeonBlue)
-                            NeonGlowBadge(text = "English only", accent = HorizonCyan)
-                            if (isActiveSpeaker) {
-                                NeonGlowBadge(text = "Active", accent = SignalEmerald)
-                            } else if (pocketInstalled) {
-                                NeonGlowBadge(text = "Installed", accent = SignalEmerald)
-                            }
+                        val meta = when {
+                            isDownloading && pocketDownloadState != null ->
+                                "Downloading ${pocketDownloadState.progressPercent}%"
+                            isActiveSpeaker -> "Pocket TTS · English"
+                            pocketInstalled -> "Installed · EN only"
+                            else -> "Pocket TTS · ${MyVoiceCatalog.POCKET_TTS_APPROX_SIZE_LABEL} · EN"
                         }
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isDownloading) HorizonCyan else StarlightMuted,
+                            maxLines = 1,
+                        )
                     }
                     if (isActiveSpeaker) {
-                        NeonSelectedCheckmark(contentDescription = "My Voice is active")
+                        NeonSelectedCheckmark(
+                            accent = SignalEmerald,
+                            contentDescription = "My Voice selected",
+                            modifier = Modifier.size(22.dp),
+                        )
+                    } else if (!pocketInstalled && !isDownloading) {
+                        CompactRowActionChip(
+                            label = if (isFailedOrCancelled) "Retry" else "Install",
+                            accent = if (isFailedOrCancelled) SignalAmber else HorizonCyan,
+                            icon = if (isFailedOrCancelled) Icons.Rounded.Refresh else Icons.Rounded.Download,
+                            onClick = { PocketTtsDownloadManager.enqueueDownload(context) },
+                            testTag = "my_voice_quick_install_button",
+                        )
                     }
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = if (expanded) "Collapse My Voice" else "Expand My Voice",
+                        tint = StarlightMuted,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
 
+                AnimatedVisibility(visible = expanded) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    ) {
                 // Privacy notice banner
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -814,6 +837,8 @@ fun MyVoiceSection(
                         Icon(Icons.Rounded.Delete, contentDescription = null, tint = SignalCrimson, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.my_voice_delete_button), color = StarlightWhite, fontWeight = FontWeight.SemiBold)
+                    }
+                }
                     }
                 }
             }

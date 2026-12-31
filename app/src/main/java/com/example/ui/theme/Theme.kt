@@ -1,38 +1,43 @@
 package com.example.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 
-private val StardiveDarkColorScheme = darkColorScheme(
-    primary = HorizonCyan,
-    onPrimary = Obsidian,
-    primaryContainer = HorizonCyanDim,
-    onPrimaryContainer = StarlightWhite,
-    secondary = NeonBlue,
-    onSecondary = StarlightWhite,
-    secondaryContainer = SurfaceElevated,
-    onSecondaryContainer = StarlightWhite,
+private fun buildColorScheme(palette: AppThemePalette): ColorScheme = darkColorScheme(
+    primary = palette.horizonCyan,
+    onPrimary = palette.obsidian,
+    primaryContainer = palette.horizonCyanDim,
+    onPrimaryContainer = palette.starlightWhite,
+    secondary = palette.neonBlue,
+    onSecondary = palette.starlightWhite,
+    secondaryContainer = palette.surfaceElevated,
+    onSecondaryContainer = palette.starlightWhite,
     tertiary = SignalEmerald,
-    onTertiary = Obsidian,
-    background = Obsidian,
-    onBackground = StarlightWhite,
-    surface = DeepSpace,
-    onSurface = StarlightWhite,
-    surfaceVariant = SurfaceSlate,
-    onSurfaceVariant = StarlightMuted,
-    surfaceContainerLowest = Obsidian,
-    surfaceContainerLow = DeepSpace,
-    surfaceContainer = SurfaceSlate,
-    surfaceContainerHigh = SurfaceElevated,
-    surfaceContainerHighest = SurfaceHighest,
-    outline = BorderSubtle,
-    outlineVariant = BorderSubtle.copy(alpha = 0.55f),
+    onTertiary = palette.obsidian,
+    background = palette.obsidian,
+    onBackground = palette.starlightWhite,
+    surface = palette.deepSpace,
+    onSurface = palette.starlightWhite,
+    surfaceVariant = palette.surfaceSlate,
+    onSurfaceVariant = palette.starlightMuted,
+    surfaceContainerLowest = palette.obsidian,
+    surfaceContainerLow = palette.deepSpace,
+    surfaceContainer = palette.surfaceSlate,
+    surfaceContainerHigh = palette.surfaceElevated,
+    surfaceContainerHighest = palette.surfaceHighest,
+    outline = palette.borderSubtle,
+    outlineVariant = palette.borderSubtle.copy(alpha = 0.55f),
     error = SignalCrimson,
-    onError = StarlightWhite,
+    onError = palette.starlightWhite,
     errorContainer = SignalCrimsonContainer,
     onErrorContainer = SignalCrimson,
 )
@@ -48,8 +53,16 @@ private val StardiveShapes = Shapes(
 fun StardiveTheme(
     content: @Composable () -> Unit,
 ) {
+    val palette = AppThemeStore.palette
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window
+            window?.decorView?.setBackgroundColor(palette.obsidian.toArgb())
+        }
+    }
     MaterialTheme(
-        colorScheme = StardiveDarkColorScheme,
+        colorScheme = buildColorScheme(palette),
         typography = StardiveTypography,
         shapes = StardiveShapes,
         content = content,

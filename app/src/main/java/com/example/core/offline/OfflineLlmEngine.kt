@@ -149,6 +149,8 @@ class OfflineLlmEngine(context: Context) {
             when (family) {
                 OfflineModelFamily.QWEN25 -> userPrompt.trim()
                 OfflineModelFamily.LLAMA32 -> userPrompt.trim()
+                OfflineModelFamily.GEMMA2 -> userPrompt.trim()
+                OfflineModelFamily.SARVAM -> userPrompt.trim()
             }
 
         fun cleanModelOutput(raw: String): String =

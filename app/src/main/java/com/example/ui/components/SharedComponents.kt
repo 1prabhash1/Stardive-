@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -121,8 +122,10 @@ fun ModelPickersCard(
     openRouterSaved: Boolean = false,
     offlineVoskModelId: String? = null,
     installedVoskModelIds: Set<String> = emptySet(),
+    voiceOutputLabel: String = "Puck",
     onSelectOfflineVosk: (String) -> Unit = {},
     onOpenOfflineSpeech: () -> Unit = {},
+    onOpenVoiceOutput: () -> Unit = {},
     onSelectVoice: (VoiceChoice) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -206,74 +209,76 @@ fun ModelPickersCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                NeonGlowBadge(
-                    text = "Active",
+                NeonSelectedCheckmark(
                     accent = SignalEmerald,
+                    contentDescription = "Selected engine",
+                    modifier = Modifier.size(24.dp),
                 )
             }
 
             NeonGlassDivider(modifier = Modifier.padding(start = 62.dp, end = 16.dp))
 
-            Box {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 58.dp)
-                        .clickable(enabled = enabled) { showVoiceMenu = true }
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                        .testTag("voice_model_row"),
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(AuroraIndigo.copy(alpha = 0.18f))
-                            .border(1.dp, AuroraIndigo.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            .clickable(enabled = enabled) { showVoiceMenu = true }
+                            .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
+                            .testTag("voice_model_row"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.GraphicEq,
-                            contentDescription = null,
-                            tint = if (enabled) AuroraIndigo else StarlightMuted,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(HorizonCyan.copy(alpha = 0.14f))
+                                .border(1.dp, HorizonCyan.copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = "Voice input",
+                                tint = if (enabled) HorizonCyan else StarlightMuted,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(9.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Voice input",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StarlightMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = voiceInputLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = when {
+                                    !enabled -> StarlightMuted
+                                    isOffline && activeVoskSpec == null -> SignalAmber
+                                    isOffline -> SignalEmerald
+                                    else -> StarlightWhite
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = "Voice input",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = StarlightWhite,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = voiceInputLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = when {
-                            !enabled -> StarlightMuted
-                            isOffline && activeVoskSpec == null -> SignalAmber
-                            isOffline -> SignalEmerald
-                            else -> AuroraIndigo
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(end = 4.dp),
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = "Choose voice input",
-                        tint = StarlightMuted,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
 
-                DropdownMenu(
-                    expanded = showVoiceMenu,
-                    onDismissRequest = { showVoiceMenu = false },
-                    containerColor = SurfaceElevated,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.border(1.dp, BorderSubtle, RoundedCornerShape(16.dp)),
-                ) {
+                    DropdownMenu(
+                        expanded = showVoiceMenu,
+                        onDismissRequest = { showVoiceMenu = false },
+                        containerColor = SurfaceElevated,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.border(1.dp, BorderSubtle, RoundedCornerShape(16.dp)),
+                    ) {
                     if (isOffline) {
                         Text(
                             text = "OFFLINE VOICE INPUT (VOSK)",
@@ -378,6 +383,66 @@ fun ModelPickersCard(
                             }
                         }
                     }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(34.dp)
+                        .background(BorderSubtle.copy(alpha = 0.75f)),
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 60.dp)
+                        .clickable(enabled = enabled) {
+                            if (isOffline) onOpenOfflineSpeech() else onOpenVoiceOutput()
+                        }
+                        .padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
+                        .testTag("voice_output_row"),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(NeonBlue.copy(alpha = 0.16f))
+                            .border(1.dp, NeonBlue.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RecordVoiceOver,
+                            contentDescription = "Voice output",
+                            tint = if (enabled) NeonBlue else StarlightMuted,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(9.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Voice output",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StarlightMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = voiceOutputLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (enabled) StarlightWhite else StarlightMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Choose voice output",
+                        tint = StarlightMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
         }

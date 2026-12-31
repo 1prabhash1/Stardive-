@@ -39,11 +39,14 @@ import com.example.data.KeyProvider
 import com.example.service.MediaProjectionCaptureService
 import com.example.service.WakeWordService
 import com.example.service.tasks.TaskNotificationHelper
+import com.example.ui.EngineMode
 import com.example.ui.SessionController
+import com.example.ui.screens.ApiSetupScreen
 import com.example.ui.screens.CustomProviderScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.KeyEditorScreen
 import com.example.ui.screens.LearningScreen
+import com.example.ui.screens.ModelSpecificationScreen
 import com.example.ui.screens.OfflineModeScreen
 import com.example.ui.screens.OfflineModeTab
 import com.example.ui.screens.PermissionsScreen
@@ -55,6 +58,7 @@ import com.example.ui.screens.TasksScreen
 import com.example.ui.screens.VoiceOutputScreen
 import com.example.ui.screens.WakeWordScreen
 import com.example.ui.screens.summarizePermissions
+import com.example.ui.theme.AppThemeStore
 import com.example.ui.theme.StardiveTheme
 
 class MainActivity : ComponentActivity() {
@@ -62,6 +66,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppThemeStore.load(this)
         configureAppCheck(this, intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -162,6 +167,17 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                LaunchedEffect(session) {
+                    session.navEvents.collect { route ->
+                        if (route == ROUTE_HOME) {
+                            navController.popBackStack(ROUTE_HOME, inclusive = false)
+                        } else {
+                            navController.navigate(route) {
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                }
 
                 NavHost(
                     navController = navController,
@@ -209,12 +225,7 @@ class MainActivity : ComponentActivity() {
                             onSelectVoice = { session.setVoiceChoice(it) },
                             onRequestMicPermission = requestPermissions,
                             onOpenAccessibilitySettings = { openAccessibilitySettings() },
-                            onOpenOpenRouterKey = {
-                                navController.navigate("key_editor/${KeyProvider.OPEN_ROUTER.name}")
-                            },
-                            onOpenGeminiKey = {
-                                navController.navigate("key_editor/${KeyProvider.GEMINI.name}")
-                            },
+                            onOpenApiSetup = { navController.navigate(ROUTE_API_SETUP) },
                             onClearProblem = { session.clearProblem() },
                             onOpenOverlaySettings = { openOverlaySettings() },
                             onSelectInteractionMode = { session.setInteractionMode(it) },
@@ -226,10 +237,10 @@ class MainActivity : ComponentActivity() {
                             onExternalAiHelpful = { session.markExternalAiHelpful() },
                             onTryNextExternalAi = { session.tryNextExternalAi() },
                             onSelectExternalAi = { agentName -> session.selectExternalAi(agentName) },
-                            onOpenCustomProvider = { navController.navigate(ROUTE_CUSTOM_PROVIDER) },
                             onOpenOfflineSpeech = {
                                 navController.navigate("$ROUTE_OFFLINE_MODE/${OfflineModeTab.SPEECH.name}")
                             },
+                            onOpenVoiceOutput = { navController.navigate(ROUTE_VOICE_OUTPUT) },
                         )
                     }
 
@@ -259,33 +270,37 @@ class MainActivity : ComponentActivity() {
                             catalog = session.catalog,
                             onDone = { navController.popBackStack() },
                             onSelectEngineMode = { session.setEngineMode(it) },
-                            onOpenKeyEditor = { provider ->
-                                navController.navigate("key_editor/${provider.name}")
-                            },
+                            onOpenApiSetup = { navController.navigate(ROUTE_API_SETUP) },
                             onSelectVoice = { session.setVoiceChoice(it) },
                             onSetSkipCountdowns = { session.setSkipActionCountdowns(it) },
                             onOpenRecentTaps = { navController.navigate(ROUTE_RECENT_TAPS) },
                             onOpenLearning = { navController.navigate(ROUTE_LEARNING) },
-                            onOpenAccessibilitySettings = { openAccessibilitySettings() },
-                            onOpenNotificationAccessSettings = { openNotificationListenerSettings() },
-                            onSetClipboardEnabled = { session.setClipboardPermissionEnabled(it) },
-                            onOpenOverlaySettings = { openOverlaySettings() },
-                            onToggleMediaProjectionFallback = toggleMediaProjectionFallback,
-                            onRequestMicPermission = requestPermissions,
-                            onOpenCustomProvider = { navController.navigate(ROUTE_CUSTOM_PROVIDER) },
-                            onOpenWakeWord = { navController.navigate(ROUTE_WAKE_WORD) },
-                            onToggleWakeWord = { enabled ->
-                                if (enabled && !state.micPermissionGranted) {
-                                    pendingEnableWakeWordAfterPermission = true
-                                    requestPermissions()
-                                } else {
-                                    session.setWakeWordEnabled(enabled)
-                                }
-                            },
-                            onOpenPersonalization = { navController.navigate(ROUTE_PERSONALIZATION) },
-                            onTogglePersonalization = { session.setPersonalizationEnabled(it) },
                             onOpenVoiceOutput = { navController.navigate(ROUTE_VOICE_OUTPUT) },
                             onSelectAppAssistant = { session.setPreferredAppAssistant(it) },
+                            onOpenModelSpecification = { navController.navigate(ROUTE_MODEL_SPEC) },
+                            onOpenOfflineMode = { tab ->
+                                navController.navigate("$ROUTE_OFFLINE_MODE/${tab.name}")
+                            },
+                            onOpenPermissions = { navController.navigate(ROUTE_PERMISSIONS) },
+                        )
+                    }
+
+                    composable(ROUTE_MODEL_SPEC) {
+                        ModelSpecificationScreen(
+                            state = state,
+                            catalog = session.catalog,
+                            onSelectGeminiModelCategory = { session.setGeminiModelCategory(it) },
+                            onSelectGeminiLiveModel = { session.setGeminiLiveModel(it) },
+                            onSelectGeminiStaticModel = { session.setGeminiStaticModel(it) },
+                            onSelectActionChoice = { session.setActionChoice(it) },
+                            onOpenEngineSetup = { engineMode ->
+                                when (engineMode) {
+                                    EngineMode.GEMINI_LIVE -> navController.navigate("key_editor/${KeyProvider.GEMINI.name}")
+                                    EngineMode.OPEN_ROUTER -> navController.navigate("key_editor/${KeyProvider.OPEN_ROUTER.name}")
+                                    EngineMode.CUSTOM_PROVIDER -> navController.navigate(ROUTE_CUSTOM_PROVIDER)
+                                    EngineMode.OFFLINE -> navController.navigate("$ROUTE_OFFLINE_MODE/${OfflineModeTab.MODELS.name}")
+                                }
+                            },
                             onSetSpecificationEnabled = { session.setSpecificationEnabled(it) },
                             onSetAssistantFeatureNotNeeded = { feature, notNeeded ->
                                 session.setAssistantFeatureNotNeeded(feature, notNeeded)
@@ -293,10 +308,18 @@ class MainActivity : ComponentActivity() {
                             onSetAssistantFeatureModelOverride = { feature, model ->
                                 session.setAssistantFeatureModelOverride(feature, model)
                             },
-                            onOpenOfflineMode = { tab ->
-                                navController.navigate("$ROUTE_OFFLINE_MODE/${tab.name}")
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable(ROUTE_API_SETUP) {
+                        ApiSetupScreen(
+                            state = state,
+                            onOpenKeyEditor = { provider ->
+                                navController.navigate("key_editor/${provider.name}")
                             },
-                            onOpenPermissions = { navController.navigate(ROUTE_PERMISSIONS) },
+                            onOpenCustomProvider = { navController.navigate(ROUTE_CUSTOM_PROVIDER) },
+                            onBack = { navController.popBackStack() },
                         )
                     }
 
@@ -448,9 +471,7 @@ class MainActivity : ComponentActivity() {
                                 (state.liveAuthMode == com.example.core.live.LiveAuthMode.BACKEND_RELAY && state.liveBackendUrl.isNotBlank()),
                             previewLiveModelId = state.geminiLiveModel,
                             previewTransportFactory = { scope -> session.createGeminiPreviewTransport(scope) },
-                            onOpenKeyEditor = { provider ->
-                                navController.navigate("key_editor/${provider.name}")
-                            },
+                            onOpenApiSetup = { navController.navigate(ROUTE_API_SETUP) },
                             onOpenOfflineSpeech = {
                                 navController.navigate("$ROUTE_OFFLINE_MODE/${OfflineModeTab.SPEECH.name}")
                             },
@@ -540,5 +561,7 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_VOICE_OUTPUT = "voice_output"
         const val ROUTE_OFFLINE_MODE = "offline_mode"
         const val ROUTE_PERMISSIONS = "permissions"
+        const val ROUTE_API_SETUP = "api_setup"
+        const val ROUTE_MODEL_SPEC = "model_specification"
     }
 }

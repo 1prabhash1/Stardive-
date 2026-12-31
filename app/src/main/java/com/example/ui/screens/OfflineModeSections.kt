@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -18,13 +22,16 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -108,21 +115,37 @@ internal fun GgufModelCard(
         glowEnabled = isSelected,
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .testTag("offline_gguf_card_${spec.id}"),
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background((if (isSelected && isDownloaded) StarGold else accent).copy(alpha = 0.16f))
+                        .border(1.dp, (if (isSelected && isDownloaded) StarGold else accent).copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Memory,
+                        contentDescription = null,
+                        tint = if (isSelected && isDownloaded) StarGold else accent,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = spec.displayName,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = StarlightWhite,
                         maxLines = 1,
@@ -132,6 +155,8 @@ internal fun GgufModelCard(
                         text = "${spec.approxSizeLabel} · ${spec.license} · ${spec.ramTierLabel}",
                         style = MaterialTheme.typography.bodySmall,
                         color = StarlightMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (isSelected && isDownloaded) {
@@ -141,10 +166,15 @@ internal fun GgufModelCard(
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (isRecommended) {
                     NeonGlowBadge(text = "Recommended", accent = SignalEmerald)
+                }
+                if (spec.family == com.example.core.offline.OfflineModelFamily.SARVAM) {
+                    NeonGlowBadge(text = "Hindi / Indic", accent = SignalAmber)
+                } else if (spec.expectedAbility.contains("Hindi", ignoreCase = true)) {
+                    NeonGlowBadge(text = "Hindi", accent = AuroraIndigo)
                 }
                 if (spec.isChecksumAvailable) {
                     NeonGlowBadge(text = "SHA-256", accent = HorizonCyan)
@@ -162,13 +192,10 @@ internal fun GgufModelCard(
 
             Text(
                 text = spec.expectedAbility,
-                style = MaterialTheme.typography.bodyMedium,
-                color = StarlightWhite.copy(alpha = 0.9f),
-            )
-            Text(
-                text = spec.disclaimer,
                 style = MaterialTheme.typography.bodySmall,
-                color = SignalAmber.copy(alpha = 0.9f),
+                color = StarlightWhite.copy(alpha = 0.88f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
 
             if (active && downloadState != null) {
@@ -335,25 +362,36 @@ internal fun SmolVlmVisionCard(
         highlighted = isInstalled,
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .testTag("offline_vision_card"),
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Icon(Icons.Rounded.Visibility, contentDescription = null, tint = if (isInstalled) SignalEmerald else AuroraIndigo, modifier = Modifier.size(22.dp))
+                val visionAccent = if (isInstalled) SignalEmerald else AuroraIndigo
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(visionAccent.copy(alpha = 0.16f))
+                        .border(1.dp, visionAccent.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                ) {
+                    Icon(Icons.Rounded.Visibility, contentDescription = null, tint = visionAccent, modifier = Modifier.size(19.dp))
+                }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(spec.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = StarlightWhite)
-                    Text("${spec.approxSizeLabel(metadataOverrides)} · 2 files (model + mmproj) · ${spec.license}", style = MaterialTheme.typography.bodySmall, color = StarlightMuted)
+                    Text(spec.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = StarlightWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${spec.approxSizeLabel(metadataOverrides)} · 2 files (model + mmproj) · ${spec.license}", style = MaterialTheme.typography.bodySmall, color = StarlightMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (isInstalled) NeonGlowBadge(text = "Installed", accent = SignalEmerald)
             }
-            Text(spec.description, style = MaterialTheme.typography.bodySmall, color = StarlightWhite.copy(alpha = 0.85f))
+            Text(spec.description, style = MaterialTheme.typography.bodySmall, color = StarlightWhite.copy(alpha = 0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis)
 
             if (active && downloadState != null) {
                 Text(
@@ -428,21 +466,32 @@ internal fun OfflineOcrCard(
         accent = if (isInstalled) SignalEmerald else HorizonCyan,
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .testTag("offline_ocr_card"),
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = if (isInstalled) SignalEmerald else HorizonCyan, modifier = Modifier.size(22.dp))
+                val ocrAccent = if (isInstalled) SignalEmerald else HorizonCyan
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ocrAccent.copy(alpha = 0.16f))
+                        .border(1.dp, ocrAccent.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                ) {
+                    Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = ocrAccent, modifier = Modifier.size(19.dp))
+                }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Offline OCR (Tesseract4Android)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = StarlightWhite)
-                    Text("English + Hindi (eng + hin) · ~5 MB downloaded in-app", style = MaterialTheme.typography.bodySmall, color = StarlightMuted)
+                    Text("Offline OCR (Tesseract4Android)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = StarlightWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("English + Hindi (eng + hin) · ~5 MB downloaded in-app", style = MaterialTheme.typography.bodySmall, color = StarlightMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (isInstalled) NeonGlowBadge(text = "Ready", accent = SignalEmerald)
             }
@@ -450,6 +499,8 @@ internal fun OfflineOcrCard(
                 text = "Runs automatically when Accessibility labels are missing. Screenshots are wiped immediately after OCR.",
                 style = MaterialTheme.typography.bodySmall,
                 color = StarlightMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             if (active && downloadState != null) {
                 LinearProgressIndicator(
@@ -491,7 +542,6 @@ internal fun OfflineOcrCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VoskModelCard(
     spec: VoskModelSpec,
@@ -510,125 +560,157 @@ internal fun VoskModelCard(
         OfflineDownloadStatus.DOWNLOADING,
         OfflineDownloadStatus.EXTRACTING,
     )
+    val failed = downloadState?.status == OfflineDownloadStatus.FAILED
+    val hasPartial = !isInstalled && partialBytes > 0L
+    val accent = when {
+        isSelected && isInstalled -> SignalEmerald
+        failed -> SignalAmber
+        else -> AuroraIndigo
+    }
     NeonGlassCard(
-        cornerRadius = 20.dp,
-        accent = if (isSelected && isInstalled) SignalEmerald else AuroraIndigo,
+        cornerRadius = 16.dp,
+        accent = accent,
+        secondaryAccent = NeonBlue,
         highlighted = isSelected && isInstalled,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("offline_vosk_card_${spec.id}"),
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 60.dp),
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(spec.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = StarlightWhite)
-                    Text("${spec.languageLabel} · ${spec.approxSizeLabel} · ${spec.license}", style = MaterialTheme.typography.bodySmall, color = StarlightMuted)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accent.copy(alpha = 0.16f))
+                        .border(1.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
-                if (isSelected && isInstalled) {
-                    NeonSelectedCheckmark(contentDescription = "Active Vosk speech model")
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = spec.displayName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isSelected && isInstalled) FontWeight.Bold else FontWeight.SemiBold,
+                        color = StarlightWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val meta = when {
+                        active && downloadState != null -> when (downloadState.status) {
+                            OfflineDownloadStatus.QUEUED -> "Queued…"
+                            OfflineDownloadStatus.EXTRACTING -> "Extracting…"
+                            else -> "${downloadState.progressPercent}% (${formatOfflineBytesMb(downloadState.bytesRead)})"
+                        }
+                        failed -> "Interrupted · Tap Retry"
+                        hasPartial -> "Paused at ${formatOfflineBytesMb(partialBytes)}"
+                        else -> "${spec.languageLabel} · ${spec.approxSizeLabel}"
+                    }
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when {
+                            active -> HorizonCyan
+                            failed || hasPartial -> SignalAmber
+                            else -> StarlightMuted
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                when {
+                    isInstalled -> {
+                        if (isSelected) {
+                            NeonSelectedCheckmark(
+                                accent = SignalEmerald,
+                                contentDescription = "Selected Vosk speech model",
+                                modifier = Modifier.size(22.dp),
+                            )
+                        } else {
+                            CompactRowActionChip(
+                                label = "Use",
+                                accent = HorizonCyan,
+                                onClick = onSelect,
+                                testTag = "offline_use_vosk_${spec.id}",
+                            )
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.testTag("offline_delete_vosk_${spec.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = "Delete ${spec.displayName}",
+                                tint = SignalCrimson,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    active -> {
+                        CompactRowActionChip(
+                            label = "Pause",
+                            accent = SignalAmber,
+                            icon = Icons.Rounded.Pause,
+                            onClick = onPause,
+                            testTag = "offline_pause_vosk_${spec.id}",
+                        )
+                        IconButton(
+                            onClick = onDiscardPartial,
+                            modifier = Modifier.testTag("offline_cancel_vosk_${spec.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cancel ${spec.displayName}",
+                                tint = SignalCrimson,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    else -> {
+                        CompactRowActionChip(
+                            label = when {
+                                failed -> "Retry"
+                                hasPartial -> "Resume"
+                                else -> "Download"
+                            },
+                            accent = if (failed) SignalAmber else HorizonCyan,
+                            icon = if (failed) Icons.Rounded.Refresh else Icons.Rounded.Download,
+                            onClick = onDownload,
+                            testTag = "offline_dl_vosk_${spec.id}",
+                        )
+                    }
                 }
             }
 
             if (active && downloadState != null) {
-                val label = when (downloadState.status) {
-                    OfflineDownloadStatus.QUEUED -> "Waiting for network…"
-                    OfflineDownloadStatus.EXTRACTING -> "Extracting speech files…"
-                    else -> "Downloading ${downloadState.progressPercent}% (${formatOfflineBytesMb(downloadState.bytesRead)} / ${formatOfflineBytesMb(spec.exactSizeBytes)})"
-                }
-                Text(label, style = MaterialTheme.typography.labelMedium, color = HorizonCyan)
                 LinearProgressIndicator(
                     progress = { (downloadState.progressPercent / 100f).coerceIn(0f, 1f) },
-                    color = AuroraIndigo,
+                    color = HorizonCyan,
                     trackColor = DeepSpace.copy(alpha = 0.65f),
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
                 )
-            } else if (downloadState?.status == OfflineDownloadStatus.FAILED ||
-                downloadState?.status == OfflineDownloadStatus.CANCELLED
-            ) {
-                Text(
-                    text = downloadState.errorMessage ?: "Download paused.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (downloadState.status == OfflineDownloadStatus.FAILED) SignalCrimson else SignalAmber,
-                )
-            } else if (!isInstalled && partialBytes > 0L) {
-                Text("Paused at ${formatOfflineBytesMb(partialBytes)} — ready to resume.", style = MaterialTheme.typography.bodySmall, color = SignalAmber)
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                when {
-                    isInstalled -> {
-                        if (!isSelected) {
-                            NeonGlassOutlinedButton(
-                                onClick = onSelect,
-                                accent = SignalEmerald,
-                                modifier = Modifier.heightIn(min = 48.dp).testTag("offline_use_vosk_${spec.id}"),
-                            ) {
-                                Text("Use")
-                            }
-                        } else {
-                            NeonGlowBadge(text = "Active Mic", accent = SignalEmerald)
-                        }
-                        NeonGlassOutlinedButton(
-                            onClick = onDelete,
-                            accent = SignalCrimson,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("offline_delete_vosk_${spec.id}"),
-                        ) {
-                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Delete")
-                        }
-                    }
-                    active -> {
-                        NeonGlassOutlinedButton(
-                            onClick = onPause,
-                            accent = SignalAmber,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("offline_pause_vosk_${spec.id}"),
-                        ) {
-                            Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Pause")
-                        }
-                        NeonGlassOutlinedButton(
-                            onClick = onDiscardPartial,
-                            accent = SignalCrimson,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("offline_cancel_vosk_${spec.id}"),
-                        ) {
-                            Text("Cancel")
-                        }
-                    }
-                    else -> {
-                        val failed = downloadState?.status == OfflineDownloadStatus.FAILED
-                        val hasPartial = partialBytes > 0L
-                        NeonGlassOutlinedButton(
-                            onClick = onDownload,
-                            accent = if (failed) SignalAmber else AuroraIndigo,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("offline_dl_vosk_${spec.id}"),
-                        ) {
-                            Icon(
-                                imageVector = if (failed) Icons.Rounded.Refresh else Icons.Rounded.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                when {
-                                    failed -> "Retry"
-                                    hasPartial -> "Resume"
-                                    else -> "Download"
-                                },
-                            )
-                        }
-                    }
-                }
             }
         }
     }
@@ -654,7 +736,16 @@ internal fun ActionLogCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Icon(Icons.Rounded.Shield, contentDescription = null, tint = NeonBlue, modifier = Modifier.size(18.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(NeonBlue.copy(alpha = 0.16f))
+                        .border(1.dp, NeonBlue.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+                ) {
+                    Icon(Icons.Rounded.History, contentDescription = "Local action log", tint = NeonBlue, modifier = Modifier.size(18.dp))
+                }
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = "Local Action Log (${entries.size})",

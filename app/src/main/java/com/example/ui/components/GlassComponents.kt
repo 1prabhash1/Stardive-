@@ -96,6 +96,8 @@ import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.StarlightMuted
 import com.example.ui.theme.StarlightWhite
 
+val SettingsRectangleHeight = 78.dp
+
 /**
  * Clean midnight navy gradient background (#071426 -> #020916) without outer glow auras.
  */

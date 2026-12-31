@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -28,15 +29,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -64,9 +68,11 @@ import com.example.core.offline.HuggingFaceCatalogClient
 import com.example.core.offline.OfflineActionLogStore
 import com.example.core.offline.OfflineDownloadKind
 import com.example.core.offline.OfflineDownloadManager
+import com.example.core.offline.OfflineDownloadStatus
 import com.example.core.offline.OfflineLlmEngine
 import com.example.core.offline.OfflineModeStore
 import com.example.core.offline.OfflineModelCatalog
+import com.example.core.offline.OfflineModelFamily
 import com.example.core.offline.VoskCatalog
 import com.example.speech.AndroidTtsSpeaker
 import com.example.speech.MyVoiceCatalog
@@ -85,6 +91,7 @@ import com.example.ui.components.NeonSectionHeader
 import com.example.ui.components.StardiveSliderSwitch
 import com.example.ui.components.ViewMoreToggleButton
 import com.example.ui.theme.AuroraIndigo
+import com.example.ui.theme.DeepSpace
 import com.example.ui.theme.HorizonCyan
 import com.example.ui.theme.NeonBlue
 import com.example.ui.theme.SignalAmber
@@ -97,6 +104,11 @@ enum class OfflineModeTab(val label: String) {
     MODELS("Models"),
     SPEECH("Speech"),
     CONTROL("Control"),
+}
+
+private enum class OfflineSpeechSubTab(val label: String) {
+    INPUT("Voice Input (Vosk)"),
+    OUTPUT("Voice Output (Piper)"),
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -113,7 +125,15 @@ fun OfflineModeScreen(
     val scope = rememberCoroutineScope()
 
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var selectedSpeechSubTab by remember { mutableStateOf(OfflineSpeechSubTab.INPUT) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var modelsSearchQuery by remember { mutableStateOf("") }
+    var voskSearchQuery by remember { mutableStateOf("") }
+    var indianVoicesSearchQuery by remember { mutableStateOf("") }
+    var globalVoicesSearchQuery by remember { mutableStateOf("") }
+    var modelsExpanded by remember { mutableStateOf(false) }
+    var voskExpanded by remember { mutableStateOf(false) }
+    var indianVoicesExpanded by remember { mutableStateOf(false) }
     var globalVoicesExpanded by remember { mutableStateOf(false) }
     var refreshingCatalog by remember { mutableStateOf(false) }
     var catalogMessage by remember { mutableStateOf<String?>(null) }
@@ -161,6 +181,19 @@ fun OfflineModeScreen(
             VoiceOutputStore.selectOfflineVoice(context, null)
         } else if (active != null && active != VoiceOutputStore.MY_VOICE_ID && !installedPiper.contains(active)) {
             VoiceOutputStore.selectOfflineVoice(context, null)
+        }
+    }
+
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == OfflineModeTab.MODELS && !refreshingCatalog && offlineSettings.lastCatalogRefreshMs == 0L) {
+            refreshingCatalog = true
+            val res = HuggingFaceCatalogClient.fetchApprovedMetadata()
+            refreshingCatalog = false
+            res.onSuccess { map ->
+                OfflineModeStore.saveHfMetadata(context, map)
+                catalogMessage = "Synced ${map.size} files from Hugging Face."
+                refreshTick++
+            }
         }
     }
 
@@ -262,7 +295,7 @@ fun OfflineModeScreen(
                             text = tab.label,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            color = if (active) SignalEmerald else StarlightWhite,
+                            color = if (active) StarlightWhite else StarlightMuted,
                         )
                     }
                 }
@@ -273,54 +306,14 @@ fun OfflineModeScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .widthIn(max = 680.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(
+                    horizontal = 20.dp,
+                    vertical = if (selectedTab == OfflineModeTab.SPEECH) 8.dp else 12.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(
+                    if (selectedTab == OfflineModeTab.SPEECH) 8.dp else 14.dp,
+                ),
             ) {
-                item(key = "privacy_wifi_bar") {
-                    NeonGlassCard(
-                        cornerRadius = 18.dp,
-                        accent = SignalEmerald,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(14.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = SignalEmerald, modifier = Modifier.size(16.dp))
-                                Text(
-                                    text = stringResource(R.string.offline_privacy_notice),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StarlightWhite.copy(alpha = 0.9f),
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(Icons.Rounded.Wifi, contentDescription = null, tint = HorizonCyan, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.offline_wifi_only_label),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = StarlightWhite,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                StardiveSliderSwitch(
-                                    checked = offlineSettings.wifiOnlyDownloads,
-                                    onCheckedChange = { OfflineModeStore.setWifiOnlyDownloads(context, it) },
-                                    checkedAccent = SignalEmerald,
-                                    modifier = Modifier.testTag("offline_wifi_only_switch"),
-                                )
-                            }
-                        }
-                    }
-                }
-
                 when (selectedTab) {
                     OfflineModeTab.MODELS -> {
                         item(key = "hardware_specs") {
@@ -337,7 +330,16 @@ fun OfflineModeScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Icon(Icons.Rounded.Memory, contentDescription = null, tint = HorizonCyan, modifier = Modifier.size(22.dp))
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(RoundedCornerShape(11.dp))
+                                                .background(HorizonCyan.copy(alpha = 0.16f))
+                                                .border(1.dp, HorizonCyan.copy(alpha = 0.45f), RoundedCornerShape(11.dp)),
+                                        ) {
+                                            Icon(Icons.Rounded.Memory, contentDescription = null, tint = HorizonCyan, modifier = Modifier.size(20.dp))
+                                        }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = "${hardwareSpecs.ramLabel()} · ${hardwareSpecs.storageLabel()}",
@@ -347,9 +349,9 @@ fun OfflineModeScreen(
                                             )
                                             Text(
                                                 text = if (hardwareSpecs.isArm64) {
-                                                    "arm64-v8a ready · Showing up to 3 compatible models"
+                                                    "arm64-v8a ready · Showing all ${visibleBrainModels.size} models (Recommended first)"
                                                 } else {
-                                                    "ABI ${hardwareSpecs.primaryAbi} · Local models require arm64-v8a"
+                                                    "ABI ${hardwareSpecs.primaryAbi} · Showing all ${visibleBrainModels.size} models"
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = if (hardwareSpecs.isArm64) SignalEmerald else SignalAmber,
@@ -404,11 +406,52 @@ fun OfflineModeScreen(
                             }
                         }
 
+                        val modelsQuery = if (modelsExpanded) modelsSearchQuery.trim() else ""
+                        val filteredBrainModels = if (modelsQuery.isBlank()) {
+                            visibleBrainModels
+                        } else {
+                            visibleBrainModels.filter { spec ->
+                                spec.displayName.contains(modelsQuery, ignoreCase = true) ||
+                                    spec.shortName.contains(modelsQuery, ignoreCase = true) ||
+                                    spec.expectedAbility.contains(modelsQuery, ignoreCase = true) ||
+                                    spec.ramTierLabel.contains(modelsQuery, ignoreCase = true) ||
+                                    spec.license.contains(modelsQuery, ignoreCase = true) ||
+                                    spec.repoId.contains(modelsQuery, ignoreCase = true)
+                            }
+                        }
+                        val displayedBrainModels = if (modelsExpanded) {
+                            filteredBrainModels
+                        } else {
+                            val pinned = visibleBrainModels.filter { spec ->
+                                spec.id in downloadedGguf ||
+                                    spec.id == recommendedModelId ||
+                                    spec.family == OfflineModelFamily.SARVAM ||
+                                    downloadStates["${OfflineDownloadKind.GGUF.wire}:${spec.id}"]?.status in setOf(
+                                        OfflineDownloadStatus.QUEUED,
+                                        OfflineDownloadStatus.DOWNLOADING,
+                                        OfflineDownloadStatus.VERIFYING,
+                                    )
+                            }
+                            (pinned + visibleBrainModels).distinctBy { it.id }.take(3)
+                        }
+
                         item(key = "gguf_header") {
                             NeonSectionHeader(
-                                title = "COMPATIBLE BRAIN MODELS (${visibleBrainModels.size}/3)",
+                                title = "ALL HUGGING FACE MODELS (${filteredBrainModels.size})",
                                 accent = SignalEmerald,
                             )
+                        }
+
+                        if (modelsExpanded && visibleBrainModels.isNotEmpty()) {
+                            item(key = "offline_models_search") {
+                                OfflineSectionSearchBar(
+                                    query = modelsSearchQuery,
+                                    onQueryChange = { modelsSearchQuery = it },
+                                    placeholder = "Search models, Hindi, RAM tier…",
+                                    accent = SignalEmerald,
+                                    testTag = "offline_models_search_input",
+                                )
+                            }
                         }
 
                         if (visibleBrainModels.isEmpty()) {
@@ -426,8 +469,19 @@ fun OfflineModeScreen(
                                     )
                                 }
                             }
+                        } else if (filteredBrainModels.isEmpty()) {
+                            item(key = "no_search_models") {
+                                NeonGlassCard(cornerRadius = 18.dp, accent = NeonBlue, modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = "No matching models for \"$modelsQuery\".",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = StarlightMuted,
+                                        modifier = Modifier.padding(16.dp),
+                                    )
+                                }
+                            }
                         } else {
-                            items(visibleBrainModels, key = { it.id }) { spec ->
+                            items(displayedBrainModels, key = { it.id }) { spec ->
                                 val isDownloaded = spec.id in downloadedGguf
                                 val isSelected = (offlineSettings.selectedModelId ?: downloadedGguf.firstOrNull()) == spec.id
                                 val partialBytes = OfflineModelCatalog.partialBytes(context, spec.id)
@@ -471,6 +525,22 @@ fun OfflineModeScreen(
                                         OfflineModelCatalog.deleteModel(context, spec.id)
                                         refreshTick++
                                     },
+                                )
+                            }
+                        }
+
+                        if (visibleBrainModels.isNotEmpty() && (displayedBrainModels.size < visibleBrainModels.size || modelsExpanded)) {
+                            item(key = "offline_models_view_more") {
+                                ViewMoreToggleButton(
+                                    expanded = modelsExpanded,
+                                    totalCount = visibleBrainModels.size,
+                                    accent = HorizonCyan,
+                                    onClick = {
+                                        if (modelsExpanded) modelsSearchQuery = ""
+                                        modelsExpanded = !modelsExpanded
+                                    },
+                                    testTag = "offline_models_view_more_button",
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
                         }
@@ -556,197 +626,370 @@ fun OfflineModeScreen(
                     }
 
                     OfflineModeTab.SPEECH -> {
-                        item(key = "vosk_header") {
-                            NeonSectionHeader(title = "SPEECH INPUT (VOSK)", accent = AuroraIndigo)
-                        }
-
-                        items(VoskCatalog.SUPPORTED_MODELS, key = { it.id }) { spec ->
-                            val installed = spec.id in installedVosk
-                            val selected = (offlineSettings.activeVoskModelId ?: installedVosk.firstOrNull()) == spec.id
-                            VoskModelCard(
-                                spec = spec,
-                                isInstalled = installed,
-                                isSelected = selected,
-                                partialBytes = VoskCatalog.partialBytes(context, spec.id),
-                                downloadState = downloadStates["${OfflineDownloadKind.VOSK.wire}:${spec.id}"],
-                                onDownload = { OfflineDownloadManager.enqueue(context, OfflineDownloadKind.VOSK, spec.id) },
-                                onPause = { OfflineDownloadManager.pauseOrCancel(context, OfflineDownloadKind.VOSK, spec.id) },
-                                onDiscardPartial = {
-                                    OfflineDownloadManager.cancelAndDiscard(context, OfflineDownloadKind.VOSK, spec.id)
-                                    refreshTick++
-                                },
-                                onSelect = {
-                                    OfflineModeStore.selectVoskModel(context, spec.id)
-                                    refreshTick++
-                                },
-                                onDelete = {
-                                    VoskCatalog.deleteModel(context, spec.id)
-                                    refreshTick++
-                                },
-                            )
-                        }
-
-                        item(key = "offline_speech_settings_header") {
-                            NeonSectionHeader(
-                                title = "OFFLINE SPEECH SETTINGS",
-                                accent = HorizonCyan,
-                                modifier = Modifier.padding(top = 6.dp),
-                            )
-                        }
-
-                        item(key = "offline_speech_settings_card") {
-                            OfflineSpeechSettingsCard(
-                                voiceSettings = voiceSettings,
-                                isMyVoiceActive = isMyVoiceActive,
-                                activeOfflineSpec = activeOfflineSpec,
-                                isSpeakingPreview = isSpeakingPreview,
-                                onSetSpeakStatic = { VoiceOutputStore.setSpeakRepliesInStaticModes(context, it) },
-                                onSetSpeechRate = { VoiceOutputStore.setSpeechRate(context, it) },
-                                onTestOrStop = {
-                                    if (isSpeakingPreview) {
-                                        previewSpeaker.interrupt()
-                                    } else {
-                                        val testSentence = if (activeOfflineSpec?.isHindi == true) {
-                                            SherpaVoiceCatalog.HINDI_TEST_PHRASE
-                                        } else {
-                                            val rateLabel = VoiceOutputSettings.SPEECH_RATES
-                                                .firstOrNull { kotlin.math.abs(it.first - voiceSettings.speechRate) < 0.03f }
-                                                ?.second ?: "${voiceSettings.speechRate}x"
-                                            val activeName = when {
-                                                isMyVoiceActive -> "My Voice"
-                                                activeOfflineSpec != null -> activeOfflineSpec.displayName
-                                                else -> "Android Default"
-                                            }
-                                            "Hello, this is Stardive speaking with $activeName at $rateLabel speed."
-                                        }
-                                        previewSpeaker.speak(testSentence)
+                        item(key = "speech_io_switcher") {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OfflineSpeechSubTab.entries.forEach { sub ->
+                                    val active = selectedSpeechSubTab == sub
+                                    val accent = if (sub == OfflineSpeechSubTab.INPUT) AuroraIndigo else SignalEmerald
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(accent.copy(alpha = if (active) 0.22f else 0.08f))
+                                            .border(
+                                                width = if (active) 1.5.dp else 1.dp,
+                                                color = accent.copy(alpha = if (active) 0.85f else 0.30f),
+                                                shape = RoundedCornerShape(14.dp),
+                                            )
+                                            .clickable { selectedSpeechSubTab = sub }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                            .testTag("offline_speech_subtab_${sub.name.lowercase()}"),
+                                    ) {
+                                        Text(
+                                            text = sub.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (active) StarlightWhite else StarlightMuted,
+                                            maxLines = 1,
+                                        )
                                     }
-                                },
-                                onUseAndroidDefault = { VoiceOutputStore.selectOfflineVoice(context, null) },
-                            )
+                                }
+                            }
                         }
 
-                        item(key = "my_voice_section") {
-                            MyVoiceSection(
-                                previewSpeaker = previewSpeaker,
-                                isActiveSpeaker = isMyVoiceActive,
-                                speechRate = voiceSettings.speechRate,
-                                pocketInstalled = pocketInstalled,
-                                pocketDownloadState = pocketDownloadState,
-                                metadata = myVoiceMetadata,
-                                onRefreshState = { refreshVoiceState() },
-                            )
-                        }
+                        if (selectedSpeechSubTab == OfflineSpeechSubTab.INPUT) {
+                            val voskQuery = if (voskExpanded) voskSearchQuery.trim() else ""
+                            val filteredVoskModels = if (voskQuery.isBlank()) {
+                                VoskCatalog.SUPPORTED_MODELS
+                            } else {
+                                VoskCatalog.SUPPORTED_MODELS.filter { spec ->
+                                    spec.displayName.contains(voskQuery, ignoreCase = true) ||
+                                        spec.languageLabel.contains(voskQuery, ignoreCase = true) ||
+                                        spec.languageCode.contains(voskQuery, ignoreCase = true)
+                                }
+                            }
+                            val displayedVoskModels = if (voskExpanded) {
+                                filteredVoskModels
+                            } else {
+                                val activeVoskId = offlineSettings.activeVoskModelId ?: installedVosk.firstOrNull()
+                                val pinned = VoskCatalog.SUPPORTED_MODELS.filter { spec ->
+                                    spec.id in installedVosk ||
+                                        spec.id == activeVoskId ||
+                                        spec.id == VoskCatalog.MODEL_ID_HI ||
+                                        spec.id == VoskCatalog.MODEL_ID_EN_IN ||
+                                        downloadStates["${OfflineDownloadKind.VOSK.wire}:${spec.id}"]?.status in setOf(
+                                            OfflineDownloadStatus.QUEUED,
+                                            OfflineDownloadStatus.DOWNLOADING,
+                                            OfflineDownloadStatus.EXTRACTING,
+                                        )
+                                }
+                                (pinned + VoskCatalog.SUPPORTED_MODELS).distinctBy { it.id }.take(4)
+                            }
 
-                        item(key = "offline_voices_header") {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            item(key = "vosk_header") {
                                 NeonSectionHeader(
-                                    title = "OFFLINE NEURAL VOICES (${installedPiper.size}/${SherpaVoiceCatalog.SUPPORTED_VOICES.size})",
-                                    accent = HorizonCyan,
-                                )
-                                Text(
-                                    text = "Piper VITS voices downloaded inside Stardive and played fully offline with Sherpa-ONNX.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StarlightMuted,
+                                    title = stringResource(R.string.section_speech_input_offline) + " (${filteredVoskModels.size} LANGUAGES)",
+                                    accent = AuroraIndigo,
                                 )
                             }
-                        }
 
-                        item(key = "indian_voices_header") {
-                            NeonSectionHeader(title = "INDIAN VOICES", accent = SignalAmber)
-                        }
-
-                        items(
-                            items = SherpaVoiceCatalog.INDIAN_VOICES,
-                            key = { it.id },
-                            contentType = { "sherpa_offline_voice" },
-                        ) { spec ->
-                            val isInstalled = installedPiper.contains(spec.id)
-                            val isSelected = isInstalled && voiceSettings.activeVoiceId == spec.id
-                            SherpaVoiceCard(
-                                spec = spec,
-                                isInstalled = isInstalled,
-                                isSelected = isSelected,
-                                downloadState = sherpaDownloadStates[spec.id],
-                                onInstall = { SherpaVoiceDownloadManager.enqueueDownload(context, spec.id) },
-                                onCancel = { SherpaVoiceDownloadManager.cancelDownload(context, spec.id) },
-                                onRetry = { SherpaVoiceDownloadManager.enqueueDownload(context, spec.id) },
-                                onUse = { VoiceOutputStore.selectOfflineVoice(context, spec.id) },
-                                onTest = {
-                                    previewSpeaker.speakWithVoice(
-                                        voiceId = spec.id,
-                                        text = spec.testPhrase,
-                                        speed = voiceSettings.speechRate,
+                            if (voskExpanded) {
+                                item(key = "offline_vosk_search") {
+                                    OfflineSectionSearchBar(
+                                        query = voskSearchQuery,
+                                        onQueryChange = { voskSearchQuery = it },
+                                        placeholder = "Search languages…",
+                                        accent = AuroraIndigo,
+                                        testTag = "offline_vosk_search_input",
                                     )
-                                },
-                                onDelete = {
-                                    previewSpeaker.invalidateVoice(spec.id)
-                                    SherpaVoiceCatalog.deleteVoice(context, spec.id)
-                                    refreshVoiceState()
-                                },
-                            )
-                        }
+                                }
+                            }
 
-                        item(key = "global_voices_header") {
-                            NeonSectionHeader(title = "ENGLISH VOICES", accent = NeonBlue)
-                        }
+                            if (filteredVoskModels.isEmpty()) {
+                                item(key = "no_search_vosk") {
+                                    NeonGlassCard(cornerRadius = 18.dp, accent = NeonBlue, modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = "No matching voice input languages for \"$voskQuery\".",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = StarlightMuted,
+                                            modifier = Modifier.padding(16.dp),
+                                        )
+                                    }
+                                }
+                            } else {
+                                items(displayedVoskModels, key = { it.id }) { spec ->
+                                    val installed = spec.id in installedVosk
+                                    val selected = (offlineSettings.activeVoskModelId ?: installedVosk.firstOrNull()) == spec.id
+                                    VoskModelCard(
+                                        spec = spec,
+                                        isInstalled = installed,
+                                        isSelected = selected,
+                                        partialBytes = VoskCatalog.partialBytes(context, spec.id),
+                                        downloadState = downloadStates["${OfflineDownloadKind.VOSK.wire}:${spec.id}"],
+                                        onDownload = { OfflineDownloadManager.enqueue(context, OfflineDownloadKind.VOSK, spec.id) },
+                                        onPause = { OfflineDownloadManager.pauseOrCancel(context, OfflineDownloadKind.VOSK, spec.id) },
+                                        onDiscardPartial = {
+                                            OfflineDownloadManager.cancelAndDiscard(context, OfflineDownloadKind.VOSK, spec.id)
+                                            refreshTick++
+                                        },
+                                        onSelect = {
+                                            OfflineModeStore.selectVoskModel(context, spec.id)
+                                            refreshTick++
+                                        },
+                                        onDelete = {
+                                            VoskCatalog.deleteModel(context, spec.id)
+                                            refreshTick++
+                                        },
+                                    )
+                                }
+                            }
 
-                        val globalVoices = SherpaVoiceCatalog.GLOBAL_VOICES
-                        val visibleGlobalVoices = if (globalVoicesExpanded) {
-                            globalVoices
+                            if (displayedVoskModels.size < VoskCatalog.SUPPORTED_MODELS.size || voskExpanded) {
+                                item(key = "offline_vosk_view_more") {
+                                    ViewMoreToggleButton(
+                                        expanded = voskExpanded,
+                                        totalCount = VoskCatalog.SUPPORTED_MODELS.size,
+                                        accent = AuroraIndigo,
+                                        onClick = {
+                                            if (voskExpanded) voskSearchQuery = ""
+                                            voskExpanded = !voskExpanded
+                                        },
+                                        testTag = "offline_vosk_view_more_button",
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
                         } else {
-                            val pinned = globalVoices.filter { spec ->
-                                installedPiper.contains(spec.id) ||
-                                    sherpaDownloadStates[spec.id]?.status in setOf(
-                                        VoiceDownloadStatus.QUEUED,
-                                        VoiceDownloadStatus.DOWNLOADING,
-                                        VoiceDownloadStatus.EXTRACTING,
-                                    )
+                            val indianQuery = if (indianVoicesExpanded) indianVoicesSearchQuery.trim() else ""
+                            val filteredIndianVoices = if (indianQuery.isBlank()) {
+                                SherpaVoiceCatalog.INDIAN_VOICES
+                            } else {
+                                SherpaVoiceCatalog.INDIAN_VOICES.filter { spec ->
+                                    spec.displayName.contains(indianQuery, ignoreCase = true) ||
+                                        spec.accentTag.contains(indianQuery, ignoreCase = true) ||
+                                        spec.languageLabel.contains(indianQuery, ignoreCase = true)
+                                }
                             }
-                            if (pinned.isNotEmpty()) pinned else globalVoices.take(1)
-                        }
+                            val globalQuery = if (globalVoicesExpanded) globalVoicesSearchQuery.trim() else ""
+                            val filteredGlobalVoices = if (globalQuery.isBlank()) {
+                                SherpaVoiceCatalog.GLOBAL_VOICES
+                            } else {
+                                SherpaVoiceCatalog.GLOBAL_VOICES.filter { spec ->
+                                    spec.displayName.contains(globalQuery, ignoreCase = true) ||
+                                        spec.accentTag.contains(globalQuery, ignoreCase = true) ||
+                                        spec.languageLabel.contains(globalQuery, ignoreCase = true)
+                                }
+                            }
 
-                        items(
-                            items = visibleGlobalVoices,
-                            key = { it.id },
-                            contentType = { "sherpa_offline_voice" },
-                        ) { spec ->
-                            val isInstalled = installedPiper.contains(spec.id)
-                            val isSelected = isInstalled && voiceSettings.activeVoiceId == spec.id
-                            SherpaVoiceCard(
-                                spec = spec,
-                                isInstalled = isInstalled,
-                                isSelected = isSelected,
-                                downloadState = sherpaDownloadStates[spec.id],
-                                onInstall = { SherpaVoiceDownloadManager.enqueueDownload(context, spec.id) },
-                                onCancel = { SherpaVoiceDownloadManager.cancelDownload(context, spec.id) },
-                                onRetry = { SherpaVoiceDownloadManager.enqueueDownload(context, spec.id) },
-                                onUse = { VoiceOutputStore.selectOfflineVoice(context, spec.id) },
-                                onTest = {
-                                    previewSpeaker.speakWithVoice(
-                                        voiceId = spec.id,
-                                        text = spec.testPhrase,
-                                        speed = voiceSettings.speechRate,
-                                    )
-                                },
-                                onDelete = {
-                                    previewSpeaker.invalidateVoice(spec.id)
-                                    SherpaVoiceCatalog.deleteVoice(context, spec.id)
-                                    refreshVoiceState()
-                                },
-                            )
-                        }
-
-                        if (visibleGlobalVoices.size < globalVoices.size || globalVoicesExpanded) {
-                            item(key = "offline_voices_view_more") {
-                                ViewMoreToggleButton(
-                                    expanded = globalVoicesExpanded,
-                                    totalCount = globalVoices.size,
-                                    accent = HorizonCyan,
-                                    onClick = { globalVoicesExpanded = !globalVoicesExpanded },
-                                    testTag = "offline_voices_view_more_button",
-                                    modifier = Modifier.fillMaxWidth(),
+                            item(key = "offline_voices_header") {
+                                NeonSectionHeader(
+                                    title = stringResource(R.string.section_speech_output_offline) + " (${installedPiper.size}/${SherpaVoiceCatalog.SUPPORTED_VOICES.size})",
+                                    accent = SignalEmerald,
                                 )
+                            }
+
+                            item(key = "my_voice_section") {
+                                MyVoiceSection(
+                                    previewSpeaker = previewSpeaker,
+                                    isActiveSpeaker = isMyVoiceActive,
+                                    speechRate = voiceSettings.speechRate,
+                                    pocketInstalled = pocketInstalled,
+                                    pocketDownloadState = pocketDownloadState,
+                                    metadata = myVoiceMetadata,
+                                    onRefreshState = { refreshVoiceState() },
+                                )
+                            }
+
+                            if (SherpaVoiceCatalog.INDIAN_VOICES.isNotEmpty()) {
+                                item(key = "indian_voices_header") {
+                                    NeonSectionHeader(title = "INDIAN VOICES (${filteredIndianVoices.size})", accent = SignalAmber)
+                                }
+
+                                if (indianVoicesExpanded) {
+                                    item(key = "offline_indian_voices_search") {
+                                        OfflineSectionSearchBar(
+                                            query = indianVoicesSearchQuery,
+                                            onQueryChange = { indianVoicesSearchQuery = it },
+                                            placeholder = "Search Indian voices…",
+                                            accent = SignalAmber,
+                                            testTag = "offline_indian_voices_search_input",
+                                        )
+                                    }
+                                }
+
+                                val displayedIndianVoices = if (indianVoicesExpanded) {
+                                    filteredIndianVoices
+                                } else {
+                                    val pinned = SherpaVoiceCatalog.INDIAN_VOICES.filter { spec ->
+                                        installedPiper.contains(spec.id) ||
+                                            voiceSettings.activeVoiceId == spec.id ||
+                                            sherpaDownloadStates[spec.id]?.status in setOf(
+                                                VoiceDownloadStatus.QUEUED,
+                                                VoiceDownloadStatus.DOWNLOADING,
+                                                VoiceDownloadStatus.EXTRACTING,
+                                            )
+                                    }
+                                    (pinned + SherpaVoiceCatalog.INDIAN_VOICES).distinctBy { it.id }.take(3)
+                                }
+
+                                if (filteredIndianVoices.isEmpty()) {
+                                    item(key = "no_search_indian_voices") {
+                                        NeonGlassCard(cornerRadius = 18.dp, accent = NeonBlue, modifier = Modifier.fillMaxWidth()) {
+                                            Text(
+                                                text = "No matching Indian voices for \"$indianQuery\".",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = StarlightMuted,
+                                                modifier = Modifier.padding(16.dp),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    items(
+                                        items = displayedIndianVoices,
+                                        key = { it.id },
+                                        contentType = { "sherpa_offline_voice" },
+                                    ) { spec ->
+                                        val isInstalled = installedPiper.contains(spec.id)
+                                        val isSelected = isInstalled && voiceSettings.activeVoiceId == spec.id
+                                        SherpaVoiceCard(
+                                            spec = spec,
+                                            isInstalled = isInstalled,
+                                            isSelected = isSelected,
+                                            downloadState = sherpaDownloadStates[spec.id],
+                                            onInstall = { SherpaVoiceDownloadManager.enqueueDownload(context, spec.id) },
+                                            onCancel = { SherpaVoiceDownloadManager.cancelDownload(context, spec.id) },
+                                            onRetry = { SherpaVoiceDownloadManager.enqueueDownload(context, spec.id) },
+                                            onUse = { VoiceOutputStore.selectOfflineVoice(context, spec.id) },
+                                            onTest = {
+                                                previewSpeaker.speakWithVoice(
+                                                    voiceId = spec.id,
+                                                    text = spec.testPhrase,
+                                                    speed = voiceSettings.speechRate,
+                                                )
+                                            },
+                                            onDelete = {
+                                                previewSpeaker.invalidateVoice(spec.id)
+                                                SherpaVoiceCatalog.deleteVoice(context, spec.id)
+                                                refreshVoiceState()
+                                            },
+                                        )
+                                    }
+                                }
+
+                                if (displayedIndianVoices.size < SherpaVoiceCatalog.INDIAN_VOICES.size || indianVoicesExpanded) {
+                                    item(key = "offline_indian_voices_view_more") {
+                                        ViewMoreToggleButton(
+                                            expanded = indianVoicesExpanded,
+                                            totalCount = SherpaVoiceCatalog.INDIAN_VOICES.size,
+                                            accent = SignalAmber,
+                                            onClick = {
+                                                if (indianVoicesExpanded) indianVoicesSearchQuery = ""
+                                                indianVoicesExpanded = !indianVoicesExpanded
+                                            },
+                                            testTag = "offline_indian_voices_view_more_button",
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (SherpaVoiceCatalog.GLOBAL_VOICES.isNotEmpty()) {
+                                item(key = "global_voices_header") {
+                                    NeonSectionHeader(title = "ENGLISH VOICES (${filteredGlobalVoices.size})", accent = SignalEmerald)
+                                }
+
+                                if (globalVoicesExpanded) {
+                                    item(key = "offline_global_voices_search") {
+                                        OfflineSectionSearchBar(
+                                            query = globalVoicesSearchQuery,
+                                            onQueryChange = { globalVoicesSearchQuery = it },
+                                            placeholder = "Search English voices…",
+                                            accent = SignalEmerald,
+                                            testTag = "offline_voices_search_input",
+                                        )
+                                    }
+                                }
+
+                                val visibleGlobalVoices = if (globalVoicesExpanded) {
+                                    filteredGlobalVoices
+                                } else {
+                                    val pinned = SherpaVoiceCatalog.GLOBAL_VOICES.filter { spec ->
+                                        installedPiper.contains(spec.id) ||
+                                            voiceSettings.activeVoiceId == spec.id ||
+                                            sherpaDownloadStates[spec.id]?.status in setOf(
+                                                VoiceDownloadStatus.QUEUED,
+                                                VoiceDownloadStatus.DOWNLOADING,
+                                                VoiceDownloadStatus.EXTRACTING,
+                                            )
+                                    }
+                                    (pinned + SherpaVoiceCatalog.GLOBAL_VOICES).distinctBy { it.id }.take(3)
+                                }
+
+                                if (filteredGlobalVoices.isEmpty()) {
+                                    item(key = "no_search_global_voices") {
+                                        NeonGlassCard(cornerRadius = 18.dp, accent = NeonBlue, modifier = Modifier.fillMaxWidth()) {
+                                            Text(
+                                                text = "No matching English voices for \"$globalQuery\".",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = StarlightMuted,
+                                                modifier = Modifier.padding(16.dp),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    items(
+                                        items = visibleGlobalVoices,
+                                        key = { it.id },
+                                        contentType = { "sherpa_offline_voice" },
+                                    ) { spec ->
+                                        val isInstalled = installedPiper.contains(spec.id)
+                                        val isSelected = isInstalled && voiceSettings.activeVoiceId == spec.id
+                                        SherpaVoiceCard(
+                                            spec = spec,
+                                            isInstalled = isInstalled,
+                                            isSelected = isSelected,
+                                            downloadState = sherpaDownloadStates[spec.id],
+                                            onInstall = { SherpaVoiceDownloadManager.enqueueDownload(context, spec.id) },
+                                            onCancel = { SherpaVoiceDownloadManager.cancelDownload(context, spec.id) },
+                                            onRetry = { SherpaVoiceDownloadManager.enqueueDownload(context, spec.id) },
+                                            onUse = { VoiceOutputStore.selectOfflineVoice(context, spec.id) },
+                                            onTest = {
+                                                previewSpeaker.speakWithVoice(
+                                                    voiceId = spec.id,
+                                                    text = spec.testPhrase,
+                                                    speed = voiceSettings.speechRate,
+                                                )
+                                            },
+                                            onDelete = {
+                                                previewSpeaker.invalidateVoice(spec.id)
+                                                SherpaVoiceCatalog.deleteVoice(context, spec.id)
+                                                refreshVoiceState()
+                                            },
+                                        )
+                                    }
+                                }
+
+                                if (visibleGlobalVoices.size < SherpaVoiceCatalog.GLOBAL_VOICES.size || globalVoicesExpanded) {
+                                    item(key = "offline_voices_view_more") {
+                                        ViewMoreToggleButton(
+                                            expanded = globalVoicesExpanded,
+                                            totalCount = SherpaVoiceCatalog.GLOBAL_VOICES.size,
+                                            accent = SignalEmerald,
+                                            onClick = {
+                                                if (globalVoicesExpanded) globalVoicesSearchQuery = ""
+                                                globalVoicesExpanded = !globalVoicesExpanded
+                                            },
+                                            testTag = "offline_voices_view_more_button",
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -766,7 +1009,16 @@ fun OfflineModeScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     modifier = Modifier.padding(16.dp),
                                 ) {
-                                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = if (permissionsCompleted == permissionsTotal) SignalEmerald else HorizonCyan, modifier = Modifier.size(22.dp))
+                                    val permAccent = if (permissionsCompleted == permissionsTotal) SignalEmerald else SignalAmber
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(permAccent.copy(alpha = 0.18f)),
+                                    ) {
+                                        Icon(Icons.Rounded.AccessibilityNew, contentDescription = "Permissions", tint = permAccent, modifier = Modifier.size(20.dp))
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("Permissions & Control", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = StarlightWhite)
                                         Text("All permissions required for full control", style = MaterialTheme.typography.bodySmall, color = StarlightMuted)
@@ -794,7 +1046,16 @@ fun OfflineModeScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Icon(Icons.Rounded.Security, contentDescription = null, tint = SignalEmerald, modifier = Modifier.size(20.dp))
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(SignalEmerald.copy(alpha = 0.16f))
+                                                .border(1.dp, SignalEmerald.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+                                        ) {
+                                            Icon(Icons.Rounded.Shield, contentDescription = "Safety", tint = SignalEmerald, modifier = Modifier.size(19.dp))
+                                        }
                                         Text(
                                             text = "3-Tier Scanning & Safe JSON Actions",
                                             style = MaterialTheme.typography.titleMedium,
@@ -834,4 +1095,63 @@ fun OfflineModeScreen(
             }
         }
     }
+}
+
+@Composable
+private fun OfflineSectionSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    accent: androidx.compose.ui.graphics.Color,
+    testTag: String,
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        placeholder = {
+            Text(
+                text = placeholder,
+                style = MaterialTheme.typography.bodyMedium,
+                color = StarlightMuted,
+                maxLines = 1,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = "Search",
+                tint = accent,
+                modifier = Modifier.size(20.dp),
+            )
+        },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.testTag("${testTag}_clear"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Clear search",
+                        tint = StarlightMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        },
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = accent,
+            unfocusedBorderColor = accent.copy(alpha = 0.35f),
+            focusedContainerColor = DeepSpace.copy(alpha = 0.80f),
+            unfocusedContainerColor = DeepSpace.copy(alpha = 0.62f),
+            focusedTextColor = StarlightWhite,
+            unfocusedTextColor = StarlightWhite,
+            cursorColor = accent,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+    )
 }

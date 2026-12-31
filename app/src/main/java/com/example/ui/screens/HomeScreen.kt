@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -67,6 +68,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -91,6 +93,7 @@ import com.example.core.protocol.ExternalAiBridge
 import com.example.core.protocol.InteractionMode
 import com.example.core.tasks.MessageDraftEntity
 import com.example.data.ActionCatalog
+import com.example.speech.VoiceOutputStore
 import com.example.ui.EngineMode
 import com.example.ui.SessionUiState
 import com.example.ui.components.LevelBar
@@ -105,6 +108,8 @@ import com.example.ui.components.NeonSegmentedToggle
 import com.example.ui.components.StatusChip
 import com.example.ui.components.neonGlassSurface
 import com.example.ui.components.neonTextFieldColors
+import com.example.ui.theme.AppThemeId
+import com.example.ui.theme.AppThemeStore
 import com.example.ui.theme.AuroraIndigo
 import com.example.ui.theme.DeepSpace
 import com.example.ui.theme.HorizonCyan
@@ -130,8 +135,7 @@ fun HomeScreen(
     onSelectVoice: (VoiceChoice) -> Unit,
     onRequestMicPermission: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
-    onOpenOpenRouterKey: () -> Unit,
-    onOpenGeminiKey: () -> Unit,
+    onOpenApiSetup: () -> Unit = {},
     onClearProblem: () -> Unit = {},
     onOpenOverlaySettings: () -> Unit = {},
     onSelectInteractionMode: (InteractionMode) -> Unit = {},
@@ -143,13 +147,25 @@ fun HomeScreen(
     onExternalAiHelpful: () -> Unit = {},
     onTryNextExternalAi: () -> Unit = {},
     onSelectExternalAi: (String) -> Unit = {},
-    onOpenCustomProvider: () -> Unit = {},
     onOpenOfflineSpeech: () -> Unit = {},
+    onOpenVoiceOutput: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val isKeyboardOpen = WindowInsets.ime.getBottom(density) > 0
     val offlineSettings by com.example.core.offline.OfflineModeStore.state.collectAsState()
+    val voiceOutputSettings by VoiceOutputStore.state.collectAsState()
     val installedVoskIds = remember(context, offlineSettings, state.engineMode) {
         com.example.core.offline.VoskCatalog.installedModelIds(context)
+    }
+    val voiceOutputLabel = remember(state.engineMode, voiceOutputSettings) {
+        if (state.engineMode == EngineMode.OFFLINE) {
+            voiceOutputSettings.activeVoiceLabel
+        } else if (voiceOutputSettings.cloudTtsProvider != "None") {
+            voiceOutputSettings.cloudTtsProvider
+        } else {
+            voiceOutputSettings.geminiLiveVoice
+        }
     }
     var typedCommand by remember { mutableStateOf("") }
     val pulseTransition = rememberInfiniteTransition(label = "cta_pulse")
@@ -161,7 +177,8 @@ fun HomeScreen(
     )
 
     NeonGlassBackground {
-        // Atmospheric orbital horizon hero backdrop blended smoothly into deep navy glass
+        // Atmospheric orbital horizon hero backdrop blended smoothly into the active theme canvas
+        val isBlueTheme = AppThemeStore.currentThemeId == AppThemeId.BLUE
         Image(
             painter = painterResource(id = R.drawable.img_horizon),
             contentDescription = null,
@@ -169,7 +186,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(280.dp)
-                .alpha(0.45f)
+                .alpha(if (isBlueTheme) 0.45f else 0.24f)
                 .align(Alignment.TopCenter),
         )
         Box(
@@ -179,8 +196,8 @@ fun HomeScreen(
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        0.0f to DeepSpace.copy(alpha = 0.28f),
-                        0.55f to DeepSpace.copy(alpha = 0.68f),
+                        0.0f to (if (isBlueTheme) DeepSpace.copy(alpha = 0.28f) else NeonBlue.copy(alpha = 0.26f)),
+                        0.55f to DeepSpace.copy(alpha = if (isBlueTheme) 0.68f else 0.78f),
                         1.0f to Color.Transparent,
                     ),
                 ),
@@ -241,11 +258,21 @@ fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.align(Alignment.Center),
                 ) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = StarlightWhite,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        com.example.ui.components.ThemedAppLogo(
+                            cornerRadius = 10.dp,
+                            contentDescription = "Stardive logo",
+                            modifier = Modifier.size(34.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = StarlightWhite,
+                        )
+                    }
                     Spacer(Modifier.height(4.dp))
                     val subtitle = when {
                         state.isRunning || state.isStarting -> {
@@ -330,8 +357,8 @@ fun HomeScreen(
                             LiveAuthMode.BACKEND_RELAY -> state.liveBackendUrl.isNotBlank()
                         }
                         val chipClick = when {
-                            effective == LiveAuthMode.USER_API_KEY && !state.geminiKeySaved -> onOpenGeminiKey
-                            effective == LiveAuthMode.FIREBASE_NO_KEY && !state.firebaseLiveAvailable -> onOpenGeminiKey
+                            effective == LiveAuthMode.USER_API_KEY && !state.geminiKeySaved -> onOpenApiSetup
+                            effective == LiveAuthMode.FIREBASE_NO_KEY && !state.firebaseLiveAvailable -> onOpenApiSetup
                             else -> onOpenSettings
                         }
                         StatusChip(
@@ -350,7 +377,7 @@ fun HomeScreen(
                         StatusChip(
                             label = label,
                             ready = state.customProviderConfig.isConfigured,
-                            onClick = onOpenCustomProvider,
+                            onClick = if (state.customProviderConfig.isConfigured) onOpenSettings else onOpenApiSetup,
                             modifier = Modifier.testTag("status_key_chip"),
                         )
                     }
@@ -358,7 +385,7 @@ fun HomeScreen(
                         StatusChip(
                             label = if (state.openRouterSaved) "API Key" else "Add Key",
                             ready = state.openRouterSaved,
-                            onClick = onOpenOpenRouterKey,
+                            onClick = if (state.openRouterSaved) onOpenSettings else onOpenApiSetup,
                             modifier = Modifier.testTag("status_key_chip"),
                         )
                     }
@@ -542,7 +569,7 @@ fun HomeScreen(
                             speakReplies = state.customProviderConfig.speakReplies,
                             configured = state.customProviderConfig.isConfigured,
                             enabled = state.canConfigure,
-                            onConfigure = onOpenCustomProvider,
+                            onConfigure = onOpenApiSetup,
                         )
                     }
                 } else {
@@ -561,31 +588,14 @@ fun HomeScreen(
                             openRouterSaved = state.openRouterSaved,
                             offlineVoskModelId = offlineSettings.activeVoskModelId,
                             installedVoskModelIds = installedVoskIds,
+                            voiceOutputLabel = voiceOutputLabel,
                             onSelectOfflineVosk = { modelId ->
                                 com.example.core.offline.OfflineModeStore.selectVoskModel(context, modelId)
                             },
                             onOpenOfflineSpeech = onOpenOfflineSpeech,
+                            onOpenVoiceOutput = onOpenVoiceOutput,
                             onSelectVoice = onSelectVoice,
                         )
-                    }
-                    if (state.engineMode == EngineMode.OFFLINE) {
-                        item(key = "offline_quick_commands") {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                            ) {
-                                listOf("Turn on torch", "Read screen", "Set alarm 7 AM", "Go home").forEach { cmd ->
-                                    StatusChip(
-                                        label = cmd,
-                                        ready = true,
-                                        onClick = { onSendTextCommand(cmd) },
-                                        modifier = Modifier.testTag("offline_quick_${cmd.lowercase().replace(' ', '_')}"),
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -618,7 +628,7 @@ fun HomeScreen(
                                 }
                                 Spacer(Modifier.width(12.dp))
                                 Text(
-                                    text = "Spoken instructions appear here. Try “Open Calculator and multiply five by five” or “Scroll down”.",
+                                    text = "Spoken and typed instructions appear here.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = StarlightMuted,
                                 )
@@ -814,7 +824,7 @@ fun HomeScreen(
 
             // Prompt for Display Over Other Apps when Hint mode needs overlay permission
             AnimatedVisibility(
-                visible = state.interactionMode == InteractionMode.HINT && !state.overlayPermissionGranted,
+                visible = !isKeyboardOpen && state.interactionMode == InteractionMode.HINT && !state.overlayPermissionGranted,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically(),
             ) {
@@ -857,93 +867,97 @@ fun HomeScreen(
                 }
             }
 
-            // Swipeable Act / Hint segmented toggle with animated sliding glow pill
-            NeonSegmentedToggle(
-                selectedIndex = if (state.interactionMode == InteractionMode.ACT) 0 else 1,
-                firstLabel = InteractionMode.ACT.label,
-                secondLabel = InteractionMode.HINT.label,
-                firstAccent = HorizonCyan,
-                secondAccent = SignalAmber,
-                onSelect = { idx ->
-                    onSelectInteractionMode(if (idx == 0) InteractionMode.ACT else InteractionMode.HINT)
-                },
-                firstIcon = { color ->
-                    Icon(
-                        imageVector = Icons.Rounded.NearMe,
-                        contentDescription = "Act mode with pointer",
-                        tint = color,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-                secondIcon = { color ->
-                    Icon(
-                        imageVector = Icons.Rounded.RadioButtonChecked,
-                        contentDescription = "Hint mode with rings",
-                        tint = color,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-                firstTestTag = "mode_act_button",
-                secondTestTag = "mode_hint_button",
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .padding(horizontal = 20.dp, vertical = 6.dp)
-                    .testTag("interaction_mode_selector"),
-            )
-
-            // Primary luminous neon Talk / Stop CTA with ambient pulse ring
-            val buttonLabel = when {
-                state.isStarting -> stringResource(R.string.action_cancel)
-                state.isStopping -> stringResource(R.string.action_stopping)
-                state.isRunning -> stringResource(R.string.action_stop)
-                else -> stringResource(R.string.action_talk)
-            }
-            val activeSession = state.isRunning || state.isStarting
-            val ctaStart = if (activeSession) SignalCrimson else HorizonCyan
-            val ctaEnd = if (activeSession) AuroraIndigo else NeonBlue
-            val ctaContent = if (activeSession) SignalCrimson else HorizonCyan
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 680.dp)
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                    .drawBehind {
-                        if (activeSession || !state.isStopping) {
-                            val cr = size.height / 2f
-                            drawRoundRect(
-                                color = ctaStart.copy(alpha = if (activeSession) pulseAlpha else pulseAlpha * 0.55f),
-                                cornerRadius = CornerRadius(cr, cr),
-                                style = Stroke(width = if (activeSession) 10.dp.toPx() else 6.dp.toPx()),
-                            )
-                        }
+            if (!isKeyboardOpen) {
+                // Swipeable Act / Hint segmented toggle with animated sliding glow pill
+                NeonSegmentedToggle(
+                    selectedIndex = if (state.interactionMode == InteractionMode.ACT) 0 else 1,
+                    firstLabel = InteractionMode.ACT.label,
+                    secondLabel = InteractionMode.HINT.label,
+                    firstAccent = HorizonCyan,
+                    secondAccent = SignalAmber,
+                    onSelect = { idx ->
+                        onSelectInteractionMode(if (idx == 0) InteractionMode.ACT else InteractionMode.HINT)
                     },
-            ) {
-                NeonPrimaryButton(
-                    onClick = onTalkClick,
-                    enabled = !state.isStopping,
-                    startColor = ctaStart,
-                    endColor = ctaEnd,
-                    contentColor = ctaContent,
-                    shape = CircleShape,
-                    glowEnabled = true,
-                    contentPadding = PaddingValues(vertical = 16.dp),
+                    firstIcon = { color ->
+                        Icon(
+                            imageVector = Icons.Rounded.NearMe,
+                            contentDescription = "Act mode with pointer",
+                            tint = color,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    secondIcon = { color ->
+                        Icon(
+                            imageVector = Icons.Rounded.RadioButtonChecked,
+                            contentDescription = "Hint mode with rings",
+                            tint = color,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    firstTestTag = "mode_act_button",
+                    secondTestTag = "mode_hint_button",
+                    modifier = Modifier
+                        .widthIn(max = 680.dp)
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .testTag("interaction_mode_selector"),
+                )
+
+                // Primary luminous neon Talk / Stop CTA with ambient pulse ring
+                val buttonLabel = when {
+                    state.isStarting -> stringResource(R.string.action_cancel)
+                    state.isStopping -> stringResource(R.string.action_stopping)
+                    state.isRunning -> stringResource(R.string.action_stop)
+                    else -> stringResource(R.string.action_talk)
+                }
+                val activeSession = state.isRunning || state.isStarting
+                val ctaStart = if (activeSession) SignalCrimson else HorizonCyan
+                val ctaEnd = if (activeSession) AuroraIndigo else NeonBlue
+                val ctaContent = if (activeSession) SignalCrimson else HorizonCyan
+
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("talk_button"),
+                        .widthIn(max = 680.dp)
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .drawBehind {
+                            if (activeSession || !state.isStopping) {
+                                val cr = size.height / 2f
+                                drawRoundRect(
+                                    color = ctaStart.copy(alpha = if (activeSession) pulseAlpha else pulseAlpha * 0.55f),
+                                    cornerRadius = CornerRadius(cr, cr),
+                                    style = Stroke(width = if (activeSession) 10.dp.toPx() else 6.dp.toPx()),
+                                )
+                            }
+                        },
                 ) {
-                    Icon(
-                        imageVector = if (activeSession) Icons.Rounded.Stop else Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = buttonLabel,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    NeonPrimaryButton(
+                        onClick = onTalkClick,
+                        enabled = !state.isStopping,
+                        startColor = ctaStart,
+                        endColor = ctaEnd,
+                        contentColor = ctaContent,
+                        shape = CircleShape,
+                        glowEnabled = true,
+                        contentPadding = PaddingValues(vertical = 16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("talk_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (activeSession) Icons.Rounded.Stop else Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = buttonLabel,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
+            } else {
+                Spacer(Modifier.height(6.dp))
             }
         }
     }
@@ -1277,7 +1291,7 @@ private fun CustomProviderSummaryCard(
                     )
                 }
                 Text(
-                    text = if (configured) "Edit" else "Setup",
+                    text = if (configured) "API Setup" else "Setup",
                     style = MaterialTheme.typography.labelLarge,
                     color = if (configured) HorizonCyan else SignalAmber,
                 )

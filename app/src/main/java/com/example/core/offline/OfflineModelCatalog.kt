@@ -35,6 +35,8 @@ data class DeviceHardwareSpecs(
 enum class OfflineModelFamily {
     QWEN25,
     LLAMA32,
+    GEMMA2,
+    SARVAM,
 }
 
 data class HfFileMetadata(
@@ -193,15 +195,19 @@ object HuggingFaceCatalogClient {
                     .url(url)
                     .header("User-Agent", "Stardive-Android-Offline")
                     .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        throw IllegalStateException("Hugging Face API returned HTTP ${resp.code} for $repoId")
-                    }
-                    val body = resp.body?.string().orEmpty()
-                    if (body.isNotBlank()) {
-                        merged.putAll(parseTreeJson(repoId, body, files))
+                runCatching {
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body?.string().orEmpty()
+                            if (body.isNotBlank()) {
+                                merged.putAll(parseTreeJson(repoId, body, files))
+                            }
+                        }
                     }
                 }
+            }
+            if (merged.isEmpty()) {
+                throw IllegalStateException("Couldn't reach Hugging Face API right now.")
             }
             merged
         }
@@ -260,6 +266,9 @@ object OfflineModelCatalog {
     const val MODEL_ID_QWEN_05B = "qwen2_5_0_5b"
     const val MODEL_ID_LLAMA_1B = "llama_3_2_1b"
     const val MODEL_ID_QWEN_15B = "qwen2_5_1_5b"
+    const val MODEL_ID_SARVAM_1 = "sarvam_1_2b_hindi"
+    const val MODEL_ID_GEMMA2_2B = "gemma_2_2b"
+    const val MODEL_ID_QWEN_3B = "qwen2_5_3b"
     const val MODEL_ID_LLAMA_3B = "llama_3_2_3b"
 
     const val VISION_MODEL_ID_SMOLVLM_500M = "smolvlm_500m_q8"
@@ -272,8 +281,11 @@ object OfflineModelCatalog {
     val APPROVED_REPOS: Set<String> = setOf(
         "bartowski/Qwen2.5-0.5B-Instruct-GGUF",
         "bartowski/Qwen2.5-1.5B-Instruct-GGUF",
+        "bartowski/Qwen2.5-3B-Instruct-GGUF",
         "bartowski/Llama-3.2-1B-Instruct-GGUF",
         "bartowski/Llama-3.2-3B-Instruct-GGUF",
+        "bartowski/gemma-2-2b-it-GGUF",
+        "bartowski/sarvam-1-GGUF",
         "ggml-org/SmolVLM-500M-Instruct-GGUF",
     )
 
@@ -291,7 +303,7 @@ object OfflineModelCatalog {
             license = "Apache 2.0",
             minRamGb = 2.0,
             ramTierLabel = "2+ GB RAM",
-            expectedAbility = "Short English replies; weak Hindi",
+            expectedAbility = "Ultra-fast English replies; basic multilingual",
             family = OfflineModelFamily.QWEN25,
             recommendedContextSize = 1024,
         ),
@@ -325,9 +337,60 @@ object OfflineModelCatalog {
             license = "Apache 2.0",
             minRamGb = 4.5,
             ramTierLabel = "4.5+ GB RAM",
-            expectedAbility = "Stronger JSON actions, English & basic Hindi",
+            expectedAbility = "Strong JSON actions, English & basic Hindi",
             family = OfflineModelFamily.QWEN25,
             recommendedContextSize = 1536,
+        ),
+        OfflineModelSpec(
+            id = MODEL_ID_SARVAM_1,
+            repoId = "bartowski/sarvam-1-GGUF",
+            displayName = "Sarvam-1 2.5B (Hindi & Indic)",
+            shortName = "Sarvam-1 Hindi",
+            fileName = "sarvam-1-Q4_K_M.gguf",
+            downloadUrl = "$HF_BARTOWSKI_BASE/sarvam-1-GGUF/resolve/main/sarvam-1-Q4_K_M.gguf",
+            exactSizeBytes = 1_620_000_000L,
+            approxSizeLabel = "~1.55 GB",
+            sha256Checksum = "",
+            license = "Sarvam AI",
+            minRamGb = 5.0,
+            ramTierLabel = "5+ GB RAM · Hindi",
+            expectedAbility = "Dedicated Hindi & 10 Indic languages + English",
+            family = OfflineModelFamily.SARVAM,
+            recommendedContextSize = 2048,
+        ),
+        OfflineModelSpec(
+            id = MODEL_ID_GEMMA2_2B,
+            repoId = "bartowski/gemma-2-2b-it-GGUF",
+            displayName = "Gemma 2 2B Instruct",
+            shortName = "Gemma 2 2B",
+            fileName = "gemma-2-2b-it-Q4_K_M.gguf",
+            downloadUrl = "$HF_BARTOWSKI_BASE/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf",
+            exactSizeBytes = 1_710_000_000L,
+            approxSizeLabel = "~1.71 GB",
+            sha256Checksum = "",
+            license = "Gemma Terms",
+            minRamGb = 5.5,
+            ramTierLabel = "5.5+ GB RAM",
+            expectedAbility = "Multilingual chat, writing, and Hindi support",
+            family = OfflineModelFamily.GEMMA2,
+            recommendedContextSize = 2048,
+        ),
+        OfflineModelSpec(
+            id = MODEL_ID_QWEN_3B,
+            repoId = "bartowski/Qwen2.5-3B-Instruct-GGUF",
+            displayName = "Qwen2.5 3B Instruct",
+            shortName = "Qwen2.5 3B",
+            fileName = "Qwen2.5-3B-Instruct-Q4_K_M.gguf",
+            downloadUrl = "$HF_BARTOWSKI_BASE/Qwen2.5-3B-Instruct-GGUF/resolve/main/Qwen2.5-3B-Instruct-Q4_K_M.gguf",
+            exactSizeBytes = 1_929_903_264L,
+            approxSizeLabel = "~1.93 GB",
+            sha256Checksum = "",
+            license = "Qwen Research",
+            minRamGb = 6.0,
+            ramTierLabel = "6+ GB RAM",
+            expectedAbility = "Strongest reasoning, writing & multilingual Hindi",
+            family = OfflineModelFamily.QWEN25,
+            recommendedContextSize = 2048,
         ),
         OfflineModelSpec(
             id = MODEL_ID_LLAMA_3B,
@@ -404,9 +467,9 @@ object OfflineModelCatalog {
         specs.isArm64 && specs.totalRamGb >= VISION_MIN_RAM_GB
 
     /**
-     * Filters to models that fit the device's RAM, free storage (+ headroom), and arm64-v8a ABI.
-     * Hides incompatible models, caps the list at [MAX_VISIBLE_BRAIN_MODELS] (3), and re-ranks
-     * downloaded models fastest-first using persisted local benchmark tok/s scores.
+     * Returns all supported models sorted with downloaded first, then benchmarked,
+     * then hardware-recommended, then by RAM tier — never capped to 3 so every model
+     * (including Hindi/Indic models) is always visible.
      */
     fun compatibleBrainModels(
         specs: DeviceHardwareSpecs,
@@ -414,26 +477,15 @@ object OfflineModelCatalog {
         benchmarksTokPerSec: Map<String, Float> = emptyMap(),
         metadataOverrides: Map<String, HfFileMetadata> = emptyMap(),
     ): List<OfflineModelSpec> {
-        if (!specs.isArm64) return emptyList()
-
         val resolved = SUPPORTED_MODELS.map { it.withLiveMetadata(metadataOverrides[it.metadataKey]) }
-        val fitting = resolved.filter { model ->
-            val installed = model.id in installedIds
-            val fitsRam = specs.totalRamGb >= model.minRamGb
-            val fitsStorage = installed || hasEnoughSpaceFor(specs.freeStorageBytes, model.exactSizeBytes)
-            fitsRam && fitsStorage
-        }
-        if (fitting.isEmpty()) return emptyList()
-
         val hwRecommended = recommendModelId(specs.totalRamGb)
-        // Prefer keeping the hardware-recommended model and downloaded models inside the top 3.
-        val sorted = fitting.sortedWith(
+        return resolved.sortedWith(
             compareByDescending<OfflineModelSpec> { it.id in installedIds }
                 .thenByDescending { benchmarksTokPerSec[it.id] ?: -1f }
                 .thenByDescending { it.id == hwRecommended }
-                .thenByDescending { it.minRamGb },
+                .thenByDescending { it.family == OfflineModelFamily.SARVAM }
+                .thenBy { it.minRamGb },
         )
-        return sorted.take(MAX_VISIBLE_BRAIN_MODELS)
     }
 
     /** Picks the single "Recommended" badge ID among the visible compatible models. */

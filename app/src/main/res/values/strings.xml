@@ -16,6 +16,12 @@
     <string name="tasks_screen_title">Scheduled Tasks</string>
     <string name="action_delete_task">Delete task</string>
     <string name="section_api_keys">API Keys</string>
+    <string name="section_api_key_setup">API Key Setup</string>
+    <string name="api_key_setup_screen_title">API Key Setup</string>
+    <string name="api_key_setup_subtitle">All engine &amp; voice API keys in one place</string>
+    <string name="api_key_setup_footer">Manage all API keys here. Active Engine, Model Specification, and Voice Output only use your configured keys.</string>
+    <string name="section_voice_input_output">Voice Input &amp; Output</string>
+    <string name="voice_input_output_footer">Choose your speech recognition input and spoken voice output.</string>
     <string name="section_live_engine">Gemini 4 Live Engine</string>
     <string name="section_models">Models</string>
     <string name="section_system">Permissions &amp; Control</string>
@@ -58,6 +64,8 @@
     <string name="label_learning_memory">Learning &amp; Memory</string>
     <string name="learning_screen_title">Learning &amp; Memory</string>
     <string name="section_model_specification">Model Specification</string>
+    <string name="model_spec_screen_title">Model Specification</string>
+    <string name="model_spec_screen_subtitle">Assign models for each task capability</string>
     <string name="model_specification_footer">Selected engine runs active and general tasks; choose a verified static model per capability, or mark Not needed.</string>
     <string name="section_external_assistants">External AI Fallback</string>
     <string name="external_assistants_footer">Select your fallback AI app (or web AI) to open when an API request fails or isn’t configured.</string>
@@ -99,6 +107,19 @@
     <string name="section_voice_packages">VOICE PACKAGES</string>
     <string name="section_offline_readiness">OFFLINE READINESS</string>
     <string name="label_local_action_log">Local action log</string>
-    <string name="offline_wifi_only_label">Wi-Fi only downloads</string>
-    <string name="offline_privacy_notice">Zero cloud calls in Offline mode. Internet is used only to download models.</string>
+    <string name="section_input_voice_api">Input Voice (Speech-to-Text)</string>
+    <string name="section_output_voice_api">Output Voice (Text-to-Speech)</string>
+    <string name="input_voice_openrouter_note">OpenRouter speech-to-text shares the OpenRouter key configured under Engine API Keys.</string>
+    <string name="section_app_theme">APP THEME</string>
+    <string name="app_theme_footer">Changes the accent and glass colors across both Online and Offline modes.</string>
+    <string name="label_hybrid_protected_fallback">Use offline model on protected screens</string>
+    <string name="hybrid_protected_fallback_hint">When a screen is protected (password, OTP, banking), Stardive runs the task with your downloaded offline model instead of sending it to the cloud.</string>
+    <string name="hybrid_protected_fallback_needs_model">Download an offline model to enable automatic local handling on protected screens.</string>
+    <string name="section_speech_input_offline">VOICE INPUT · OFFLINE (VOSK)</string>
+    <string name="section_speech_output_offline">VOICE OUTPUT · OFFLINE (PIPER &amp; MY VOICE)</string>
+    <string name="label_voice_modify_app">Voice-only app changes</string>
+    <string name="voice_modify_app_hint_on">AI can change theme, mode, speed &amp; open pages via spoken voice only.</string>
+    <string name="voice_modify_app_hint_off">Blocked · Spoken voice commands cannot change app settings.</string>
+    <string name="voice_modify_typed_blocked">App changes are allowed by spoken voice command only.</string>
+    <string name="app_theme_logo_preview_label">Logo &amp; app theme preview</string>
 </resources>
