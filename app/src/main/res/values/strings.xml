@@ -140,4 +140,5 @@
     <string name="action_add_rule">Add Rule</string>
     <string name="action_add_memory">Save Fact</string>
     <string name="label_local_only_sync_note">Local-only storage (cloud sync requires Firebase).</string>
+    <string name="label_system_automation_access">System &amp; Automation Access</string>
 </resources>

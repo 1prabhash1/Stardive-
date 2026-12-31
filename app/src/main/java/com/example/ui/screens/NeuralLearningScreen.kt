@@ -93,7 +93,7 @@ fun NeuralLearningScreen(
         ) {
             NeonGlassTopBar(
                 title = stringResource(R.string.neural_screen_title),
-                subtitle = "20→24→12→3 MLP · Adam + Experience Replay",
+                subtitle = "28→32→16→4 MLP · v2 · Prioritized Replay",
                 onBack = onBack,
                 backTestTag = "neural_back_button",
                 actions = {
@@ -180,6 +180,30 @@ fun NeuralLearningScreen(
                             }
 
                             Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                MetricTile(
+                                    label = "Error Rate",
+                                    value = if (snapshot.stepsTrained > 0) "${(snapshot.errorRate * 100f).roundToInt()}%" else "—",
+                                    accent = if (snapshot.errorRate <= 0.25f) SignalEmerald else SignalAmber,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MetricTile(
+                                    label = "Replay Mem",
+                                    value = "${snapshot.replayCount}/512",
+                                    accent = NeonBlue,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MetricTile(
+                                    label = "Rounds",
+                                    value = snapshot.consolidationRounds.toString(),
+                                    accent = HorizonCyan,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+
+                            Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
@@ -190,7 +214,7 @@ fun NeuralLearningScreen(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = "Learns after each action using backpropagation. Advisories are read-only and never bypass confirmations or safety checks.",
+                                    text = "More training = less error. Continuously learns and replays hard errors across online, custom, and offline modes.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = StarlightMuted,
                                 )

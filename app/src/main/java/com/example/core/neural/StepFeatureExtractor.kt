@@ -5,15 +5,46 @@ import com.example.core.protocol.InputTargetResolver
 import com.example.core.protocol.Observation
 import com.example.core.protocol.ScreenProgressGuard
 import com.example.core.protocol.ScrollNavigationGuard
+import java.util.Calendar
 import kotlin.math.abs
 
 /**
- * Extracts a fixed-width normalized [FloatArray] feature vector ([INPUT_DIM] = 20)
+ * Extracts a fixed-width normalized [FloatArray] feature vector ([INPUT_DIM] = 28)
  * from the active screen [Observation], tool/action type, target label, and command context.
  */
 object StepFeatureExtractor {
 
-    const val INPUT_DIM = 20
+    const val INPUT_DIM = 28
+
+    private val ERROR_KEYWORDS = arrayOf(
+        "error",
+        "failed",
+        "retry",
+        "try again",
+        "offline",
+        "unavailable",
+        "blocked",
+        "denied",
+        "something went wrong",
+        "cannot",
+        "can't",
+        "not found",
+    )
+
+    private val RISKY_TARGET_KEYWORDS = arrayOf(
+        "send",
+        "submit",
+        "pay",
+        "buy",
+        "delete",
+        "confirm",
+        "post",
+        "save",
+        "login",
+        "sign in",
+        "next",
+        "continue",
+    )
 
     fun normalizeActionCategory(toolOrActionName: String): String {
         val raw = toolOrActionName.trim().lowercase()
@@ -42,6 +73,7 @@ object StepFeatureExtractor {
         val features = FloatArray(INPUT_DIM)
         val cat = normalizeActionCategory(toolName)
 
+        // [0..7] Action category one-hot / grouped encoding
         features[0] = if (cat == "tap") 1f else 0f
         features[1] = if (cat == "type_text") 1f else 0f
         features[2] = if (cat == "scroll") 1f else 0f
@@ -51,7 +83,9 @@ object StepFeatureExtractor {
         features[6] = if (cat == "navigation" || cat == "external_ai") 1f else 0f
         features[7] = if (cat == "draw" || cat == "other") 1f else 0f
 
-        features[8] = ((observation?.elements?.size ?: 0) / 60f).coerceIn(0f, 1f)
+        // [8..16] Core screen state & target matching features
+        val elements = observation?.elements.orEmpty()
+        features[8] = (elements.size / 60f).coerceIn(0f, 1f)
         features[9] = if (observation != null && InputTargetResolver.hasVisibleFormTextbox(observation)) 1f else 0f
         features[10] = if (observation?.keyboardVisible == true) 1f else 0f
         features[11] = if (observation != null && ScrollNavigationGuard.isAtTopOfPage(observation)) 1f else 0f
@@ -61,11 +95,43 @@ object StepFeatureExtractor {
         features[15] = computeTargetMatchScore(observation, targetKey)
         features[16] = (repeatedFailures.coerceAtLeast(0) / 4f).coerceIn(0f, 1f)
 
+        // [17..19] Hashed interaction embeddings
         val pkg = observation?.appPackage.orEmpty().trim().lowercase()
         val normTarget = targetKey.trim().lowercase().take(32)
         features[17] = hashToUnit("$pkg|$cat")
         features[18] = hashToUnit("$cat|$normTarget")
         features[19] = hashToUnit("$pkg|$cat|$normTarget")
+
+        // [20..27] Error-prevention & context signals (v2)
+        features[20] = if (
+            pkg.contains("launcher") || pkg.contains("trebuchet") || pkg.contains("quickstep")
+        ) 1f else 0f
+        features[21] = if (pkg.contains("settings")) 1f else 0f
+
+        var hasScrollable = false
+        var hasEditable = false
+        var clickableCount = 0
+        var hasErrorKeyword = false
+        for (el in elements) {
+            if (el.isScrollable) hasScrollable = true
+            if (el.isEditable) hasEditable = true
+            if (el.isClickable) clickableCount++
+            if (!hasErrorKeyword && el.label.isNotBlank()) {
+                val lower = el.label.lowercase()
+                if (ERROR_KEYWORDS.any { lower.contains(it) }) {
+                    hasErrorKeyword = true
+                }
+            }
+        }
+        features[22] = if (hasScrollable) 1f else 0f
+        features[23] = if (elements.isEmpty()) 0f else (clickableCount.toFloat() / elements.size).coerceIn(0f, 1f)
+        features[24] = if (hasEditable) 1f else 0f
+        features[25] = if (hasErrorKeyword) 1f else 0f
+
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        features[26] = (hour / 23f).coerceIn(0f, 1f)
+
+        features[27] = if (normTarget.isNotEmpty() && RISKY_TARGET_KEYWORDS.any { normTarget.contains(it) }) 1f else 0f
 
         return features
     }

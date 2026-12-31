@@ -54,6 +54,7 @@ object CreateTaskToolHandler {
                 .put("error", "Unclear trigger. Specify delay, exact time, battery %, charger state, incoming/ended call, new app notification, or next alarm.")
 
         val repeatMode = when {
+            trigger is TriggerNode.Cron -> RepeatMode.CRON
             trigger is TriggerNode.NotificationMessage && trigger.continuous -> RepeatMode.EVERY_MATCH
             else -> RepeatMode.fromWire(args.optString("repeat"))
         }
@@ -461,6 +462,12 @@ object CreateTaskToolHandler {
         args.optJSONObject("trigger")?.let { nested ->
             TriggerCodec.fromJson(nested, nowMs)?.let { return it }
         }
+        val cronRaw = args.optString("cron_expression")
+            .ifBlank { args.optString("cron") }
+            .trim()
+        if (cronRaw.isNotEmpty() && CronExpression.isValid(cronRaw)) {
+            return TriggerNode.Cron(expression = cronRaw, label = args.optString("cron_label").trim())
+        }
         val triggerType = args.optString("trigger_type").trim().lowercase()
         if (triggerType.isEmpty()) return null
 
@@ -519,6 +526,14 @@ object CreateTaskToolHandler {
                     .put("target_package", pkg)
                     .put("allow_groups", args.optBoolean("allow_groups", false))
                     .put("continuous", args.optBoolean("continuous", true))
+            }
+            "cron", "cron_job", "schedule_cron" -> {
+                val expr = args.optString("cron_expression")
+                    .ifBlank { args.optString("cron") }
+                    .ifBlank { args.optString("expression") }
+                    .trim()
+                if (!CronExpression.isValid(expr)) return null
+                synth.put("expression", expr).put("label", args.optString("cron_label").trim())
             }
             else -> return null
         }

@@ -41,6 +41,7 @@ enum class RepeatMode(val wire: String, val label: String) {
     NONE("none", "Once"),
     DAILY("daily", "Daily"),
     INTERVAL_MINUTES("interval_minutes", "Repeating"),
+    CRON("cron", "Cron"),
     EVERY_MATCH("every_match", "Every match");
 
     companion object {
@@ -112,6 +113,10 @@ sealed class TriggerNode {
         val allowGroups: Boolean = false,
         val continuous: Boolean = true,
     ) : TriggerNode()
+    data class Cron(
+        val expression: String,
+        val label: String = "",
+    ) : TriggerNode()
     data class AllOf(val conditions: List<TriggerNode>) : TriggerNode()
 }
 
@@ -166,6 +171,10 @@ object TriggerCodec {
             .put("target_package", node.targetPackage)
             .put("allow_groups", node.allowGroups)
             .put("continuous", node.continuous)
+        is TriggerNode.Cron -> JSONObject()
+            .put("kind", "cron")
+            .put("expression", node.expression)
+            .put("label", node.label)
         is TriggerNode.AllOf -> JSONObject()
             .put("kind", "all_of")
             .put("conditions", JSONArray().apply { node.conditions.forEach { put(toJson(it)) } })
@@ -223,6 +232,14 @@ object TriggerCodec {
                     allowGroups = json.optBoolean("allow_groups", false),
                     continuous = json.optBoolean("continuous", true),
                 )
+            }
+            "cron", "cron_job", "schedule_cron" -> {
+                val expr = json.optString("expression")
+                    .ifBlank { json.optString("cron_expression") }
+                    .ifBlank { json.optString("cron") }
+                    .trim()
+                if (!CronExpression.isValid(expr)) return null
+                TriggerNode.Cron(expression = expr, label = json.optString("label").trim())
             }
             "all_of", "and", "combination", "compound" -> {
                 val arr = json.optJSONArray("conditions") ?: return null
@@ -393,6 +410,10 @@ object TriggerEvaluator {
                 ?.plus(node.offsetMinutes * 60_000L)
             targetMs != null && (signal == TriggerEventSignal.NEXT_ALARM_FIRED || snapshot.nowMs >= targetMs)
         }
+        is TriggerNode.Cron -> {
+            val next = CronExpression.nextAfter(node.expression, snapshot.nowMs - 60_000L)
+            signal == TriggerEventSignal.ALARM_FIRED || (next != null && next <= snapshot.nowMs)
+        }
         is TriggerNode.NotificationMessage -> signal == TriggerEventSignal.NOTIFICATION_POSTED
         is TriggerNode.AllOf ->
             node.conditions.isNotEmpty() && node.conditions.all { matches(it, snapshot, signal) }
@@ -404,6 +425,7 @@ object TriggerEvaluator {
         is TriggerNode.ExactTime,
         is TriggerNode.DelayMinutes,
         is TriggerNode.NextAlarm,
+        is TriggerNode.Cron,
         is TriggerNode.NotificationMessage -> false
     }
 
@@ -426,7 +448,7 @@ object TriggerEvaluator {
     }
 
     fun hasTimeComponent(node: TriggerNode): Boolean = when (node) {
-        is TriggerNode.ExactTime, is TriggerNode.DelayMinutes, is TriggerNode.NextAlarm -> true
+        is TriggerNode.ExactTime, is TriggerNode.DelayMinutes, is TriggerNode.NextAlarm, is TriggerNode.Cron -> true
         is TriggerNode.AllOf -> node.conditions.any { hasTimeComponent(it) }
         else -> false
     }
@@ -443,11 +465,12 @@ object TriggerEvaluator {
         else -> false
     }
 
-    fun nextTimedTriggerMs(node: TriggerNode, systemNextAlarmMs: Long?): Long? = when (node) {
+    fun nextTimedTriggerMs(node: TriggerNode, systemNextAlarmMs: Long?, nowMs: Long = System.currentTimeMillis()): Long? = when (node) {
         is TriggerNode.ExactTime -> node.triggerAtMs
         is TriggerNode.DelayMinutes -> node.triggerAtMs
         is TriggerNode.NextAlarm -> (systemNextAlarmMs ?: node.capturedAlarmAtMs)?.plus(node.offsetMinutes * 60_000L)
-        is TriggerNode.AllOf -> node.conditions.mapNotNull { nextTimedTriggerMs(it, systemNextAlarmMs) }.maxOrNull()
+        is TriggerNode.Cron -> CronExpression.nextAfter(node.expression, nowMs)
+        is TriggerNode.AllOf -> node.conditions.mapNotNull { nextTimedTriggerMs(it, systemNextAlarmMs, nowMs) }.maxOrNull()
         is TriggerNode.BatteryPercent,
         is TriggerNode.Charger,
         is TriggerNode.CallEvent,
@@ -485,6 +508,7 @@ object TriggerEvaluator {
             val mode = if (node.continuous) "continuous" else "once"
             "New ${node.targetApp} notification ($mode)"
         }
+        is TriggerNode.Cron -> node.label.ifBlank { CronExpression.describeOrRaw(node.expression) }
         is TriggerNode.AllOf -> node.conditions.joinToString(" + ") { formatSummary(it) }
     }
 
@@ -514,6 +538,8 @@ object TriggerEvaluator {
         }
         is TriggerNode.NotificationMessage ->
             "a new notification arrived from ${node.targetApp}"
+        is TriggerNode.Cron ->
+            "the cron schedule (${node.label.ifBlank { CronExpression.describeOrRaw(node.expression) }}) fired"
         is TriggerNode.AllOf -> node.conditions.joinToString(" and ") { formatDoneClause(it) }
     }
 }

@@ -22,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -165,7 +166,7 @@ class CustomProviderSessionRunner(
         var lastAssistantText = ""
         val executedTools = mutableListOf<String>()
         var forceNoToolRetryCount = 0
-        var postWorkContinuations = 0
+        var selfChecksDone = 0
         var lastToolBlockedOrDeclined = false
         var lastApiModelUsed: String? = null
 
@@ -225,46 +226,42 @@ class CustomProviderSessionRunner(
                         continue
                     }
 
-                    val verifier = workVerifier
                     if (
-                        verifier != null &&
+                        selfChecksDone < 1 &&
                         !lastToolBlockedOrDeclined &&
                         interactionModeProvider() == InteractionMode.ACT &&
                         GeminiLiveSessionRunner.shouldVerifyCompletedWork(userText, executedTools, reply)
                     ) {
-                        onStatus(AgentStatus(AgentPhase.THINKING, "Checking work photo…", userText.take(40)))
-                        when (val verification = verifier.invoke(userText, unrestricted)) {
-                            is WorkCompletionVerifier.Outcome.NeedsNextStep -> {
-                                if (postWorkContinuations < 1) {
-                                    postWorkContinuations++
-                                    if (reply.isNotEmpty()) {
-                                        conversationHistory.add(JSONObject().put("role", "assistant").put("content", reply))
-                                    }
-                                    conversationHistory.add(
-                                        JSONObject().put("role", "user").put(
-                                            "content",
-                                            "POST-WORK PHOTO CHECK (${verification.modelUsed}): Checked fresh screen photo with " +
-                                                "\"what should I do next for $userText\". Status: ${verification.summary}. " +
-                                                "Work is NOT finished yet. Next step needed: ${verification.nextStep}. " +
-                                                "Execute the remaining step now using your tools."
-                                        )
-                                    )
-                                    trimHistory()
-                                    continue
-                                } else {
-                                    val honestMsg = "Not done yet: ${verification.summary} Next step needed: ${verification.nextStep}"
-                                    lastAssistantText = honestMsg
-                                    onUtterance("Photo check (${verification.modelUsed}): ${verification.summary} Next: ${verification.nextStep}")
-                                }
+                        selfChecksDone++
+                        onStatus(AgentStatus(AgentPhase.THINKING, "Self-checking…", userText.take(40)))
+                        delay(450L)
+                        val freshObs = runCatching {
+                            if (unrestricted) {
+                                phone.observeApprovedSensitive(includeImage = config.sendScreenshots)
+                            } else {
+                                ScreenPrivacyGuard.sanitizeObservation(phone.observe(includeImage = config.sendScreenshots))
                             }
-                            is WorkCompletionVerifier.Outcome.VerifiedComplete -> {
-                                onUtterance("Verified (${verification.modelUsed}): ${verification.summary}")
-                            }
-                            is WorkCompletionVerifier.Outcome.Failed -> {
-                                onUtterance("Work check failed: ${verification.errorMessage}")
-                            }
-                            is WorkCompletionVerifier.Outcome.Skipped -> Unit
+                        }.getOrNull()
+                        if (freshObs != null) {
+                            lastObservation = freshObs
                         }
+                        if (reply.isNotEmpty()) {
+                            conversationHistory.add(JSONObject().put("role", "assistant").put("content", reply))
+                        }
+                        val selfCheckPrompt = "SELF-CHECK: You reported that the job is completed for \"$userText\"" +
+                            (if (reply.isNotBlank()) " (you said: \"${reply.take(140)}\"). " else ". ") +
+                            "Inspect this LATEST screenshot and screen elements carefully — did the job REALLY complete? " +
+                            "If anything is missing, unfinished, or showing an error, complete the remaining steps now using your tools. " +
+                            "If it is genuinely complete, briefly confirm in one sentence."
+                        conversationHistory.add(
+                            buildUserTurnMessage(
+                                userText = selfCheckPrompt,
+                                obs = freshObs,
+                                includeImage = config.sendScreenshots && freshObs?.privacyBlockedReason == null,
+                            )
+                        )
+                        trimHistory()
+                        continue
                     }
 
                     val finalMsg = lastAssistantText.ifBlank {

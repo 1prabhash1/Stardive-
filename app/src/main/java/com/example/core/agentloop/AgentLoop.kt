@@ -261,33 +261,16 @@ class AgentLoop(
                     }
 
                     if (planned.isEmpty()) {
-                        if (!unfinished && actionsTaken > 0 && workVerifier != null && postWorkChecks < 2) {
+                        if (!unfinished && actionsTaken > 0 && postWorkChecks < 1) {
                             postWorkChecks++
-                            onStatus(AgentStatus(AgentPhase.THINKING, "Checking work photo…", instruction.take(40)))
-                            when (val outcome = workVerifier.invoke(instruction)) {
-                                is WorkCompletionVerifier.Outcome.NeedsNextStep -> {
-                                    if (postWorkContinuations < 1) {
-                                        postWorkContinuations++
-                                        history += CompletedStep(
-                                            action = Action.Wait(0.0),
-                                            target = "Photo check (${outcome.modelUsed})",
-                                            outcome = "what should I do next for $instruction -> ${outcome.nextStep}",
-                                        )
-                                        continue
-                                    }
-                                    val honest = "Not done yet: ${outcome.summary} Next: ${outcome.nextStep}"
-                                    onUtterance("Photo check (${outcome.modelUsed}): ${outcome.summary} Next: ${outcome.nextStep}")
-                                    onStatus(AgentStatus.failed("Not Done", honest.take(48)))
-                                    break
-                                }
-                                is WorkCompletionVerifier.Outcome.VerifiedComplete -> {
-                                    onUtterance("Verified (${outcome.modelUsed}): ${outcome.summary}")
-                                }
-                                is WorkCompletionVerifier.Outcome.Failed -> {
-                                    onUtterance("Work check failed: ${outcome.errorMessage}")
-                                }
-                                is WorkCompletionVerifier.Outcome.Skipped -> Unit
-                            }
+                            onStatus(AgentStatus(AgentPhase.THINKING, "Self-checking…", instruction.take(40)))
+                            delay(400L)
+                            history += CompletedStep(
+                                action = Action.Wait(0.0),
+                                target = "Self-check",
+                                outcome = "SELF-CHECK: Inspect the latest screenshot carefully. Did \"$instruction\" REALLY complete? If not, execute remaining steps now; otherwise call Done.",
+                            )
+                            continue
                         }
                         onStatus(AgentStatus.done("Nothing to do"))
                         break
@@ -336,47 +319,25 @@ class AgentLoop(
                             continue
                         }
                         if (action is Action.Done) {
-                            var verificationIncomplete: String? = null
-                            val shouldCheckDone = !unfinished &&
-                                workVerifier != null &&
-                                postWorkChecks < 2 &&
+                            val shouldSelfCheck = !unfinished &&
+                                postWorkChecks < 1 &&
                                 (actionsTaken > 0 || GeminiLiveSessionRunner.claimsWorkDone(action.summary))
-                            if (shouldCheckDone) {
+                            if (shouldSelfCheck) {
                                 postWorkChecks++
-                                onStatus(AgentStatus(AgentPhase.THINKING, "Checking work photo…", instruction.take(40)))
-                                when (val outcome = workVerifier.invoke(instruction)) {
-                                    is WorkCompletionVerifier.Outcome.NeedsNextStep -> {
-                                        if (postWorkContinuations < 1) {
-                                            postWorkContinuations++
-                                            history += CompletedStep(
-                                                action = Action.Wait(0.0),
-                                                target = "Photo check (${outcome.modelUsed})",
-                                                outcome = "what should I do next for $instruction -> ${outcome.nextStep}",
-                                            )
-                                            continueWithVerifierStep = true
-                                            break
-                                        }
-                                        verificationIncomplete = "Not done yet: ${outcome.summary} Next: ${outcome.nextStep}"
-                                        onUtterance("Photo check (${outcome.modelUsed}): ${outcome.summary} Next: ${outcome.nextStep}")
-                                    }
-                                    is WorkCompletionVerifier.Outcome.VerifiedComplete -> {
-                                        onUtterance("Verified (${outcome.modelUsed}): ${outcome.summary}")
-                                    }
-                                    is WorkCompletionVerifier.Outcome.Failed -> {
-                                        onUtterance("Work check failed: ${outcome.errorMessage}")
-                                    }
-                                    is WorkCompletionVerifier.Outcome.Skipped -> Unit
-                                }
+                                onStatus(AgentStatus(AgentPhase.THINKING, "Self-checking…", instruction.take(40)))
+                                delay(400L)
+                                history += CompletedStep(
+                                    action = Action.Wait(0.0),
+                                    target = "Self-check",
+                                    outcome = "SELF-CHECK: You reported done (\"${action.summary.take(100)}\") for \"$instruction\". Inspect the latest screenshot — did it REALLY complete? If not, run remaining steps; if yes, call Done.",
+                                )
+                                continueWithVerifierStep = true
+                                break
                             }
-                            if (verificationIncomplete != null) {
-                                onUtterance("Stardive [${model.name}]: $verificationIncomplete")
-                                onStatus(AgentStatus.failed("Not Done", verificationIncomplete.take(48)))
-                            } else {
-                                if (!unfinished && !saidInTask && action.summary.isNotBlank()) {
-                                    onUtterance("Stardive [${model.name}]: ${action.summary}")
-                                }
-                                onStatus(AgentStatus.done(action.summary.ifEmpty { instruction }))
+                            if (!unfinished && !saidInTask && action.summary.isNotBlank()) {
+                                onUtterance("Stardive [${model.name}]: ${action.summary}")
                             }
+                            onStatus(AgentStatus.done(action.summary.ifEmpty { instruction }))
                             finished = true
                             break
                         }
@@ -620,6 +581,7 @@ class AgentLoop(
                 onStatus(AgentStatus.failed("Error", describeError(e)))
             } finally {
                 lastTaskEndedMs = System.currentTimeMillis()
+                stepLearner?.consolidateTraining(maxSamples = 28)
                 scope.launch {
                     delay(config.outcomePauseMs)
                     if (currentTask?.isActive != true) {

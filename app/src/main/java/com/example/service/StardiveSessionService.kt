@@ -59,6 +59,10 @@ class StardiveSessionService : Service() {
     private var actChip: TextView? = null
     private var hintChip: TextView? = null
     private var pointerOverlay: FloatingPointerOverlay? = null
+    private var floatingTextView: LinearLayout? = null
+    private var floatingTextLabel: TextView? = null
+    private var floatingTextHideRunnable: Runnable? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -163,6 +167,24 @@ class StardiveSessionService : Service() {
                 }
                 updatePill(phase, label, detail, countdown, needsApproval)
             }
+            ACTION_SHOW_FLOATING_TEXT -> {
+                val text = intent.getStringExtra(EXTRA_FT_TEXT).orEmpty()
+                if (text.isNotBlank()) {
+                    val cfg = FloatingTextConfig(
+                        text = text,
+                        bgColorHex = intent.getStringExtra(EXTRA_FT_BG_COLOR).orEmpty().ifBlank { "#0B1120" },
+                        bgAlpha = intent.getFloatExtra(EXTRA_FT_BG_ALPHA, 0.88f).coerceIn(0.25f, 1.0f),
+                        textColorHex = intent.getStringExtra(EXTRA_FT_TEXT_COLOR).orEmpty().ifBlank { "#F1F5F9" },
+                        textSizeSp = intent.getFloatExtra(EXTRA_FT_TEXT_SIZE, 15f).coerceIn(11f, 26f),
+                        position = intent.getStringExtra(EXTRA_FT_POSITION).orEmpty().ifBlank { "bottom" },
+                        durationMs = intent.getLongExtra(EXTRA_FT_DURATION_MS, 10_000L).coerceIn(0L, 120_000L),
+                    )
+                    showFloatingTextCard(cfg)
+                }
+            }
+            ACTION_CLEAR_FLOATING_TEXT -> {
+                removeFloatingTextCard()
+            }
             ACTION_SET_PROTECTED -> {
                 val isProt = intent.getBooleanExtra(EXTRA_IS_PROTECTED, false)
                 val reason = intent.getStringExtra(EXTRA_DETAIL).orEmpty()
@@ -197,8 +219,106 @@ class StardiveSessionService : Service() {
         pointerOverlay?.detach()
         if (activeOverlayRef === pointerOverlay) activeOverlayRef = null
         pointerOverlay = null
+        removeFloatingTextCard()
         removePill()
         super.onDestroy()
+    }
+
+    private fun showFloatingTextCard(config: FloatingTextConfig) {
+        if (!Settings.canDrawOverlays(this)) return
+        mainHandler.post {
+            val wm = windowManager ?: (getSystemService(Context.WINDOW_SERVICE) as WindowManager).also { windowManager = it }
+            val density = resources.displayMetrics.density
+            val parsedBg = runCatching { Color.parseColor(config.bgColorHex) }.getOrDefault(Color.parseColor("#0B1120"))
+            val alphaByte = (config.bgAlpha.coerceIn(0.25f, 1.0f) * 255).toInt()
+            val bgWithAlpha = Color.argb(alphaByte, Color.red(parsedBg), Color.green(parsedBg), Color.blue(parsedBg))
+            val parsedText = runCatching { Color.parseColor(config.textColorHex) }.getOrDefault(Color.parseColor("#F1F5F9"))
+
+            val existing = floatingTextView
+            val card = existing ?: LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                val hPad = (18 * density).toInt()
+                val vPad = (14 * density).toInt()
+                setPadding(hPad, vPad, hPad, vPad)
+                elevation = 16 * density
+                setOnClickListener { removeFloatingTextCard() }
+
+                val tv = TextView(this@StardiveSessionService).apply {
+                    maxLines = 12
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setLineSpacing(2f * density, 1.12f)
+                }
+                floatingTextLabel = tv
+                addView(tv)
+            }
+
+            card.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 20f * density
+                setColor(bgWithAlpha)
+                setStroke((1.5f * density).toInt(), Color.argb(140, 0, 229, 255))
+            }
+            floatingTextLabel?.apply {
+                text = config.text
+                setTextColor(parsedText)
+                textSize = config.textSizeSp
+            }
+
+            val gravity = when (config.position.lowercase()) {
+                "top" -> Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                "center", "middle" -> Gravity.CENTER
+                else -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            }
+            val yOffset = when (config.position.lowercase()) {
+                "top" -> (96 * density).toInt()
+                "center", "middle" -> 0
+                else -> (110 * density).toInt()
+            }
+            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+            val maxW = (resources.displayMetrics.widthPixels * 0.90f).toInt()
+            val lp = WindowManager.LayoutParams(
+                maxW,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                this.gravity = gravity
+                this.y = yOffset
+            }
+
+            if (existing == null) {
+                floatingTextView = card
+                runCatching { wm.addView(card, lp) }
+                    .onFailure { Log.w(TAG, "Unable to attach floating text overlay", it) }
+            } else {
+                runCatching { wm.updateViewLayout(card, lp) }
+            }
+
+            floatingTextHideRunnable?.let { mainHandler.removeCallbacks(it) }
+            if (config.durationMs > 0L) {
+                val r = Runnable { removeFloatingTextCard() }
+                floatingTextHideRunnable = r
+                mainHandler.postDelayed(r, config.durationMs)
+            }
+        }
+    }
+
+    private fun removeFloatingTextCard() {
+        mainHandler.post {
+            floatingTextHideRunnable?.let { mainHandler.removeCallbacks(it) }
+            floatingTextHideRunnable = null
+            floatingTextView?.let { v ->
+                runCatching { windowManager?.removeView(v) }
+            }
+            floatingTextView = null
+            floatingTextLabel = null
+        }
     }
 
     private fun hideConfirmationUi() {
@@ -859,6 +979,8 @@ class StardiveSessionService : Service() {
         private const val ACTION_SHOW_AI_FEEDBACK = "com.example.action.SHOW_AI_FEEDBACK"
         private const val ACTION_CLEAR_AI_FEEDBACK = "com.example.action.CLEAR_AI_FEEDBACK"
         private const val ACTION_SET_PROTECTED = "com.example.action.SET_PROTECTED"
+        private const val ACTION_SHOW_FLOATING_TEXT = "com.example.action.SHOW_FLOATING_TEXT"
+        private const val ACTION_CLEAR_FLOATING_TEXT = "com.example.action.CLEAR_FLOATING_TEXT"
         private const val EXTRA_PHASE = "phase"
         private const val EXTRA_LABEL = "label"
         private const val EXTRA_DETAIL = "detail"
@@ -870,6 +992,29 @@ class StardiveSessionService : Service() {
         private const val EXTRA_AI_CHOOSING_ONLY = "ai_choosing_only"
         private const val EXTRA_AI_OPTIONS = "ai_options"
         private const val EXTRA_IS_PROTECTED = "is_protected"
+        private const val EXTRA_FT_TEXT = "ft_text"
+        private const val EXTRA_FT_BG_COLOR = "ft_bg_color"
+        private const val EXTRA_FT_BG_ALPHA = "ft_bg_alpha"
+        private const val EXTRA_FT_TEXT_COLOR = "ft_text_color"
+        private const val EXTRA_FT_TEXT_SIZE = "ft_text_size"
+        private const val EXTRA_FT_POSITION = "ft_position"
+        private const val EXTRA_FT_DURATION_MS = "ft_duration_ms"
+
+        data class FloatingTextConfig(
+            val text: String,
+            val bgColorHex: String = "#0B1120",
+            val bgAlpha: Float = 0.88f,
+            val textColorHex: String = "#F1F5F9",
+            val textSizeSp: Float = 15f,
+            val position: String = "bottom",
+            val durationMs: Long = 10_000L,
+        )
+
+        @Volatile
+        var floatingTextModeEnabled: Boolean = false
+
+        @Volatile
+        var defaultFloatingTextStyle: FloatingTextConfig = FloatingTextConfig(text = "")
 
         @Volatile
         private var isForegroundActive: Boolean = false
@@ -1116,6 +1261,36 @@ class StardiveSessionService : Service() {
             if (!isForegroundActive) return
             val intent = Intent(context, StardiveSessionService::class.java).apply {
                 action = ACTION_CLEAR_AI_FEEDBACK
+            }
+            runCatching { context.startService(intent) }
+        }
+
+        fun showFloatingText(context: Context, config: FloatingTextConfig): Boolean {
+            if (!Settings.canDrawOverlays(context)) return false
+            val intent = Intent(context, StardiveSessionService::class.java).apply {
+                action = ACTION_SHOW_FLOATING_TEXT
+                putExtra(EXTRA_FT_TEXT, config.text)
+                putExtra(EXTRA_FT_BG_COLOR, config.bgColorHex)
+                putExtra(EXTRA_FT_BG_ALPHA, config.bgAlpha)
+                putExtra(EXTRA_FT_TEXT_COLOR, config.textColorHex)
+                putExtra(EXTRA_FT_TEXT_SIZE, config.textSizeSp)
+                putExtra(EXTRA_FT_POSITION, config.position)
+                putExtra(EXTRA_FT_DURATION_MS, config.durationMs)
+            }
+            return runCatching {
+                if (isForegroundActive) {
+                    context.startService(intent)
+                } else {
+                    ContextCompat.startForegroundService(context, intent)
+                }
+                true
+            }.getOrDefault(false)
+        }
+
+        fun clearFloatingText(context: Context) {
+            if (!isForegroundActive) return
+            val intent = Intent(context, StardiveSessionService::class.java).apply {
+                action = ACTION_CLEAR_FLOATING_TEXT
             }
             runCatching { context.startService(intent) }
         }

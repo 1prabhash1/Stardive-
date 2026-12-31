@@ -27,15 +27,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Screenshot
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -346,6 +352,110 @@ fun PermissionsScreen(
                                 onRowClick = onOpenPersonalization,
                                 testTag = "perm_row_personalization",
                             )
+                        }
+                    }
+                }
+
+                item(key = "system_automation_access") {
+                    val ctx = LocalContext.current
+                    val nm = ctx.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+                    val dndGranted = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                        runCatching { nm?.isNotificationPolicyAccessGranted == true }.getOrDefault(false)
+                    } else true
+                    val writeSettingsGranted = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                        runCatching { android.provider.Settings.System.canWrite(ctx) }.getOrDefault(false)
+                    } else true
+                    val pm = ctx.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+                    val batteryUnrestricted = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                        runCatching { pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true }.getOrDefault(false)
+                    } else true
+                    val btConnectGranted = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.BLUETOOTH_CONNECT) ==
+                            android.content.pm.PackageManager.PERMISSION_GRANTED
+                    } else true
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = stringResource(R.string.label_system_automation_access),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = HorizonCyan,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                        NeonGlassCard(
+                            cornerRadius = 22.dp,
+                            accent = HorizonCyan,
+                            glowEnabled = false,
+                            modifier = Modifier.fillMaxWidth().testTag("permissions_system_automation_card"),
+                        ) {
+                            Column {
+                                ChecklistNavRow(
+                                    icon = Icons.Rounded.DoNotDisturbOn,
+                                    title = "Do Not Disturb Control",
+                                    subtitle = "Let the assistant toggle DND mode",
+                                    complete = dndGranted,
+                                    onClick = {
+                                        runCatching {
+                                            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        }
+                                    },
+                                    testTag = "perm_row_dnd",
+                                )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 60.dp))
+                                ChecklistNavRow(
+                                    icon = Icons.Rounded.Settings,
+                                    title = "Modify System Settings",
+                                    subtitle = "Adjust screen brightness and ringtone settings",
+                                    complete = writeSettingsGranted,
+                                    onClick = {
+                                        runCatching {
+                                            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        }
+                                    },
+                                    testTag = "perm_row_write_settings",
+                                )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 60.dp))
+                                ChecklistNavRow(
+                                    icon = Icons.Rounded.Schedule,
+                                    title = "Exact Alarms & Cron Jobs",
+                                    subtitle = "Run scheduled & cron tasks on time",
+                                    complete = state.exactAlarmPermitted,
+                                    onClick = {
+                                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                                            runCatching {
+                                                ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                            }
+                                        }
+                                    },
+                                    testTag = "perm_row_exact_alarm",
+                                )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 60.dp))
+                                ChecklistNavRow(
+                                    icon = Icons.Rounded.Bluetooth,
+                                    title = "Bluetooth Connect",
+                                    subtitle = "Inspect & manage paired Bluetooth devices",
+                                    complete = btConnectGranted,
+                                    onClick = {
+                                        runCatching {
+                                            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        }
+                                    },
+                                    testTag = "perm_row_bluetooth",
+                                )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 60.dp))
+                                ChecklistNavRow(
+                                    icon = Icons.Rounded.BatteryChargingFull,
+                                    title = "Background Battery Exemption",
+                                    subtitle = "Keep scheduled tasks & watchers reliable",
+                                    complete = batteryUnrestricted,
+                                    onClick = {
+                                        runCatching {
+                                            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        }
+                                    },
+                                    testTag = "perm_row_battery_opt",
+                                )
+                            }
                         }
                     }
                 }

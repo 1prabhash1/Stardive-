@@ -80,7 +80,7 @@ class GeminiLiveSessionRunner(
     private var screenWatchJob: Job? = null
     private var screenHeartbeatJob: Job? = null
     private var commandContextJob: Job? = null
-    private var postWorkCheckJob: Job? = null
+    private var selfCheckJob: Job? = null
     private val activeToolJobs = ConcurrentHashMap<String, Job>()
     @Volatile
     private var onTurnIdleCallback: ((String) -> Unit)? = null
@@ -133,7 +133,7 @@ class GeminiLiveSessionRunner(
     private var instructionalNudgesForCurrentCommand: Int = 0
 
     @Volatile
-    private var postWorkContinuationsForCommand: Int = 0
+    private var selfChecksForCommand: Int = 0
 
     @Volatile
     private var lastToolBlockedOrDeclined: Boolean = false
@@ -164,8 +164,8 @@ class GeminiLiveSessionRunner(
         isConnected.set(false)
         commandContextJob?.cancel()
         commandContextJob = null
-        postWorkCheckJob?.cancel()
-        postWorkCheckJob = null
+        selfCheckJob?.cancel()
+        selfCheckJob = null
         commandEpoch++
         lastUserCommand = ""
         toolCalledThisTurn = false
@@ -173,7 +173,7 @@ class GeminiLiveSessionRunner(
         lastOpenedBareBrowserOnly = false
         compoundNudgesForCurrentCommand = 0
         instructionalNudgesForCurrentCommand = 0
-        postWorkContinuationsForCommand = 0
+        selfChecksForCommand = 0
         lastToolBlockedOrDeclined = false
         lastApiModelUsedForCommand = null
         executedToolsThisCommand.clear()
@@ -441,15 +441,15 @@ class GeminiLiveSessionRunner(
         text.startsWith("SYSTEM CHECK:") ||
             text.startsWith("ACTION REQUIRED:") ||
             text.startsWith("CONTINUE REMAINING STEPS:") ||
-            text.startsWith("POST-WORK PHOTO CHECK:")
+            text.startsWith("SELF-CHECK:") || text.startsWith("POST-WORK PHOTO CHECK:")
 
     private fun onNewUserCommand(command: String, captureScreenshot: Boolean = true) {
         val clean = command.trim()
         if (clean.isEmpty() || isInternalNudge(clean)) return
         commandContextJob?.cancel()
         commandContextJob = null
-        postWorkCheckJob?.cancel()
-        postWorkCheckJob = null
+        selfCheckJob?.cancel()
+        selfCheckJob = null
         commandEpoch++
         lastUserCommand = clean
         synchronized(recentUserUtterances) {
@@ -466,7 +466,7 @@ class GeminiLiveSessionRunner(
         lastOpenedBareBrowserOnly = false
         compoundNudgesForCurrentCommand = 0
         instructionalNudgesForCurrentCommand = 0
-        postWorkContinuationsForCommand = 0
+        selfChecksForCommand = 0
         lastToolBlockedOrDeclined = false
         lastApiModelUsedForCommand = null
         executedToolsThisCommand.clear()
@@ -488,11 +488,19 @@ class GeminiLiveSessionRunner(
         }
     }
 
+    fun sendVideoFrame(jpeg: ByteArray) {
+        if (isConnected.get() && jpeg.isNotEmpty()) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { client.sendScreenImage(jpeg) }
+            }
+        }
+    }
+
     fun cancelActiveTools() {
         commandContextJob?.cancel()
         commandContextJob = null
-        postWorkCheckJob?.cancel()
-        postWorkCheckJob = null
+        selfCheckJob?.cancel()
+        selfCheckJob = null
         commandEpoch++
         activeToolJobs.values.forEach { it.cancel() }
         activeToolJobs.clear()
@@ -505,8 +513,8 @@ class GeminiLiveSessionRunner(
         stopScreenWatchers()
         commandContextJob?.cancel()
         commandContextJob = null
-        postWorkCheckJob?.cancel()
-        postWorkCheckJob = null
+        selfCheckJob?.cancel()
+        selfCheckJob = null
         commandEpoch++
         activeToolJobs.values.forEach { it.cancel() }
         activeToolJobs.clear()
@@ -594,8 +602,8 @@ class GeminiLiveSessionRunner(
             }
 
             LiveServerEvent.Interrupted -> {
-                postWorkCheckJob?.cancel()
-                postWorkCheckJob = null
+                selfCheckJob?.cancel()
+                selfCheckJob = null
                 audioPlayer.interrupt()
                 if (inputCaptionBuffer.isNotEmpty()) {
                     onInputTranscript(inputCaptionBuffer.toString().trim(), false)
@@ -800,21 +808,19 @@ class GeminiLiveSessionRunner(
                             }
                         }
                     } else {
-                        val verifier = workVerifier
                         val toolsSnapshot = synchronized(executedToolsThisCommand) { executedToolsThisCommand.toList() }
                         if (
-                            verifier != null &&
                             activeToolJobs.isEmpty() &&
                             isConnected.get() &&
                             !lastToolBlockedOrDeclined &&
+                            selfChecksForCommand < MAX_SELF_CHECKS &&
                             interactionModeProvider() == InteractionMode.ACT &&
                             (progressGuard.lastUnresolvedDiagnosis == null || claimsWorkDone(replySnapshot)) &&
                             shouldVerifyCompletedWork(lastUserCommand, toolsSnapshot, replySnapshot)
                         ) {
-                            launchPostWorkPhotoCheck(
-                                verifier = verifier,
+                            launchInSessionSelfCheck(
                                 work = lastUserCommand,
-                                replySnapshot = replySnapshot,
+                                claimedReply = replySnapshot,
                             )
                         } else {
                             onStatus(AgentStatus.Listening)
@@ -827,8 +833,8 @@ class GeminiLiveSessionRunner(
             }
 
             is LiveServerEvent.ToolCall -> {
-                postWorkCheckJob?.cancel()
-                postWorkCheckJob = null
+                selfCheckJob?.cancel()
+                selfCheckJob = null
                 toolCalledThisTurn = true
                 for (call in event.calls) {
                     executedToolsThisCommand.add(call.name)
@@ -1162,7 +1168,7 @@ class GeminiLiveSessionRunner(
         internal fun isCompoundInstruction(instruction: String): Boolean =
             LivePhoneTools.isCompoundTask(instruction)
 
-        private const val MAX_POST_WORK_CONTINUATIONS = 1
+        private const val MAX_SELF_CHECKS = 1
 
         private val PASSIVE_ONLY_TOOLS = setOf(
             "read_screen",
@@ -1218,50 +1224,45 @@ class GeminiLiveSessionRunner(
         }
     }
 
-    private fun launchPostWorkPhotoCheck(
-        verifier: suspend (String) -> WorkCompletionVerifier.Outcome,
+    private fun launchInSessionSelfCheck(
         work: String,
-        replySnapshot: String,
+        claimedReply: String,
     ) {
-        postWorkCheckJob?.cancel()
+        selfCheckJob?.cancel()
         val epochSnapshot = commandEpoch
-        val continuationSoFar = postWorkContinuationsForCommand
-        postWorkCheckJob = scope.launch(Dispatchers.IO) {
-            onStatus(AgentStatus(AgentPhase.THINKING, "Checking work photo…", work.take(40)))
+        selfChecksForCommand++
+        selfCheckJob = scope.launch(Dispatchers.IO) {
+            onStatus(AgentStatus(AgentPhase.THINKING, "Self-checking…", work.take(40)))
             try {
-                val outcome = verifier.invoke(work)
+                delay(450L)
+                stepLearner?.consolidateTraining(maxSamples = 28)
                 if (!isConnected.get() || commandEpoch != epochSnapshot) return@launch
-                when (outcome) {
-                    is WorkCompletionVerifier.Outcome.VerifiedComplete -> {
-                        onOutputTranscript("Verified (${outcome.modelUsed}): ${outcome.summary}", true)
-                        onStatus(AgentStatus.Listening)
-                        onTurnIdleCallback?.invoke(replySnapshot)
-                    }
-                    is WorkCompletionVerifier.Outcome.NeedsNextStep -> {
-                        if (continuationSoFar < MAX_POST_WORK_CONTINUATIONS) {
-                            postWorkContinuationsForCommand = continuationSoFar + 1
-                            onStatus(AgentStatus(AgentPhase.THINKING, "Continuing next step…", outcome.nextStep.take(42)))
-                            client.sendText(
-                                "POST-WORK PHOTO CHECK (${outcome.modelUsed}): Took a screen photo and asked " +
-                                    "\"what should I do next for $work\". Work is NOT finished yet (${outcome.summary}). " +
-                                    "Next step needed: ${outcome.nextStep}. Complete it now using your tools."
-                            )
-                        } else {
-                            onOutputTranscript("Not done yet (${outcome.modelUsed}): ${outcome.summary} Next step needed: ${outcome.nextStep}", true)
-                            onStatus(AgentStatus.failed("Not Done", outcome.summary.take(48)))
-                            onTurnIdleCallback?.invoke(replySnapshot)
+                val freshObs = runCatching {
+                    ScreenPrivacyGuard.sanitizeObservation(phone.observe(includeImage = true))
+                }.getOrNull()
+                if (!isConnected.get() || commandEpoch != epochSnapshot) return@launch
+                if (freshObs != null) {
+                    lastObservation = freshObs
+                    freshObs.jpegBytes?.let { jpeg ->
+                        if (freshObs.privacyBlockedReason == null) {
+                            client.sendScreenImage(jpeg)
                         }
                     }
-                    is WorkCompletionVerifier.Outcome.Failed -> {
-                        onOutputTranscript("Work check failed: ${outcome.errorMessage}", true)
-                        onStatus(AgentStatus.Listening)
-                        onTurnIdleCallback?.invoke(replySnapshot)
-                    }
-                    is WorkCompletionVerifier.Outcome.Skipped -> {
-                        onStatus(AgentStatus.Listening)
-                        onTurnIdleCallback?.invoke(replySnapshot)
-                    }
                 }
+                val visibleSummary = freshObs?.elements
+                    ?.take(28)
+                    ?.joinToString("; ") { el -> el.label.ifBlank { el.identifier }.take(32) }
+                    .orEmpty()
+                val pkgInfo = freshObs?.appPackage.orEmpty().ifBlank { "unknown app" }
+                client.sendText(
+                    "SELF-CHECK: You reported that the job is completed for \"$work\"" +
+                        (if (claimedReply.isNotBlank()) " (you said: \"${claimedReply.take(140)}\"). " else ". ") +
+                        "Inspect this LATEST screenshot and current screen ($pkgInfo" +
+                        (if (visibleSummary.isNotBlank()) "; visible: $visibleSummary" else "") +
+                        ") very carefully. Did the job REALLY complete? " +
+                        "If anything is missing, still loading, on the wrong screen, or showing an error, finish the remaining steps right now using your tools. " +
+                        "If it is genuinely complete, briefly confirm in one sentence."
+                )
             } catch (_: CancellationException) {
                 // Cancelled because user started a new command or stopped the session.
             }

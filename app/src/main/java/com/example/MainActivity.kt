@@ -424,6 +424,7 @@ class MainActivity : ComponentActivity() {
                             onDeleteLesson = { id -> session.deleteLesson(id) },
                             onClearAllLessons = { session.clearAllLessons() },
                             onResetNeuralWeights = { session.resetNeuralLearning() },
+                            onConsolidateTraining = { session.consolidateNeuralTraining() },
                             onBack = { navController.popBackStack() },
                         )
                     }

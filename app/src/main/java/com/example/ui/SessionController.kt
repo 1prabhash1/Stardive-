@@ -1288,6 +1288,12 @@ class SessionController(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun consolidateNeuralTraining() {
+        viewModelScope.launch(Dispatchers.IO) {
+            stepLearningEngine.consolidateTraining(maxSamples = 48)
+        }
+    }
+
     /**
      * Wakes Listening AI (either reusing an active session or starting from Rest)
      * and executes the scheduled task's full note as the command.
@@ -1955,23 +1961,27 @@ class SessionController(application: Application) : AndroidViewModel(application
                 if (sessionGeneration.get() != myGen) return@GeminiLiveSessionRunner
                 if (finished) {
                     val responder = liveRunner?.activeResponderLabel(liveModelLabel) ?: liveModelLabel
-                    val entry = if (
-                        text.startsWith("Verified (") ||
-                        text.startsWith("Photo check (") ||
-                        text.startsWith("Work check failed:")
-                    ) {
-                        text
-                    } else {
-                        "Stardive [$responder]: $text"
-                    }
+                    val entry = "Stardive [$responder]: $text"
                     _uiState.update { s ->
                         s.copy(
                             assistantCaption = "",
                             utterances = (s.utterances + entry).takeLast(40),
                         )
                     }
+                    if (StardiveSessionService.floatingTextModeEnabled && text.isNotBlank()) {
+                        StardiveSessionService.showFloatingText(
+                            appContext,
+                            StardiveSessionService.defaultFloatingTextStyle.copy(text = text),
+                        )
+                    }
                 } else {
                     _uiState.update { it.copy(assistantCaption = text) }
+                    if (StardiveSessionService.floatingTextModeEnabled && text.isNotBlank()) {
+                        StardiveSessionService.showFloatingText(
+                            appContext,
+                            StardiveSessionService.defaultFloatingTextStyle.copy(text = text),
+                        )
+                    }
                 }
             },
             onTapRecorded = { entry ->
@@ -2034,7 +2044,6 @@ class SessionController(application: Application) : AndroidViewModel(application
             onVoiceConfirmation = { approved ->
                 confirmPendingAction(approved)
             },
-            workVerifier = { work -> workCompletionVerifier.captureAndVerify(work, accessibility) },
             stepLearner = stepLearningEngine,
             externalAssistantSettingsProvider = { ExternalAssistantPrefs.current(appContext) },
             onAskApiAssistant = { req -> apiAssistantRunner.ask(req) },
@@ -2164,6 +2173,15 @@ class SessionController(application: Application) : AndroidViewModel(application
                         utterances = (s.utterances + line).takeLast(40),
                     )
                 }
+                if (StardiveSessionService.floatingTextModeEnabled && line.startsWith("Stardive")) {
+                    val replyBody = line.substringAfter(": ", line).trim()
+                    if (replyBody.isNotBlank()) {
+                        StardiveSessionService.showFloatingText(
+                            appContext,
+                            StardiveSessionService.defaultFloatingTextStyle.copy(text = replyBody),
+                        )
+                    }
+                }
             },
             onPartialCaption = { partial ->
                 if (sessionGeneration.get() != myGen) return@CustomProviderSessionRunner
@@ -2211,13 +2229,6 @@ class SessionController(application: Application) : AndroidViewModel(application
             },
             onNotifyUser = { title, body ->
                 TaskNotificationHelper.postCustomReminder(appContext, title, title, body)
-            },
-            workVerifier = { work, allowSensitive ->
-                workCompletionVerifier.captureAndVerify(
-                    work = work,
-                    phone = accessibility,
-                    allowSensitiveApproved = allowSensitive,
-                )
             },
             stepLearner = stepLearningEngine,
             externalAssistantSettingsProvider = { ExternalAssistantPrefs.current(appContext) },
@@ -2550,7 +2561,8 @@ class SessionController(application: Application) : AndroidViewModel(application
             com.example.core.system.NotificationRulesStore.current(appContext),
         )
         val journal = com.example.core.memory.AssistantContextJournal.buildPromptSummary(appContext, maxEntries = 16)
-        listOf(personal, memory, notif, journal)
+        val neural = stepLearningEngine.buildPromptGuidance(null)
+        listOf(personal, memory, notif, journal, neural)
             .filter { it.isNotBlank() }
             .forEachIndexed { idx, block ->
                 if (idx > 0) append("\n        - ")
@@ -2575,8 +2587,170 @@ class SessionController(application: Application) : AndroidViewModel(application
             "recall_memory" -> AssistantToolHandlers.handleRecallMemory(appContext, args)
             "get_usage_insights" -> AssistantToolHandlers.handleGetUsageInsights(appContext, args)
             "read_action_journal" -> AssistantToolHandlers.handleReadActionJournal(appContext, args)
+            "summarize_page" -> handleSummarizePage(args)
+            "set_output_mode" -> handleSetOutputMode(args)
+            "show_floating_text" -> handleShowFloatingText(args)
+            "analyze_video_frames" -> handleAnalyzeVideoFrames(args)
             else -> null
         }
+    }
+
+    private suspend fun handleSummarizePage(args: JSONObject): JSONObject {
+        val title = args.optString("title").trim().ifBlank { "Page Summary" }
+        val summaryText = args.optString("summary").trim().ifBlank { "Summary of the current page." }
+        val url = args.optString("url").trim()
+        val keyPoints = buildList {
+            args.optJSONArray("key_points")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(::add)
+                }
+            }
+        }
+        val highlights = buildList {
+            args.optJSONArray("highlights")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(::add)
+                }
+            }
+        }
+        val hasCrop = args.has("crop_x1") && args.has("crop_y1") && args.has("crop_x2") && args.has("crop_y2")
+        val cropNorm = if (hasCrop) {
+            floatArrayOf(
+                args.optDouble("crop_x1", 0.0).toFloat(),
+                args.optDouble("crop_y1", 0.1).toFloat(),
+                args.optDouble("crop_x2", 1.0).toFloat(),
+                args.optDouble("crop_y2", 0.72).toFloat(),
+            )
+        } else {
+            null
+        }
+        val accessibility = StardiveAccessibilityService.instance.value
+        val jpegBytes = accessibility?.let { svc ->
+            runCatching {
+                val obs = com.example.core.safety.ScreenPrivacyGuard.sanitizeObservation(svc.observe(includeImage = true))
+                if (obs.privacyBlockedReason == null) obs.jpegBytes else null
+            }.getOrNull()
+        }
+
+        val visualSummary = com.example.core.visual.PageSummaryBuilder.build(
+            context = appContext,
+            title = title,
+            summary = summaryText,
+            keyPoints = keyPoints,
+            highlights = highlights,
+            url = url,
+            jpegBytes = jpegBytes,
+            cropNorm = cropNorm,
+        )
+        _uiState.update { s ->
+            s.copy(
+                activeVisualSummary = visualSummary,
+                assistantCaption = visualSummary.slide1Extract,
+                utterances = (s.utterances + "Stardive: ${visualSummary.fullTextResponse}").takeLast(40),
+            )
+        }
+        com.example.core.memory.AssistantContextJournal.recordToolAction(appContext, "summarize_page", title, "OK")
+        return JSONObject()
+            .put("status", "shown")
+            .put("title", visualSummary.topic)
+            .put("hasTargetImage", !visualSummary.imageUrl.isNullOrBlank())
+            .put("slides", 4)
+            .put("message", "Displayed 4-slide visual popup summary with main target picture.")
+    }
+
+    private fun handleSetOutputMode(args: JSONObject): JSONObject {
+        val mode = args.optString("mode").trim().lowercase()
+        val enableText = mode == "floating_text" || mode == "both"
+        val muteVoice = mode == "floating_text"
+        val style = StardiveSessionService.Companion.FloatingTextConfig(
+            text = "",
+            bgColorHex = args.optString("bg_color").ifBlank { StardiveSessionService.defaultFloatingTextStyle.bgColorHex },
+            bgAlpha = args.optDouble("bg_alpha", StardiveSessionService.defaultFloatingTextStyle.bgAlpha.toDouble()).toFloat().coerceIn(0.25f, 1.0f),
+            textColorHex = args.optString("text_color").ifBlank { StardiveSessionService.defaultFloatingTextStyle.textColorHex },
+            textSizeSp = args.optDouble("text_size_sp", StardiveSessionService.defaultFloatingTextStyle.textSizeSp.toDouble()).toFloat().coerceIn(11f, 26f),
+            position = args.optString("position").ifBlank { StardiveSessionService.defaultFloatingTextStyle.position },
+            durationMs = (args.optDouble("duration_seconds", 12.0) * 1000.0).toLong().coerceIn(0L, 120_000L),
+        )
+        StardiveSessionService.floatingTextModeEnabled = enableText
+        StardiveSessionService.defaultFloatingTextStyle = style
+        VoiceOutputStore.setSpeakRepliesInStaticModes(appContext, !muteVoice)
+        if (!enableText) {
+            StardiveSessionService.clearFloatingText(appContext)
+        } else {
+            val preview = "Switched to floating text mode."
+            StardiveSessionService.showFloatingText(appContext, style.copy(text = preview, durationMs = 4_000L))
+        }
+        return JSONObject()
+            .put("status", "updated")
+            .put("mode", mode)
+            .put("overlayPermissionGranted", Settings.canDrawOverlays(appContext))
+            .put("message", "Output mode set to $mode.")
+    }
+
+    private fun handleShowFloatingText(args: JSONObject): JSONObject {
+        if (args.optBoolean("clear", false)) {
+            StardiveSessionService.clearFloatingText(appContext)
+            return JSONObject().put("status", "cleared")
+        }
+        val text = args.optString("text").trim()
+        if (text.isEmpty()) {
+            return JSONObject().put("status", "error").put("error", "Provide text or set clear=true.")
+        }
+        val base = StardiveSessionService.defaultFloatingTextStyle
+        val cfg = StardiveSessionService.Companion.FloatingTextConfig(
+            text = text,
+            bgColorHex = args.optString("bg_color").ifBlank { base.bgColorHex },
+            bgAlpha = args.optDouble("bg_alpha", base.bgAlpha.toDouble()).toFloat().coerceIn(0.25f, 1.0f),
+            textColorHex = args.optString("text_color").ifBlank { base.textColorHex },
+            textSizeSp = args.optDouble("text_size_sp", base.textSizeSp.toDouble()).toFloat().coerceIn(11f, 26f),
+            position = args.optString("position").ifBlank { base.position },
+            durationMs = (args.optDouble("duration_seconds", 10.0) * 1000.0).toLong().coerceIn(0L, 120_000L),
+        )
+        StardiveSessionService.defaultFloatingTextStyle = cfg.copy(text = "")
+        val shown = StardiveSessionService.showFloatingText(appContext, cfg)
+        return JSONObject()
+            .put("status", if (shown) "shown" else "overlay_permission_missing")
+            .put("message", if (shown) "Floating text shown." else "Grant Display over other apps permission to show floating text.")
+    }
+
+    private suspend fun handleAnalyzeVideoFrames(args: JSONObject): JSONObject {
+        val accessibility = StardiveAccessibilityService.instance.value
+            ?: return JSONObject().put("status", "error").put("error", "Enable Accessibility Service to capture video frames.")
+        val duration = args.optDouble("duration_seconds", 3.5)
+        val count = args.optInt("frame_count", 4)
+        val focus = args.optString("focus").trim()
+        _uiState.update { it.copy(status = AgentStatus(AgentPhase.THINKING, "Analyzing video frames…", focus.take(40))) }
+        val result = com.example.core.system.VideoFrameAnalyzer.captureFrames(
+            context = appContext,
+            phone = accessibility,
+            durationSeconds = duration,
+            frameCount = count,
+            focus = focus,
+            onFrameCaptured = { jpeg -> liveRunner?.sendVideoFrame(jpeg) },
+        )
+        com.example.core.memory.AssistantContextJournal.recordToolAction(
+            appContext,
+            "analyze_video_frames",
+            "${result.frames.size} frames in ${result.foregroundPackage}",
+            if (result.isMediaActive) "ACTIVE" else "STATIC",
+        )
+        val framesJson = org.json.JSONArray()
+        result.frames.forEach { f ->
+            framesJson.put(
+                JSONObject()
+                    .put("index", f.index)
+                    .put("elapsedMs", f.elapsedMs)
+                    .put("changeScore", f.changeScore)
+                    .put("textDelta", f.textDelta)
+            )
+        }
+        return JSONObject()
+            .put("status", "ok")
+            .put("isMediaActive", result.isMediaActive)
+            .put("foregroundPackage", result.foregroundPackage)
+            .put("frameCount", result.frames.size)
+            .put("frames", framesJson)
+            .put("summary", result.summary)
     }
 
     private fun handleUpdateAssistantSetting(args: JSONObject): JSONObject {

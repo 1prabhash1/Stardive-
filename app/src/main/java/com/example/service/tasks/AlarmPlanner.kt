@@ -118,8 +118,10 @@ object AlarmPlanner {
             val trigger = TriggerCodec.decodeJsonString(task.triggerJson, task.createdAtMs) ?: continue
             val nextAt = when {
                 TriggerEvaluator.hasNextAlarmComponent(trigger) ->
-                    TriggerEvaluator.nextTimedTriggerMs(trigger, systemNextAlarm)
-                else -> task.nextTriggerAtMs ?: TriggerEvaluator.nextTimedTriggerMs(trigger, systemNextAlarm)
+                    TriggerEvaluator.nextTimedTriggerMs(trigger, systemNextAlarm, now)
+                trigger is TriggerNode.Cron ->
+                    task.nextTriggerAtMs?.takeIf { it > now } ?: TriggerEvaluator.nextTimedTriggerMs(trigger, systemNextAlarm, now)
+                else -> task.nextTriggerAtMs ?: TriggerEvaluator.nextTimedTriggerMs(trigger, systemNextAlarm, now)
             }
 
             if (nextAt != null && TriggerEvaluator.hasTimeComponent(trigger)) {

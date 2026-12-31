@@ -479,6 +479,14 @@ object TaskExecutionCoordinator {
             val mins = intervalMinutes.coerceAtLeast(1L)
             TaskStatus.ARMED to (nowMs + mins * 60_000L)
         }
+        RepeatMode.CRON -> {
+            val next = if (trigger is com.example.core.tasks.TriggerNode.Cron) {
+                com.example.core.tasks.CronExpression.nextAfter(trigger.expression, nowMs)
+            } else {
+                TriggerEvaluator.nextTimedTriggerMs(trigger, systemNextAlarmMs, nowMs)
+            }
+            if (next != null) TaskStatus.ARMED to next else TaskStatus.COMPLETED to null
+        }
         RepeatMode.EVERY_MATCH -> TaskStatus.ARMED to null
     }
 
