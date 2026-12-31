@@ -71,10 +71,16 @@ class OfflineLlmEngine(context: Context) {
             }
 
             NativeMemoryCoordinator.prepareForLlmLoad(appContext)
+            val ramGb = specs.totalRamGb
+            val maxCtxCeiling = when {
+                ramGb >= 7.0 -> 4096
+                ramGb >= 5.0 -> 3072
+                else -> 2048
+            }
             val targetCtx = if (compactContext) {
                 minOf(modelSpec.recommendedContextSize, 1024)
             } else {
-                modelSpec.recommendedContextSize.coerceIn(768, 2048)
+                maxOf(modelSpec.recommendedContextSize, 2048).coerceIn(1024, maxCtxCeiling)
             }
             val model = ensureLoaded(modelSpec, modelFile.absolutePath, targetCtx)
             val formattedPrompt = formatPrompt(modelSpec.family, userPrompt)
@@ -83,7 +89,7 @@ class OfflineLlmEngine(context: Context) {
                     model = model,
                     prompt = formattedPrompt,
                     systemPrompt = systemPrompt,
-                    maxTokens = maxTokens.coerceIn(24, 256),
+                    maxTokens = maxTokens.coerceIn(24, 384),
                 )
             } catch (oom: OutOfMemoryError) {
                 releaseLocked()
@@ -214,7 +220,7 @@ class OfflineLlmEngine(context: Context) {
             else -> 2
         }
         val config = LlamaConfig(
-            contextSize = contextSize.coerceIn(512, 2048),
+            contextSize = contextSize.coerceIn(512, 4096),
             threads = threads,
             gpuLayers = 0,
             temperature = 0.2f,

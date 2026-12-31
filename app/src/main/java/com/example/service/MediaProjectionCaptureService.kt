@@ -175,7 +175,7 @@ class MediaProjectionCaptureService : Service() {
         } else {
             metrics.widthPixels.coerceAtLeast(1) to metrics.heightPixels.coerceAtLeast(1)
         }
-        val scale = (720f / maxOf(srcW, srcH)).coerceAtMost(1f)
+        val scale = (MAX_CAPTURE_DIM_PX / maxOf(srcW, srcH)).coerceAtMost(1f)
         val width = (srcW * scale).toInt().coerceAtLeast(1)
         val height = (srcH * scale).toInt().coerceAtLeast(1)
         return Triple(width, height, metrics.densityDpi)
@@ -235,7 +235,7 @@ class MediaProjectionCaptureService : Service() {
             paddedBitmap
         }
         val out = ByteArrayOutputStream()
-        cropped.compress(Bitmap.CompressFormat.JPEG, 72, out)
+        cropped.compress(Bitmap.CompressFormat.JPEG, CAPTURE_JPEG_QUALITY, out)
         if (cropped !== paddedBitmap) cropped.recycle()
         paddedBitmap.recycle()
         return out.toByteArray()
@@ -363,6 +363,8 @@ class MediaProjectionCaptureService : Service() {
         private const val PREFS_NAME = "stardive_prefs"
         private const val KEY_BURST_MODE = "burst_media_projection"
         private const val BURST_BUFFER_COUNT = 3
+        private const val MAX_CAPTURE_DIM_PX = 1280f
+        private const val CAPTURE_JPEG_QUALITY = 82
         private const val CHANNEL_ID = "stardive_media_projection"
         private const val NOTIFICATION_ID = 4202
         private const val ACTION_INIT = "com.example.action.MP_INIT"

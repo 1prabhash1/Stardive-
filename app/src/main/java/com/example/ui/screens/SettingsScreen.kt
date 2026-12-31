@@ -120,6 +120,7 @@ fun SettingsScreen(
     onOpenModelSpecification: () -> Unit = {},
     onOpenOfflineMode: (OfflineModeTab) -> Unit = {},
     onOpenPermissions: () -> Unit = {},
+    onOpenSystemAccess: () -> Unit = {},
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showingWarning by remember { mutableStateOf(false) }
@@ -1051,6 +1052,43 @@ fun SettingsScreen(
                                     Icon(
                                         Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                         contentDescription = null,
+                                        tint = StarlightMuted,
+                                    )
+                                }
+                                NeonGlassDivider(modifier = Modifier.padding(start = 56.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(SettingsRectangleHeight)
+                                        .clickable { onOpenSystemAccess() }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                        .testTag("settings_system_access_row"),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Memory,
+                                        contentDescription = null,
+                                        tint = HorizonCyan,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.label_system_access_memory),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = StarlightWhite,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.system_access_row_subtitle),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = StarlightMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = "Open System Access & Memory",
                                         tint = StarlightMuted,
                                     )
                                 }

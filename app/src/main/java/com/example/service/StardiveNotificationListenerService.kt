@@ -63,19 +63,58 @@ class StardiveNotificationListenerService : NotificationListenerService() {
         val pkg = statusBarNotif.packageName ?: return
         if (pkg == packageName) return
 
-        // Hard gate: if NO armed scheduled task targets this app, do ZERO monitoring!
-        val activeTargets = _monitoredTargets.value
-        if (activeTargets.isEmpty()) return
-        val matchingTargets = activeTargets.filter { it.matchesPackage(pkg) }
-        if (matchingTargets.isEmpty()) return
-
         val notif = statusBarNotif.notification ?: return
         // Skip ongoing or group summary notifications to prevent duplicate/system spam.
         if ((notif.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
         if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
+        val proactiveCfg = com.example.core.system.NotificationRulesStore.current(applicationContext)
+        val activeTargets = _monitoredTargets.value
+        val matchingTargets = activeTargets.filter { it.matchesPackage(pkg) }
+
+        // Hard gate when proactive mode is OFF: zero passive monitoring for non-task apps!
+        if (!proactiveCfg.enabled && matchingTargets.isEmpty()) return
+
         val parsed = extractNotificationInfo(statusBarNotif) ?: return
         if (parsed.messageText.isBlank()) return
+
+        val safeSnippet = MessageSafetyFilter.sanitizeSnippet(parsed.messageText, 240)
+        if (proactiveCfg.enabled) {
+            val matchedRule = com.example.core.system.NotificationRulesStore.evaluate(
+                context = applicationContext,
+                appName = parsed.appName,
+                packageName = pkg,
+                sender = parsed.sender,
+                text = parsed.messageText,
+            )
+            val triage = when (matchedRule?.action) {
+                com.example.core.system.NotificationRuleAction.PRIORITY -> "PRIORITY"
+                com.example.core.system.NotificationRuleAction.MUTE_DISMISS -> {
+                    runCatching { cancelNotification(statusBarNotif.key) }
+                    "DISMISSED"
+                }
+                com.example.core.system.NotificationRuleAction.SNOOZE -> {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        runCatching { snoozeNotification(statusBarNotif.key, 30L * 60L * 1000L) }
+                    }
+                    "SNOOZED"
+                }
+                null -> "NORMAL"
+            }
+            com.example.core.system.NotificationRulesStore.recordDigest(
+                com.example.core.system.TriagedNotificationEntry(
+                    key = parsed.key,
+                    appName = parsed.appName,
+                    sender = parsed.sender,
+                    snippet = safeSnippet,
+                    triage = triage,
+                    matchedRule = matchedRule?.keyword.orEmpty(),
+                    postTimeMs = parsed.postTimeMs,
+                )
+            )
+        }
+
+        if (matchingTargets.isEmpty()) return
 
         // Skip group chats unless at least one matching armed task explicitly allows groups.
         val allowGroupMatch = matchingTargets.filter { !parsed.isGroupChat || it.allowGroups }
@@ -272,6 +311,23 @@ class StardiveNotificationListenerService : NotificationListenerService() {
                 }
                 .sortedByDescending { it.postTimeMs }
                 .take(limit.coerceIn(1, 25))
+        }
+
+        fun dismissNotificationNow(notificationKey: String): Boolean {
+            val svc = _instance.value ?: return false
+            return runCatching {
+                svc.cancelNotification(notificationKey)
+                true
+            }.getOrDefault(false)
+        }
+
+        fun snoozeNotificationNow(notificationKey: String, durationMinutes: Int = 30): Boolean {
+            val svc = _instance.value ?: return false
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) return false
+            return runCatching {
+                svc.snoozeNotification(notificationKey, durationMinutes.coerceIn(5, 240) * 60_000L)
+                true
+            }.getOrDefault(false)
         }
 
         fun computeDedupKey(packageName: String, sender: String, message: String, postTimeMs: Long): String {

@@ -216,20 +216,27 @@ object TapGroundingGuard {
             }
         }
 
-        // 5. Block mismatched top-bar element click when caller explicitly named a different target (e.g. target="Submit" -> clicked "Search").
-        if (action is Action.Tap && matchedEl != null && targetPhrase.isNotBlank() && py < h * 0.12) {
-            val tokens = meaningfulTokens(targetPhrase)
-            val labelText = "${matchedEl.label} ${matchedEl.identifier}".trim()
-            if (tokens.isNotEmpty() &&
-                matchedEl.label.isNotBlank() &&
-                !isVisualContainer(matchedEl, w, h) &&
-                !sharesMeaningfulToken(targetPhrase, labelText) &&
-                !allowsTopEdge
-            ) {
-                return ValidationResult.Blocked(
-                    code = "target_mismatch",
-                    reason = "Blocked tap on top bar element #${matchedEl.index} (\"${matchedEl.label}\"), which does not match requested target '$targetPhrase'. Do NOT click unrelated controls — tell the user if '$targetPhrase' is not on screen.",
-                )
+        // 5. Block mismatched element clicks when caller explicitly named a different target (e.g. target="Submit" -> clicked "Cancel"),
+        // anywhere on screen when explicitTarget is given, or in the top bar for inferred targets.
+        if (action is Action.Tap && matchedEl != null && targetPhrase.isNotBlank()) {
+            val isExplicit = explicitTarget.isNotBlank()
+            val inTopChrome = py < h * 0.12
+            if ((isExplicit || inTopChrome) && matchedEl.label.isNotBlank() && !isVisualContainer(matchedEl, w, h)) {
+                val tokens = meaningfulTokens(targetPhrase)
+                val labelText = "${matchedEl.label} ${matchedEl.identifier}".trim()
+                val labelTokens = meaningfulTokens(matchedEl.label)
+                if (tokens.isNotEmpty() &&
+                    labelTokens.isNotEmpty() &&
+                    !sharesMeaningfulToken(targetPhrase, labelText) &&
+                    !(inTopChrome && allowsTopEdge) &&
+                    requestedColor == null
+                ) {
+                    val where = if (inTopChrome) "top bar element" else "element"
+                    return ValidationResult.Blocked(
+                        code = "target_mismatch",
+                        reason = "Blocked tap on $where #${matchedEl.index} (\"${matchedEl.label}\"), which does not match requested target '$targetPhrase'. The screen may have changed — call read_screen(include_image=true) first.",
+                    )
+                }
             }
         }
 

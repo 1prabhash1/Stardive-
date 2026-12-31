@@ -370,35 +370,55 @@ object InputTargetResolver {
     fun findBestMatchIndex(
         target: ScreenElement,
         candidates: List<LiveCandidate>,
-        maxCenterDriftPx: Double = 220.0,
+        maxCenterDriftPx: Double = 160.0,
     ): Int? {
         if (candidates.isEmpty()) return null
         val targetIsBar = isAddressBar(target.identifier, target.label, target.packageName)
+        val targetPkg = target.packageName.trim()
+        val normTargetLabel = target.label.trim().lowercase().replace(Regex("\\s+"), " ")
 
         var bestIndex: Int? = null
         var bestScore = Double.NEGATIVE_INFINITY
 
         candidates.forEachIndexed { idx, c ->
+            // Hard guard: never cross-match a button from a DIFFERENT app after the user switched screens.
+            val candPkg = c.packageName.trim()
+            if (targetPkg.isNotEmpty() && candPkg.isNotEmpty() && targetPkg != candPkg) {
+                return@forEachIndexed
+            }
             // Hard guard: never cross-match a browser URL bar with a webpage input (or vice versa).
             if (targetIsBar != c.isBrowserAddressBar()) return@forEachIndexed
             if (target.isEditable && !c.isEditable && !c.isClickable) return@forEachIndexed
 
             val dist = hypot(c.centerX - target.centerX, c.centerY - target.centerY)
             val idMatch = target.identifier.isNotBlank() && c.identifier.equals(target.identifier, ignoreCase = true)
-            val labelMatch = target.label.isNotBlank() && c.label.equals(target.label, ignoreCase = true)
+            val normCandLabel = c.label.trim().lowercase().replace(Regex("\\s+"), " ")
+            val exactLabelMatch = normTargetLabel.isNotEmpty() && normCandLabel == normTargetLabel
+            val fuzzyLabelMatch = !exactLabelMatch &&
+                normTargetLabel.length >= 3 &&
+                normCandLabel.length >= 3 &&
+                (normCandLabel.contains(normTargetLabel) || normTargetLabel.contains(normCandLabel))
             val contained = c.contains(target.centerX, target.centerY)
 
-            if (!idMatch && !contained && dist > maxCenterDriftPx) return@forEachIndexed
+            val strongIdentity = idMatch && exactLabelMatch
+            if (!strongIdentity && !exactLabelMatch && !idMatch && !contained && dist > maxCenterDriftPx) {
+                return@forEachIndexed
+            }
+            // Prevent jumping across identical generic labels/IDs far away if a better anchor isn't present.
+            if ((idMatch || exactLabelMatch) && !contained && !strongIdentity && dist > 650.0) {
+                return@forEachIndexed
+            }
 
             var score = 0.0
-            if (idMatch) score += 200.0
-            if (labelMatch) score += 120.0
-            if (contained) score += 60.0
+            if (idMatch) score += 220.0
+            if (exactLabelMatch) score += 160.0
+            else if (fuzzyLabelMatch) score += 70.0
+            if (contained) score += 65.0
             if (target.isEditable && c.isEditable) score += 80.0
-            if (target.isClickable && c.isClickable) score += 30.0
+            if (target.isClickable && c.isClickable) score += 45.0
             // Prefer smaller, more specific elements over huge wrapping containers.
-            score -= (c.area / 200_000.0).coerceAtMost(40.0)
-            score -= (dist / 8.0)
+            score -= (c.area / 160_000.0).coerceAtMost(45.0)
+            score -= (dist / 6.0)
 
             if (score > bestScore) {
                 bestScore = score

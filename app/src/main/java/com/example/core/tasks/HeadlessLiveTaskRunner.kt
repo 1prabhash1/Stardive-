@@ -210,6 +210,14 @@ class AndroidHeadlessAiRunner(
                     "open_permission_settings" -> AssistantToolHandlers.handleOpenPermissionSettings(context, args)
                     "ask_other_ai_screenshot" -> AssistantToolHandlers.handleAskOtherAiScreenshot(context, args)
                     "save_lesson" -> AssistantToolHandlers.handleSaveLesson(context, args)
+                    "toggle_system_setting" -> AssistantToolHandlers.handleToggleSystemSetting(context, args)
+                    "search_granted_files" -> AssistantToolHandlers.handleSearchGrantedFiles(context, args)
+                    "read_granted_file" -> AssistantToolHandlers.handleReadGrantedFile(context, args)
+                    "manage_notifications" -> AssistantToolHandlers.handleManageNotifications(context, args)
+                    "save_memory" -> AssistantToolHandlers.handleSaveMemory(context, args)
+                    "recall_memory" -> AssistantToolHandlers.handleRecallMemory(context, args)
+                    "get_usage_insights" -> AssistantToolHandlers.handleGetUsageInsights(context, args)
+                    "read_action_journal" -> AssistantToolHandlers.handleReadActionJournal(context, args)
                     else -> null
                 }
             },

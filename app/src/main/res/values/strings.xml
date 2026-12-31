@@ -122,4 +122,22 @@
     <string name="voice_modify_app_hint_off">Blocked · Spoken voice commands cannot change app settings.</string>
     <string name="voice_modify_typed_blocked">App changes are allowed by spoken voice command only.</string>
     <string name="app_theme_logo_preview_label">Logo &amp; app theme preview</string>
+    <string name="label_system_access_memory">System Access &amp; Memory</string>
+    <string name="system_access_screen_title">System Access &amp; Memory</string>
+    <string name="system_access_screen_subtitle">Controls, files, alerts, journal &amp; memory</string>
+    <string name="system_access_row_subtitle">Wi-Fi, SAF files, alerts, memory &amp; journal</string>
+    <string name="section_quick_system_controls">QUICK SYSTEM CONTROLS</string>
+    <string name="section_granted_files">USER-GRANTED FILES (SAF)</string>
+    <string name="section_proactive_notifications">PROACTIVE NOTIFICATIONS</string>
+    <string name="section_long_term_memory">LONG-TERM MEMORY</string>
+    <string name="section_usage_insights">ADAPTIVE USAGE PATTERNS</string>
+    <string name="section_action_journal">RECENT ACTION JOURNAL</string>
+    <string name="saf_privacy_note">Uses Android’s system document picker with zero broad storage permissions.</string>
+    <string name="proactive_notif_note">Opt-in local triage, auto-dismiss, and snooze rules. Off by default.</string>
+    <string name="action_grant_folder">Grant Folder</string>
+    <string name="action_grant_file">Grant File</string>
+    <string name="action_clear_journal">Clear Journal</string>
+    <string name="action_add_rule">Add Rule</string>
+    <string name="action_add_memory">Save Fact</string>
+    <string name="label_local_only_sync_note">Local-only storage (cloud sync requires Firebase).</string>
 </resources>

@@ -128,6 +128,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
@@ -535,6 +536,10 @@ class SessionController(application: Application) : AndroidViewModel(application
             WakeWordService.start(appContext)
         }
         viewModelScope.launch(Dispatchers.IO) {
+            com.example.core.system.SafFileAccessStore.load(appContext)
+            com.example.core.system.NotificationRulesStore.load(appContext)
+            com.example.core.memory.AssistantContextJournal.load(appContext)
+            com.example.core.memory.LongTermMemoryStore.load(appContext)
             AlarmPlanner.rescheduleAll(appContext)
             _uiState.update { it.copy(watcherServiceRunning = TriggerWatcherService.isRunning) }
         }
@@ -2016,17 +2021,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                     _uiState.update { it.copy(watcherServiceRunning = TriggerWatcherService.isRunning) }
                 }
             },
-            onCustomTool = { name, args ->
-                when (name) {
-                    "read_notifications" -> AssistantToolHandlers.handleReadNotifications(appContext, args)
-                    "reply_notification" -> AssistantToolHandlers.handleReplyNotification(appContext, args)
-                    "draft_sms" -> AssistantToolHandlers.handleDraftSms(appContext, args)
-                    "open_permission_settings" -> AssistantToolHandlers.handleOpenPermissionSettings(appContext, args)
-                    "ask_other_ai_screenshot" -> AssistantToolHandlers.handleAskOtherAiScreenshot(appContext, args)
-                    "save_lesson" -> AssistantToolHandlers.handleSaveLesson(appContext, args)
-                    else -> null
-                }
-            },
+            onCustomTool = { name, args -> handleSharedCustomTool(name, args) },
             onEnterRest = {
                 viewModelScope.launch { stopSession() }
             },
@@ -2043,6 +2038,7 @@ class SessionController(application: Application) : AndroidViewModel(application
             stepLearner = stepLearningEngine,
             externalAssistantSettingsProvider = { ExternalAssistantPrefs.current(appContext) },
             onAskApiAssistant = { req -> apiAssistantRunner.ask(req) },
+            screenChanges = StardiveAccessibilityService.screenChanges,
         )
         liveRunner = runner
 
@@ -2053,9 +2049,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                     voiceName = VoiceOutputStore.current(appContext).geminiLiveVoice,
                     systemInstruction = LivePhoneTools.systemInstruction(
                         neuralGuidance = stepLearningEngine.buildPromptGuidance(null),
-                        personalizationGuidance = PersonalizationStore.buildPromptGuidance(
-                            PersonalizationStore.current(appContext),
-                        ),
+                        personalizationGuidance = buildEnrichedContextGuidance(),
                         replyLanguageGuidance = VoiceOutputStore.buildReplyLanguageGuidance(appContext),
                     ),
                     tools = LivePhoneTools.declarations(),
@@ -2211,17 +2205,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                     _uiState.update { it.copy(watcherServiceRunning = TriggerWatcherService.isRunning) }
                 }
             },
-            onCustomTool = { name, args ->
-                when (name) {
-                    "read_notifications" -> AssistantToolHandlers.handleReadNotifications(appContext, args)
-                    "reply_notification" -> AssistantToolHandlers.handleReplyNotification(appContext, args)
-                    "draft_sms" -> AssistantToolHandlers.handleDraftSms(appContext, args)
-                    "open_permission_settings" -> AssistantToolHandlers.handleOpenPermissionSettings(appContext, args)
-                    "ask_other_ai_screenshot" -> AssistantToolHandlers.handleAskOtherAiScreenshot(appContext, args)
-                    "save_lesson" -> AssistantToolHandlers.handleSaveLesson(appContext, args)
-                    else -> null
-                }
-            },
+            onCustomTool = { name, args -> handleSharedCustomTool(name, args) },
             onEnterRest = {
                 viewModelScope.launch { stopSession() }
             },
@@ -2239,7 +2223,7 @@ class SessionController(application: Application) : AndroidViewModel(application
             externalAssistantSettingsProvider = { ExternalAssistantPrefs.current(appContext) },
             onAskApiAssistant = { req -> apiAssistantRunner.ask(req) },
             personalizationGuidanceProvider = {
-                PersonalizationStore.buildPromptGuidance(PersonalizationStore.current(appContext))
+                buildEnrichedContextGuidance()
             },
             replyLanguageGuidanceProvider = {
                 VoiceOutputStore.buildReplyLanguageGuidance(appContext)
@@ -2558,6 +2542,131 @@ class SessionController(application: Application) : AndroidViewModel(application
         } else {
             true
         }
+
+    private fun buildEnrichedContextGuidance(): String = buildString {
+        val personal = PersonalizationStore.buildPromptGuidance(PersonalizationStore.current(appContext))
+        val memory = com.example.core.memory.LongTermMemoryStore.buildPromptGuidance(appContext)
+        val notif = com.example.core.system.NotificationRulesStore.buildPromptGuidance(
+            com.example.core.system.NotificationRulesStore.current(appContext),
+        )
+        val journal = com.example.core.memory.AssistantContextJournal.buildPromptSummary(appContext, maxEntries = 16)
+        listOf(personal, memory, notif, journal)
+            .filter { it.isNotBlank() }
+            .forEachIndexed { idx, block ->
+                if (idx > 0) append("\n        - ")
+                append(block)
+            }
+    }
+
+    private suspend fun handleSharedCustomTool(name: String, args: JSONObject): JSONObject? {
+        return when (name) {
+            "read_notifications" -> AssistantToolHandlers.handleReadNotifications(appContext, args)
+            "reply_notification" -> AssistantToolHandlers.handleReplyNotification(appContext, args)
+            "draft_sms" -> AssistantToolHandlers.handleDraftSms(appContext, args)
+            "open_permission_settings" -> AssistantToolHandlers.handleOpenPermissionSettings(appContext, args)
+            "ask_other_ai_screenshot" -> AssistantToolHandlers.handleAskOtherAiScreenshot(appContext, args)
+            "save_lesson" -> AssistantToolHandlers.handleSaveLesson(appContext, args)
+            "toggle_system_setting" -> AssistantToolHandlers.handleToggleSystemSetting(appContext, args)
+            "update_assistant_setting" -> handleUpdateAssistantSetting(args)
+            "search_granted_files" -> AssistantToolHandlers.handleSearchGrantedFiles(appContext, args)
+            "read_granted_file" -> AssistantToolHandlers.handleReadGrantedFile(appContext, args)
+            "manage_notifications" -> AssistantToolHandlers.handleManageNotifications(appContext, args)
+            "save_memory" -> AssistantToolHandlers.handleSaveMemory(appContext, args)
+            "recall_memory" -> AssistantToolHandlers.handleRecallMemory(appContext, args)
+            "get_usage_insights" -> AssistantToolHandlers.handleGetUsageInsights(appContext, args)
+            "read_action_journal" -> AssistantToolHandlers.handleReadActionJournal(appContext, args)
+            else -> null
+        }
+    }
+
+    private fun handleUpdateAssistantSetting(args: JSONObject): JSONObject {
+        val key = args.optString("setting").trim().lowercase().replace("-", "_").replace(" ", "_")
+        val rawVal = args.optString("value").trim()
+        val valLower = rawVal.lowercase()
+        val asBool = valLower == "true" || valLower == "on" || valLower == "enable" || valLower == "enabled" || valLower == "yes" || valLower == "1"
+
+        val message = when (key) {
+            "theme", "app_theme", "color" -> {
+                val id = AppThemeId.fromWire(valLower)
+                AppThemeStore.selectTheme(appContext, id)
+                "Updated app theme to ${id.name.lowercase().replaceFirstChar { it.uppercase() }}."
+            }
+            "engine_mode", "engine", "mode" -> {
+                val target = EngineMode.fromWire(valLower)
+                if (_uiState.value.canConfigure) {
+                    setEngineMode(target)
+                } else {
+                    prefs.edit().putString(KEY_ENGINE_MODE, target.wire).apply()
+                    _uiState.update { it.copy(engineMode = target) }
+                }
+                "Switched engine mode to ${target.title}."
+            }
+            "interaction_mode" -> {
+                val mode = if (valLower.contains("hint")) InteractionMode.HINT else InteractionMode.ACT
+                setInteractionMode(mode)
+                "Switched interaction mode to ${mode.name.lowercase().replaceFirstChar { it.uppercase() }}."
+            }
+            "skip_countdowns", "skip_action_countdowns" -> {
+                setSkipActionCountdowns(asBool)
+                OfflineModeStore.setSkipActionCountdowns(appContext, asBool)
+                if (asBool) "Action countdowns skipped." else "Action countdowns enabled."
+            }
+            "hybrid_fallback", "hybrid_protected_fallback" -> {
+                OfflineModeStore.setHybridProtectedFallback(appContext, asBool)
+                if (asBool) "Hybrid offline fallback enabled." else "Hybrid offline fallback disabled."
+            }
+            "speak_replies", "voice_replies" -> {
+                VoiceOutputStore.setSpeakRepliesInStaticModes(appContext, asBool)
+                if (asBool) "Spoken replies enabled." else "Spoken replies muted."
+            }
+            "wifi_only_downloads", "wifi_only" -> {
+                OfflineModeStore.setWifiOnlyDownloads(appContext, asBool)
+                if (asBool) "Wi-Fi only downloads enabled." else "Wi-Fi only downloads disabled."
+            }
+            "speech_rate", "voice_speed" -> {
+                val rate = rawVal.removeSuffix("x").toFloatOrNull()?.coerceIn(0.6f, 1.8f)
+                    ?: return JSONObject().put("status", "error").put("error", "speech_rate must be a number between 0.6 and 1.8.")
+                VoiceOutputStore.setSpeechRate(appContext, rate)
+                "Updated speech speed to ${rate}x."
+            }
+            "proactive_notifications", "notification_triage" -> {
+                com.example.core.system.NotificationRulesStore.setEnabled(appContext, asBool)
+                if (asBool) "Proactive notification management enabled." else "Proactive notification management disabled."
+            }
+            "personalization" -> {
+                PersonalizationStore.setEnabled(appContext, asBool)
+                if (asBool) "Personalization enabled." else "Personalization disabled."
+            }
+            "navigate", "open_screen", "screen" -> {
+                val route = when {
+                    valLower.contains("system") || valLower.contains("file") || valLower.contains("memory") || valLower.contains("journal") -> "system_access"
+                    valLower.contains("permission") -> "permissions"
+                    valLower.contains("task") -> "tasks"
+                    valLower.contains("learning") -> "learning"
+                    valLower.contains("personal") -> "personalization"
+                    valLower.contains("voice") -> "voice_output"
+                    valLower.contains("offline") -> "offline_mode/MODELS"
+                    valLower.contains("wake") -> "wake_word"
+                    valLower.contains("api") -> "api_setup"
+                    valLower.contains("setting") -> "settings"
+                    else -> "home"
+                }
+                _navEvents.tryEmit(route)
+                "Opened $route."
+            }
+            else -> return JSONObject()
+                .put("status", "unsupported_setting")
+                .put("setting", key)
+                .put("message", "Supported: theme, engine_mode, interaction_mode, skip_countdowns, hybrid_fallback, speak_replies, wifi_only_downloads, speech_rate, proactive_notifications, personalization, navigate.")
+        }
+        com.example.core.memory.AssistantContextJournal.recordToolAction(appContext, "update_assistant_setting", "$key=$rawVal", "OK")
+        com.example.core.memory.LongTermMemoryStore.recordUsagePattern(appContext, "Setting: $key")
+        return JSONObject()
+            .put("status", "updated")
+            .put("setting", key)
+            .put("value", rawVal)
+            .put("message", message)
+    }
 
     override fun onCleared() {
         StardiveSessionService.onStopRequested = null

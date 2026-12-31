@@ -204,10 +204,26 @@ interface ActionModel {
     fun actions(request: ModelRequest): Flow<ModelEvent>
 }
 
+/** Lightweight notification emitted whenever the foreground screen or window updates. */
+data class ScreenChangeEvent(
+    val revision: Long = 0L,
+    val packageName: String = "",
+    val className: String = "",
+    val isWindowTransition: Boolean = false,
+    val timestampMs: Long = 0L,
+)
+
 interface PhoneControl {
     suspend fun observe(includeImage: Boolean): Observation
     suspend fun observeApprovedSensitive(includeImage: Boolean = false): Observation = observe(includeImage)
     suspend fun perform(action: Action, decidedFrom: Observation)
+    /** Monotonic counter incremented when the active screen/window changes; 0 if unsupported. */
+    fun screenRevision(): Long = 0L
+    /**
+     * Retries a tap directly via a real touch gesture on the live matched control's visible center.
+     * Used when ACTION_CLICK returned true without producing a visible UI change (common in Compose/RN/Flutter).
+     */
+    suspend fun retryTapAsGesture(action: Action, decidedFrom: Observation): Boolean = false
     suspend fun openAppWithFallback(
         appName: String,
         decidedFrom: Observation,

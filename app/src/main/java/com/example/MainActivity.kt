@@ -55,6 +55,7 @@ import com.example.ui.screens.PersonalizationScreen
 import com.example.ui.screens.ProviderPickerScreen
 import com.example.ui.screens.RecentTapsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SystemAccessScreen
 import com.example.ui.screens.TasksScreen
 import com.example.ui.screens.VoiceOutputScreen
 import com.example.ui.screens.WakeWordScreen
@@ -286,6 +287,13 @@ class MainActivity : ComponentActivity() {
                                 navController.navigate("$ROUTE_OFFLINE_MODE/${tab.name}")
                             },
                             onOpenPermissions = { navController.navigate(ROUTE_PERMISSIONS) },
+                            onOpenSystemAccess = { navController.navigate(ROUTE_SYSTEM_ACCESS) },
+                        )
+                    }
+
+                    composable(ROUTE_SYSTEM_ACCESS) {
+                        SystemAccessScreen(
+                            onBack = { navController.popBackStack() },
                         )
                     }
 
@@ -579,5 +587,6 @@ class MainActivity : ComponentActivity() {
         const val ROUTE_PERMISSIONS = "permissions"
         const val ROUTE_API_SETUP = "api_setup"
         const val ROUTE_MODEL_SPEC = "model_specification"
+        const val ROUTE_SYSTEM_ACCESS = "system_access"
     }
 }

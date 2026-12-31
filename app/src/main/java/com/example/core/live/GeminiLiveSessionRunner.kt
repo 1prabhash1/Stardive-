@@ -8,6 +8,7 @@ import com.example.core.protocol.ExternalAssistantSettings
 import com.example.core.protocol.InteractionMode
 import com.example.core.protocol.Observation
 import com.example.core.protocol.PhoneControl
+import com.example.core.protocol.ScreenChangeEvent
 import com.example.core.protocol.ScreenDrawingShape
 import com.example.core.protocol.ScreenElement
 import com.example.core.protocol.ScreenHintBox
@@ -16,14 +17,20 @@ import com.example.core.safety.ScreenPrivacyGuard
 import com.example.core.safety.VoiceConfirmationParser
 import com.example.speech.EchoGuard
 import com.example.speech.LiveAudioPlayer
+import android.graphics.BitmapFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Coordinates Gemini Live WebSocket events, audio playback, barge-in interruption,
@@ -67,8 +74,11 @@ class GeminiLiveSessionRunner(
     private val stepLearner: StepLearningEngine? = null,
     private val externalAssistantSettingsProvider: (() -> ExternalAssistantSettings)? = null,
     private val onAskApiAssistant: (suspend (ApiAssistantRequest) -> ApiAssistantResult)? = null,
+    private val screenChanges: StateFlow<ScreenChangeEvent>? = null,
 ) {
     private var eventJob: Job? = null
+    private var screenWatchJob: Job? = null
+    private var screenHeartbeatJob: Job? = null
     private var commandContextJob: Job? = null
     private var postWorkCheckJob: Job? = null
     private val activeToolJobs = ConcurrentHashMap<String, Job>()
@@ -77,6 +87,26 @@ class GeminiLiveSessionRunner(
 
     @Volatile
     private var lastObservation: Observation? = null
+
+    @Volatile
+    private var lastObsRevision: Long = 0L
+
+    @Volatile
+    private var lastSentFrameMs: Long = 0L
+
+    @Volatile
+    private var lastSentFrameSignature: String = ""
+
+    @Volatile
+    private var lastSentFrameSamples: IntArray? = null
+
+    @Volatile
+    private var lastSentPackage: String = ""
+
+    @Volatile
+    private var speechRefreshSentForTurn: Boolean = false
+
+    private val captureCounter = AtomicLong(0L)
 
     private val inputCaptionBuffer = StringBuilder()
     private val outputCaptionBuffer = StringBuilder()
@@ -150,6 +180,14 @@ class GeminiLiveSessionRunner(
         recentUserUtterances.clear()
         turnAssistantReplyBuffer.clear()
         progressGuard.reset()
+        lastObservation = null
+        lastObsRevision = 0L
+        lastSentFrameMs = 0L
+        lastSentFrameSignature = ""
+        lastSentFrameSamples = null
+        lastSentPackage = ""
+        speechRefreshSentForTurn = false
+        stopScreenWatchers()
         eventJob?.cancel()
         eventJob = scope.launch(Dispatchers.IO) {
             client.events.collect { event ->
@@ -160,8 +198,10 @@ class GeminiLiveSessionRunner(
             client.connect(config)
             isConnected.set(true)
             audioPlayer.start(scope)
+            startScreenWatchers()
         } catch (e: Throwable) {
             isConnected.set(false)
+            stopScreenWatchers()
             eventJob?.cancel()
             eventJob = null
             audioPlayer.stop()
@@ -243,22 +283,154 @@ class GeminiLiveSessionRunner(
     }
 
     private suspend fun captureSafeInitialObservation(): Observation? {
+        val revBefore = phone.screenRevision()
         val raw = runCatching { phone.observe(includeImage = true) }.getOrNull() ?: return null
-        return ScreenPrivacyGuard.sanitizeObservation(raw, allowSensitiveApproved = false)
+        val safe = ScreenPrivacyGuard.sanitizeObservation(raw, allowSensitiveApproved = false)
+        lastObsRevision = maxOf(revBefore, phone.screenRevision())
+        return safe
+    }
+
+    private fun startScreenWatchers() {
+        stopScreenWatchers()
+        // Immediately seed Gemini Live with the active screen the moment the session starts.
+        scope.launch(Dispatchers.IO) {
+            delay(180L)
+            if (isConnected.get()) {
+                captureAndPushFrameIfChanged(forceSend = true)
+            }
+        }
+        val changesFlow = screenChanges
+        if (changesFlow != null) {
+            screenWatchJob = scope.launch(Dispatchers.IO) {
+                var seenRev = changesFlow.value.revision
+                changesFlow.collectLatest { ev ->
+                    if (!isConnected.get()) return@collectLatest
+                    if (ev.revision <= seenRev) return@collectLatest
+                    seenRev = ev.revision
+                    // The instant the foreground app changes, invalidate the stale observation so
+                    // clicks/descriptions can never use the old app during the transition window.
+                    if (ev.isWindowTransition && ev.packageName.isNotBlank() && lastSentPackage.isNotBlank() && ev.packageName != lastSentPackage) {
+                        lastObservation = null
+                    }
+                    // Wait briefly for transition animations / WebView paints to settle before capturing.
+                    delay(if (ev.isWindowTransition) WINDOW_SETTLE_DELAY_MS else CONTENT_SETTLE_DELAY_MS)
+                    if (!isConnected.get()) return@collectLatest
+                    captureAndPushFrameIfChanged(
+                        forceSend = ev.isWindowTransition && ev.packageName != lastSentPackage,
+                    )
+                }
+            }
+        }
+        // Lightweight fallback heartbeat for WebViews, videos, canvases & games that skip accessibility events.
+        screenHeartbeatJob = scope.launch(Dispatchers.IO) {
+            while (isActive && isConnected.get()) {
+                delay(HEARTBEAT_POLL_INTERVAL_MS)
+                if (!isConnected.get()) break
+                if (activeToolJobs.isNotEmpty()) continue
+                val sinceLastPush = System.currentTimeMillis() - lastSentFrameMs
+                if (sinceLastPush < HEARTBEAT_MIN_GAP_MS) continue
+                captureAndPushFrameIfChanged(forceSend = false)
+            }
+        }
+    }
+
+    private fun stopScreenWatchers() {
+        screenWatchJob?.cancel()
+        screenWatchJob = null
+        screenHeartbeatJob?.cancel()
+        screenHeartbeatJob = null
+    }
+
+    private suspend fun captureAndPushFrameIfChanged(forceSend: Boolean) {
+        if (!isConnected.get()) return
+        val mySeq = captureCounter.incrementAndGet()
+        val revBefore = phone.screenRevision()
+        val raw = runCatching { phone.observe(includeImage = true) }.getOrNull() ?: return
+        if (!isConnected.get()) return
+        // Drop out-of-order capture if a newer capture already started.
+        if (mySeq < captureCounter.get()) return
+        val safeObs = ScreenPrivacyGuard.sanitizeObservation(raw, allowSensitiveApproved = false)
+        val revAfter = maxOf(revBefore, phone.screenRevision())
+        lastObservation = safeObs
+        lastObsRevision = revAfter
+
+        if (safeObs.privacyBlockedReason != null) {
+            // Clear visual dedup state so returning from a protected screen always pushes a fresh frame.
+            lastSentFrameSignature = ""
+            lastSentFrameSamples = null
+            lastSentPackage = safeObs.appPackage
+            return
+        }
+
+        val jpeg = safeObs.jpegBytes ?: return
+        if (jpeg.isEmpty()) return
+        val sig = buildFrameUiSignature(safeObs)
+        val samples = sampleFrameLuma(jpeg)
+        val visualChanged = hasSignificantVisualDelta(lastSentFrameSamples, samples)
+        val uiChanged = sig != lastSentFrameSignature || safeObs.appPackage != lastSentPackage
+        if (forceSend || uiChanged || visualChanged) {
+            if (client.sendScreenImage(jpeg)) {
+                lastSentFrameMs = System.currentTimeMillis()
+                lastSentFrameSignature = sig
+                lastSentFrameSamples = samples
+                lastSentPackage = safeObs.appPackage
+            }
+        }
+    }
+
+    private fun buildFrameUiSignature(obs: Observation): String {
+        val sample = obs.elements
+            .take(30)
+            .joinToString("|") { "${it.label.take(18)}@${it.x.toInt()},${it.y.toInt()}" }
+        return "${obs.appPackage}#${obs.elements.size}#${obs.keyboardVisible}#$sample"
+    }
+
+    /** Samples a 16x9 luma grid from a JPEG frame so pixel-only screen changes (WebView/video/canvas) are detected cleanly. */
+    private fun sampleFrameLuma(jpeg: ByteArray): IntArray? = runCatching {
+        val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
+        val bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts) ?: return null
+        try {
+            val cols = 16
+            val rows = 9
+            val out = IntArray(cols * rows)
+            var idx = 0
+            for (r in 0 until rows) {
+                val y = ((r + 0.5f) * bmp.height / rows).toInt().coerceIn(0, bmp.height - 1)
+                for (c in 0 until cols) {
+                    val x = ((c + 0.5f) * bmp.width / cols).toInt().coerceIn(0, bmp.width - 1)
+                    val p = bmp.getPixel(x, y)
+                    val red = (p shr 16) and 0xFF
+                    val green = (p shr 8) and 0xFF
+                    val blue = p and 0xFF
+                    out[idx++] = (red * 3 + green * 6 + blue) / 10
+                }
+            }
+            out
+        } finally {
+            bmp.recycle()
+        }
+    }.getOrNull()
+
+    private fun hasSignificantVisualDelta(prev: IntArray?, next: IntArray?): Boolean {
+        if (next == null) return false
+        if (prev == null || prev.size != next.size) return true
+        var changedCells = 0
+        var totalDiff = 0
+        for (i in next.indices) {
+            val d = kotlin.math.abs(prev[i] - next[i])
+            totalDiff += d
+            if (d >= 16) changedCells++
+        }
+        val avgDiff = totalDiff.toFloat() / next.size
+        return avgDiff >= 4.5f || changedCells >= 8
     }
 
     private fun launchInitialScreenshotCapture(epochSnapshot: Long) {
         commandContextJob?.cancel()
         commandContextJob = scope.launch(Dispatchers.IO) {
             try {
-                val safeObs = captureSafeInitialObservation() ?: return@launch
                 if (!isConnected.get() || commandEpoch != epochSnapshot) return@launch
-                if (!toolCalledThisTurn || lastObservation == null) {
-                    lastObservation = safeObs
-                }
-                if (safeObs.privacyBlockedReason == null) {
-                    safeObs.jpegBytes?.takeIf { it.isNotEmpty() }?.let { client.sendScreenImage(it) }
-                }
+                captureAndPushFrameIfChanged(forceSend = true)
             } catch (_: CancellationException) {
                 // Superseded by a newer command or stop.
             }
@@ -283,11 +455,12 @@ class GeminiLiveSessionRunner(
         synchronized(recentUserUtterances) {
             if (recentUserUtterances.lastOrNull() != clean) {
                 recentUserUtterances.add(clean)
-                while (recentUserUtterances.size > 3) {
+                while (recentUserUtterances.size > 20) {
                     recentUserUtterances.removeAt(0)
                 }
             }
         }
+        com.example.core.memory.AssistantContextJournal.recordUserCommand(null, clean)
         toolCalledThisTurn = false
         stallNudgeSentForCurrentCommand = false
         lastOpenedBareBrowserOnly = false
@@ -329,6 +502,7 @@ class GeminiLiveSessionRunner(
 
     fun stop() {
         isConnected.set(false)
+        stopScreenWatchers()
         commandContextJob?.cancel()
         commandContextJob = null
         postWorkCheckJob?.cancel()
@@ -355,6 +529,17 @@ class GeminiLiveSessionRunner(
             is LiveServerEvent.InputTranscription -> {
                 if (event.text.isNotEmpty()) {
                     inputCaptionBuffer.append(event.text)
+                    // Refresh the screen image as soon as the user starts speaking so Gemini Live
+                    // is already looking at the NEW screen before the sentence even finishes.
+                    if (!speechRefreshSentForTurn && isConnected.get()) {
+                        speechRefreshSentForTurn = true
+                        val revNow = phone.screenRevision()
+                        if (revNow != lastObsRevision || System.currentTimeMillis() - lastSentFrameMs > 600L) {
+                            scope.launch(Dispatchers.IO) {
+                                captureAndPushFrameIfChanged(forceSend = true)
+                            }
+                        }
+                    }
                 }
                 val currentText = inputCaptionBuffer.toString().trim()
                 if (currentText.isNotEmpty() && isAwaitingConfirmation()) {
@@ -362,6 +547,7 @@ class GeminiLiveSessionRunner(
                     if (decision != null) {
                         onInputTranscript(currentText, true)
                         inputCaptionBuffer.clear()
+                        speechRefreshSentForTurn = false
                         onVoiceConfirmation(decision == VoiceConfirmationParser.Decision.ACCEPT)
                         return
                     }
@@ -372,6 +558,7 @@ class GeminiLiveSessionRunner(
                     onInputTranscript(currentText, true)
                 }
                 if (event.finished) {
+                    speechRefreshSentForTurn = false
                     val cmd = currentText
                     inputCaptionBuffer.clear()
                     if (cmd.isNotEmpty()) {
@@ -443,11 +630,12 @@ class GeminiLiveSessionRunner(
                             synchronized(recentUserUtterances) {
                                 if (recentUserUtterances.lastOrNull() != flushedCmd) {
                                     recentUserUtterances.add(flushedCmd)
-                                    while (recentUserUtterances.size > 3) {
+                                    while (recentUserUtterances.size > 20) {
                                         recentUserUtterances.removeAt(0)
                                     }
                                 }
                             }
+                            com.example.core.memory.AssistantContextJournal.recordUserCommand(null, flushedCmd)
                         } else if (flushedCmd != lastUserCommand) {
                             onNewUserCommand(flushedCmd)
                         }
@@ -685,6 +873,18 @@ class GeminiLiveSessionRunner(
                                 },
                             )
                             val toolStatus = result.optString("status")
+                            val actionTarget = call.args.optString("target")
+                                .ifBlank { call.args.optString("app") }
+                                .ifBlank { call.args.optString("setting") }
+                                .ifBlank { call.args.optString("key") }
+                                .ifBlank { call.args.optString("url") }
+                            com.example.core.memory.AssistantContextJournal.recordToolAction(
+                                context = null,
+                                toolName = call.name,
+                                target = actionTarget,
+                                status = toolStatus.ifBlank { "ok" },
+                                appPackage = lastObservation?.appPackage.orEmpty(),
+                            )
                             if (toolStatus == "target_not_found" || toolStatus == "user_declined") {
                                 lastToolBlockedOrDeclined = true
                             } else if (call.name != "read_screen" && !toolStatus.contains("error", ignoreCase = true)) {
@@ -875,6 +1075,10 @@ class GeminiLiveSessionRunner(
         }
 
         private const val MAX_COMPOUND_NUDGES = 2
+        private const val WINDOW_SETTLE_DELAY_MS = 320L
+        private const val CONTENT_SETTLE_DELAY_MS = 480L
+        private const val HEARTBEAT_POLL_INTERVAL_MS = 2_200L
+        private const val HEARTBEAT_MIN_GAP_MS = 1_800L
 
         private val FOLLOW_UP_ACTION_TOOLS = setOf(
             "tap",
@@ -994,7 +1198,8 @@ class GeminiLiveSessionRunner(
                 .joinToString("; ") { el -> "${el.kind}:\"${el.label.ifBlank { el.identifier }.take(32)}\"" }
             val safeSummary = ScreenPrivacyGuard.wrapUntrustedData("app=$pkg; keyboard=${obs.keyboardVisible}; visible=[$visible]")
             return "$command\n\n" +
-                "[INITIAL SCREEN SNAPSHOT ATTACHED — Analyze the attached screenshot and current screen state FIRST before calling home or open_app. " +
+                "[CURRENT LIVE SCREEN SNAPSHOT ATTACHED — This replaces any older screen you saw earlier. " +
+                "Describe and act ONLY on this newest screenshot and element list below, never an old screen. " +
                 "If the target app/chat/page is already open, continue directly from here instead of restarting from Home.]\n" +
                 safeSummary
         }

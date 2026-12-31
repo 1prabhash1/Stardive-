@@ -81,6 +81,7 @@ class CustomProviderSessionRunner(
     private val conversationHistory = mutableListOf<JSONObject>()
     private val progressGuard = ScreenProgressGuard()
     private val recentUserUtterances = mutableListOf<String>()
+    private val compactedHistoryNotes = mutableListOf<String>()
     private val stopped = AtomicBoolean(false)
 
     @Volatile
@@ -133,7 +134,8 @@ class CustomProviderSessionRunner(
         onPartialCaption("")
         onUtterance("You: $userText")
         recentUserUtterances.add(userText)
-        while (recentUserUtterances.size > 4) recentUserUtterances.removeAt(0)
+        while (recentUserUtterances.size > MAX_RECENT_UTTERANCES) recentUserUtterances.removeAt(0)
+        com.example.core.memory.AssistantContextJournal.recordUserCommand(null, userText)
         progressGuard.reset()
 
         val unrestricted = config.unrestrictedMode
@@ -269,6 +271,7 @@ class CustomProviderSessionRunner(
                         if (executedTools.isNotEmpty()) "Done (${executedTools.distinct().joinToString(", ")})." else "Completed."
                     }
                     conversationHistory.add(JSONObject().put("role", "assistant").put("content", finalMsg))
+                    com.example.core.memory.AssistantContextJournal.recordAssistantReply(null, finalMsg)
                     trimHistory()
                     onAssistantReply(finalMsg)
                     val baseModelLabel = config.modelId.ifBlank { config.providerName }
@@ -337,6 +340,18 @@ class CustomProviderSessionRunner(
                         },
                     )
                     val toolStatus = result.optString("status")
+                    val actionTarget = call.args.optString("target")
+                        .ifBlank { call.args.optString("app") }
+                        .ifBlank { call.args.optString("setting") }
+                        .ifBlank { call.args.optString("key") }
+                        .ifBlank { call.args.optString("url") }
+                    com.example.core.memory.AssistantContextJournal.recordToolAction(
+                        context = null,
+                        toolName = call.name,
+                        target = actionTarget,
+                        status = toolStatus.ifBlank { "ok" },
+                        appPackage = lastObservation?.appPackage.orEmpty(),
+                    )
                     if (toolStatus == "target_not_found" || toolStatus == "user_declined") {
                         lastToolBlockedOrDeclined = true
                     } else if (call.name != "read_screen" && !toolStatus.contains("error", ignoreCase = true)) {
@@ -415,8 +430,29 @@ class CustomProviderSessionRunner(
                 )
             }
         }
+        val journalBlock = com.example.core.memory.AssistantContextJournal.buildPromptSummary()
+        val compactedBlock = if (compactedHistoryNotes.isNotEmpty()) {
+            "\n\nEARLIER SESSION SUMMARY (compacted to keep long context):\n" +
+                compactedHistoryNotes.takeLast(14).joinToString("\n") { "- $it" }
+        } else {
+            ""
+        }
         val arr = JSONArray()
-        arr.put(JSONObject().put("role", "system").put("content", baseInstruction))
+        arr.put(
+            JSONObject().put(
+                "role",
+                "system",
+            ).put(
+                "content",
+                buildString {
+                    append(baseInstruction)
+                    if (journalBlock.isNotBlank()) {
+                        append("\n\n").append(journalBlock)
+                    }
+                    append(compactedBlock)
+                }
+            )
+        )
         for (msg in conversationHistory) {
             arr.put(msg)
         }
@@ -432,7 +468,7 @@ class CustomProviderSessionRunner(
             append(userText)
             if (obs != null) {
                 val obsSummary = LivePhoneTools.observationJson(obs, interactionModeProvider())
-                append("\n\nINITIAL SCREEN SNAPSHOT (analyze this current screen FIRST before calling home or open_app; if the target app/chat is already open, continue from here instead of restarting from Home):\n")
+                append("\n\nCURRENT LIVE SCREEN SNAPSHOT (replaces any earlier screen you saw — describe and act ONLY on this newest screen; if the target app/chat is already open, continue from here instead of restarting from Home):\n")
                 append(obsSummary.toString())
             }
         }
@@ -484,7 +520,11 @@ class CustomProviderSessionRunner(
 
     private fun trimHistory() {
         while (conversationHistory.size > MAX_HISTORY_MESSAGES) {
-            conversationHistory.removeAt(0)
+            val dropped = conversationHistory.removeAt(0)
+            summarizeDroppedMessage(dropped)?.let { note ->
+                compactedHistoryNotes.add(note)
+                while (compactedHistoryNotes.size > 20) compactedHistoryNotes.removeAt(0)
+            }
         }
         // Ensure trimmed history never starts with an orphaned "tool" response message.
         while (conversationHistory.isNotEmpty() && conversationHistory.first().optString("role") == "tool") {
@@ -492,9 +532,31 @@ class CustomProviderSessionRunner(
         }
     }
 
+    private fun summarizeDroppedMessage(msg: JSONObject): String? {
+        val role = msg.optString("role")
+        val content = when (val raw = msg.opt("content")) {
+            is String -> raw.trim()
+            is JSONArray -> (0 until raw.length()).mapNotNull { i ->
+                raw.optJSONObject(i)?.optString("text")?.takeIf { it.isNotBlank() }
+            }.joinToString(" ").trim()
+            else -> ""
+        }
+        if (content.isBlank() || content.startsWith("Updated screen snapshot:") || content.startsWith("Burst photos")) {
+            return null
+        }
+        val snippet = content.lineSequence().firstOrNull().orEmpty().take(110)
+        return when (role) {
+            "user" -> "User: $snippet"
+            "assistant" -> "You: $snippet"
+            "tool" -> "Tool: $snippet"
+            else -> null
+        }
+    }
+
     companion object {
-        private const val MAX_TOOL_STEPS = 20
-        private const val MAX_HISTORY_MESSAGES = 24
+        private const val MAX_TOOL_STEPS = 30
+        private const val MAX_HISTORY_MESSAGES = 64
+        private const val MAX_RECENT_UTTERANCES = 16
 
         internal data class ParsedToolCall(
             val id: String,

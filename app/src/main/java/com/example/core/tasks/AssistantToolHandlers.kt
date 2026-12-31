@@ -393,4 +393,139 @@ object AssistantToolHandlers {
             JSONObject().put("status", "rejected_unsafe").put("error", "Lessons cannot override safety checks or confirmations.")
         }
     }
+
+    fun handleToggleSystemSetting(context: Context, args: JSONObject): JSONObject {
+        val setting = args.optString("setting").trim()
+        val action = args.optString("action", "toggle").trim()
+        val value = if (args.has("value") && !args.isNull("value")) args.optInt("value") else null
+        return com.example.core.system.SystemControlHelper.executeToggle(
+            context = context,
+            setting = setting,
+            action = action,
+            value = value,
+        )
+    }
+
+    fun handleSearchGrantedFiles(context: Context, args: JSONObject): JSONObject {
+        val query = args.optString("query").trim()
+        val limit = args.optInt("limit", 20)
+        return com.example.core.system.SafFileAccessStore.searchGrantedFiles(context, query, limit)
+    }
+
+    fun handleReadGrantedFile(context: Context, args: JSONObject): JSONObject {
+        val uri = args.optString("uri").trim()
+        val maxChars = args.optInt("max_chars", 6000)
+        return com.example.core.system.SafFileAccessStore.readGrantedFile(context, uri, maxChars)
+    }
+
+    fun handleManageNotifications(context: Context, args: JSONObject): JSONObject {
+        val action = args.optString("action").trim().lowercase()
+        val store = com.example.core.system.NotificationRulesStore
+        return when (action) {
+            "digest", "summary", "list" -> store.buildDigestJson(args.optInt("limit", 15))
+            "dismiss", "cancel" -> {
+                val key = args.optString("notification_key").trim()
+                if (key.isEmpty()) return JSONObject().put("status", "error").put("error", "notification_key is required.")
+                val ok = StardiveNotificationListenerService.dismissNotificationNow(key)
+                JSONObject().put("status", if (ok) "dismissed" else "failed").put("notification_key", key)
+            }
+            "snooze" -> {
+                val key = args.optString("notification_key").trim()
+                val mins = args.optInt("duration_minutes", 30)
+                if (key.isEmpty()) return JSONObject().put("status", "error").put("error", "notification_key is required.")
+                val ok = StardiveNotificationListenerService.snoozeNotificationNow(key, mins)
+                JSONObject().put("status", if (ok) "snoozed" else "failed").put("minutes", mins)
+            }
+            "add_rule" -> {
+                val keyword = args.optString("keyword").trim()
+                val appFilter = args.optString("app_filter").trim()
+                val ruleAction = com.example.core.system.NotificationRuleAction.fromWire(args.optString("rule_action"))
+                if (keyword.isEmpty()) return JSONObject().put("status", "error").put("error", "keyword is required.")
+                val cfg = store.addRule(context, keyword, appFilter, ruleAction)
+                JSONObject()
+                    .put("status", "rule_saved")
+                    .put("keyword", keyword)
+                    .put("ruleAction", ruleAction.wire)
+                    .put("totalRules", cfg.rules.size)
+                    .put("proactiveEnabled", cfg.enabled)
+            }
+            "remove_rule" -> {
+                val id = args.optString("rule_id").ifBlank { args.optString("keyword") }.trim()
+                val cfg = store.removeRule(context, id)
+                JSONObject().put("status", "rule_removed").put("totalRules", cfg.rules.size)
+            }
+            "set_enabled" -> {
+                val enabled = args.optBoolean("enabled", true)
+                val cfg = store.setEnabled(context, enabled)
+                JSONObject().put("status", "updated").put("proactiveEnabled", cfg.enabled)
+            }
+            "clear_digest" -> {
+                store.clearDigest()
+                JSONObject().put("status", "cleared")
+            }
+            else -> JSONObject()
+                .put("status", "error")
+                .put("error", "Supported actions: digest, dismiss, snooze, add_rule, remove_rule, set_enabled, clear_digest.")
+        }
+    }
+
+    fun handleSaveMemory(context: Context, args: JSONObject): JSONObject {
+        val key = args.optString("key").trim()
+        val value = args.optString("value").trim()
+        val tags = args.optString("tags").trim()
+        val saved = com.example.core.memory.LongTermMemoryStore.saveFact(context, key, value, tags)
+            ?: return JSONObject().put("status", "error").put("error", "Both key and value are required.")
+        return JSONObject()
+            .put("status", "saved")
+            .put("id", saved.id)
+            .put("key", saved.key)
+            .put("value", saved.value)
+    }
+
+    fun handleRecallMemory(context: Context, args: JSONObject): JSONObject {
+        val query = args.optString("query").trim()
+        val limit = args.optInt("limit", 12)
+        val matches = com.example.core.memory.LongTermMemoryStore.recall(context, query, limit)
+        val arr = JSONArray()
+        matches.forEach { f ->
+            arr.put(
+                JSONObject()
+                    .put("id", f.id)
+                    .put("key", f.key)
+                    .put("value", f.value)
+                    .put("tags", f.tags)
+                    .put("useCount", f.useCount)
+            )
+        }
+        return JSONObject()
+            .put("status", "ok")
+            .put("count", arr.length())
+            .put("memories", arr)
+    }
+
+    fun handleGetUsageInsights(context: Context, args: JSONObject): JSONObject {
+        com.example.core.memory.LongTermMemoryStore.load(context)
+        return com.example.core.memory.LongTermMemoryStore.buildInsightsJson(args.optInt("limit", 10))
+    }
+
+    fun handleReadActionJournal(context: Context, args: JSONObject): JSONObject {
+        val limit = args.optInt("limit", 25).coerceIn(1, 80)
+        val entries = com.example.core.memory.AssistantContextJournal.current(context).takeLast(limit)
+        val arr = JSONArray()
+        entries.forEach { e ->
+            arr.put(
+                JSONObject()
+                    .put("timestampMs", e.timestampMs)
+                    .put("kind", e.kind)
+                    .put("label", e.label)
+                    .put("detail", e.detail)
+                    .put("status", e.status)
+            )
+        }
+        return JSONObject()
+            .put("status", "ok")
+            .put("count", arr.length())
+            .put("entries", arr)
+    }
 }
+

@@ -26,11 +26,13 @@ import com.example.core.protocol.Observation
 import com.example.core.protocol.OpenAppOutcome
 import com.example.core.protocol.OverlayPoint
 import com.example.core.protocol.PhoneControl
+import com.example.core.protocol.ScreenChangeEvent
 import com.example.core.protocol.ScreenElement
 import com.example.core.protocol.ScreenHintBox
 import com.example.core.protocol.ScrollDirection
 import com.example.core.protocol.SwipeDirection
 import com.example.core.safety.ScreenPrivacyGuard
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,23 +52,84 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
     @Volatile
     private var lastTappedElement: ScreenElement? = null
 
+    @Volatile
+    private var lastEmittedPkg: String = ""
+
+    @Volatile
+    private var lastEmittedClass: String = ""
+
+    @Volatile
+    private var lastContentEventMs: Long = 0L
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         _instance.value = this
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val ev = event ?: return
+        val pkg = ev.packageName?.toString().orEmpty()
+        if (pkg.isEmpty()) return
+        // Ignore our own non-window overlay refreshes and soft keyboard noise.
+        if (pkg == packageName && ev.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (pkg == "com.android.systemui" && ev.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
+        val cls = ev.className?.toString().orEmpty()
+        val now = System.currentTimeMillis()
+        when (ev.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                // Skip tiny floating toast / IME state flickers that keep the same app foreground.
+                if (cls.contains("Toast", ignoreCase = true) || cls.contains("SoftInput", ignoreCase = true)) {
+                    return
+                }
+                val isNewScreen = pkg != lastEmittedPkg || cls != lastEmittedClass
+                if (isNewScreen) {
+                    lastTappedElement = null
+                    lastEmittedPkg = pkg
+                    lastEmittedClass = cls
+                }
+                lastContentEventMs = now
+                emitScreenChange(pkg, cls, isWindowTransition = true, timestampMs = now)
+            }
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                if (now - lastContentEventMs < CONTENT_EVENT_THROTTLE_MS) return
+                lastContentEventMs = now
+                emitScreenChange(pkg, lastEmittedClass, isWindowTransition = false, timestampMs = now)
+            }
+        }
+    }
+
+    private fun emitScreenChange(
+        pkg: String,
+        cls: String,
+        isWindowTransition: Boolean,
+        timestampMs: Long,
+    ) {
+        val rev = revisionCounter.incrementAndGet()
+        _screenChanges.value = ScreenChangeEvent(
+            revision = rev,
+            packageName = pkg,
+            className = cls,
+            isWindowTransition = isWindowTransition,
+            timestampMs = timestampMs,
+        )
+    }
+
+    override fun screenRevision(): Long = revisionCounter.get()
 
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
         lastTappedElement = null
+        lastEmittedPkg = ""
+        lastEmittedClass = ""
         _instance.value = null
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         lastTappedElement = null
+        lastEmittedPkg = ""
+        lastEmittedClass = ""
         if (_instance.value === this) _instance.value = null
         super.onDestroy()
     }
@@ -163,10 +226,11 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
             null
         }
 
+        val dedupedElements = deduplicateElements(elements)
         val finalElements = if (privacyBlock != null && !allowSensitiveBypass) {
             emptyList()
         } else {
-            ScreenPrivacyGuard.sanitizeElements(elements)
+            ScreenPrivacyGuard.sanitizeElements(dedupedElements)
         }
 
         return Observation(
@@ -405,8 +469,61 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
         }
     }
 
+    override suspend fun retryTapAsGesture(action: Action, decidedFrom: Observation): Boolean {
+        val (screenW, screenH) = currentDisplayBoundsPx()
+        return when (action) {
+            is Action.Tap -> {
+                val target = decidedFrom.element(action.element) ?: return false
+                val liveNodes = collectLiveCandidates()
+                val matchIdx = InputTargetResolver.findBestMatchIndex(
+                    target = target,
+                    candidates = liveNodes.map { it.second },
+                )
+                val (tx, ty) = if (matchIdx != null) {
+                    val c = liveNodes[matchIdx].second
+                    clippedCenter(c.left, c.top, c.right, c.bottom, screenW.toDouble(), screenH.toDouble())
+                } else {
+                    if (target.packageName.isNotBlank() && lastEmittedPkg.isNotBlank() && target.packageName != lastEmittedPkg) {
+                        return false
+                    }
+                    clippedCenter(target.x, target.y, target.x + target.width, target.y + target.height, screenW.toDouble(), screenH.toDouble())
+                }
+                StardiveSessionService.showPointerTap(tx, ty)
+                dispatchTapBoolean(tx, ty)
+            }
+            is Action.TapPoint -> {
+                val tx = action.x.toFloat().coerceIn(4f, (screenW - 4).coerceAtLeast(4).toFloat())
+                val ty = action.y.toFloat().coerceIn(4f, (screenH - 4).coerceAtLeast(4).toFloat())
+                StardiveSessionService.showPointerTap(tx, ty)
+                dispatchTapBoolean(tx, ty)
+            }
+            else -> false
+        }
+    }
+
+    private fun clippedCenter(
+        left: Double,
+        top: Double,
+        right: Double,
+        bottom: Double,
+        screenW: Double,
+        screenH: Double,
+    ): Pair<Float, Float> {
+        val cl = left.coerceIn(0.0, screenW)
+        val ct = top.coerceIn(0.0, screenH)
+        val cr = right.coerceIn(cl, screenW)
+        val cb = bottom.coerceIn(ct, screenH)
+        return ((cl + cr) / 2.0).toFloat() to ((ct + cb) / 2.0).toFloat()
+    }
+
+    private fun hasClickAction(node: AccessibilityNodeInfo): Boolean =
+        node.isClickable || runCatching {
+            node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
+        }.getOrDefault(false)
+
     private suspend fun performSmartTap(target: ScreenElement) {
         lastTappedElement = target
+        val (screenW, screenH) = currentDisplayBoundsPx()
         val liveNodes = collectLiveCandidates()
         val matchIdx = InputTargetResolver.findBestMatchIndex(
             target = target,
@@ -414,37 +531,41 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
         )
         if (matchIdx != null) {
             val (node, candidate) = liveNodes[matchIdx]
+            val (tx, ty) = clippedCenter(candidate.left, candidate.top, candidate.right, candidate.bottom, screenW.toDouble(), screenH.toDouble())
             val isWebContext = InputTargetResolver.isBrowserPackage(candidate.packageName) || isWebViewNode(node)
-            StardiveSessionService.showPointerTap(candidate.centerX.toFloat(), candidate.centerY.toFloat())
+            StardiveSessionService.showPointerTap(tx, ty)
             if (isWebContext) {
                 // On Chrome / WebViews, ACTION_CLICK frequently returns true without firing JS/SPA handlers.
-                // Focus the node and always dispatch a real touch gesture at its live center.
-                node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                val gestured = dispatchTapBoolean(candidate.centerX.toFloat(), candidate.centerY.toFloat())
+                // Focus the node and always dispatch a real touch gesture at its visible clipped center.
+                runCatching { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+                val gestured = dispatchTapBoolean(tx, ty)
                 if (!gestured) {
-                    val clickableNode = if (node.isClickable) node else findClickableAncestor(node) ?: node
-                    clickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    val clickableNode = if (hasClickAction(node)) node else findClickableAncestor(node) ?: node
+                    runCatching { clickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
                 }
                 return
             }
             if (candidate.isEditable) {
                 // Directly focus editable node first so typing lands in the intended field
                 // instead of falling through to a browser address bar.
-                node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                val clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                runCatching { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+                val clicked = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
                 if (!clicked) {
-                    dispatchTap(candidate.centerX.toFloat(), candidate.centerY.toFloat())
+                    dispatchTapBoolean(tx, ty)
                 }
                 return
             }
-            val clickableNode = if (node.isClickable) node else findClickableAncestor(node) ?: node
-            val clicked = clickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            if (clicked) return
-            dispatchTap(candidate.centerX.toFloat(), candidate.centerY.toFloat())
+            val clickableNode = if (hasClickAction(node)) node else findClickableAncestor(node)
+            if (clickableNode != null) {
+                val clicked = runCatching { clickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+                if (clicked) return
+            }
+            dispatchTapBoolean(tx, ty)
             return
         }
-        StardiveSessionService.showPointerTap(target.centerX.toFloat(), target.centerY.toFloat())
-        dispatchTap(target.centerX.toFloat(), target.centerY.toFloat())
+        val (tx, ty) = clippedCenter(target.x, target.y, target.x + target.width, target.y + target.height, screenW.toDouble(), screenH.toDouble())
+        StardiveSessionService.showPointerTap(tx, ty)
+        dispatchTapBoolean(tx, ty)
     }
 
     private fun isWebViewNode(node: AccessibilityNodeInfo): Boolean {
@@ -462,8 +583,8 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
     private fun findClickableAncestor(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         var cur = runCatching { node?.parent }.getOrNull()
         var depth = 0
-        while (cur != null && depth < 4) {
-            if (cur.isClickable) return cur
+        while (cur != null && depth < 6) {
+            if (hasClickAction(cur)) return cur
             cur = runCatching { cur.parent }.getOrNull()
             depth++
         }
@@ -494,7 +615,7 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
         node: AccessibilityNodeInfo?,
         out: MutableList<Pair<AccessibilityNodeInfo, InputTargetResolver.LiveCandidate>>,
     ) {
-        if (node == null || out.size >= 220) return
+        if (node == null || out.size >= MAX_LIVE_CANDIDATES) return
         if (!node.isVisibleToUser) return
 
         val rect = Rect()
@@ -514,7 +635,7 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
                 right = rect.right.toDouble(),
                 bottom = rect.bottom.toDouble(),
                 isEditable = node.isEditable,
-                isClickable = node.isClickable,
+                isClickable = hasClickAction(node),
                 isFocused = node.isFocused,
                 packageName = node.packageName?.toString().orEmpty(),
                 isMultiLine = node.isMultiLine,
@@ -532,7 +653,7 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
         screenH: Double,
         isKeyboardWindow: Boolean,
     ) {
-        if (node == null || out.size >= 140) return
+        if (node == null || out.size >= MAX_COLLECTED_ELEMENTS) return
         if (!node.isVisibleToUser) return
 
         val rect = Rect()
@@ -550,52 +671,93 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
             isEditable = node.isEditable,
         )
         val safeLabel = if (isSensitive) ScreenPrivacyGuard.REDACTED_LABEL else label.take(80)
-        val meaningful = node.isClickable || node.isEditable || node.isCheckable || node.isScrollable || label.isNotEmpty() || isSensitive
+        val isActionable = hasClickAction(node)
+        val meaningful = isActionable || node.isEditable || node.isCheckable || node.isScrollable || label.isNotEmpty() || isSensitive
 
         val inBounds = rect.width() > 4 && rect.height() > 4 &&
             rect.right > 0 && rect.bottom > 0 &&
             rect.left < screenW && rect.top < screenH
 
         if (meaningful && inBounds && !(rect.width() >= screenW * 0.98 && rect.height() >= screenH * 0.98 && safeLabel.isEmpty())) {
-            val cls = node.className?.toString().orEmpty()
-            val kind = when {
-                isSensitive -> "Password"
-                isKeyboardWindow -> "Key"
-                node.isEditable || cls.contains("EditText") -> "TextField"
-                node.isCheckable || cls.contains("Switch") || cls.contains("CheckBox") -> "Switch"
-                node.isClickable || cls.contains("Button") -> "Button"
-                cls.contains("Image") -> "Image"
-                cls.contains("TextView") -> "StaticText"
-                else -> "Element"
+            // Clip bounds strictly to the visible viewport so centerX/centerY never fall off-screen.
+            val cl = rect.left.toDouble().coerceIn(0.0, screenW)
+            val ct = rect.top.toDouble().coerceIn(0.0, screenH)
+            val cr = rect.right.toDouble().coerceIn(cl, screenW)
+            val cb = rect.bottom.toDouble().coerceIn(ct, screenH)
+            if (cr - cl > 4.0 && cb - ct > 4.0) {
+                val cls = node.className?.toString().orEmpty()
+                val kind = when {
+                    isSensitive -> "Password"
+                    isKeyboardWindow -> "Key"
+                    node.isEditable || cls.contains("EditText") -> "TextField"
+                    node.isCheckable || cls.contains("Switch") || cls.contains("CheckBox") -> "Switch"
+                    isActionable || cls.contains("Button") -> "Button"
+                    cls.contains("Image") -> "Image"
+                    cls.contains("TextView") -> "StaticText"
+                    else -> "Element"
+                }
+                val actions = node.actionList
+                val canFwd = node.isScrollable && actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
+                val canBwd = node.isScrollable && actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
+                out += ScreenElement(
+                    index = out.size + 1,
+                    kind = kind,
+                    label = safeLabel,
+                    identifier = id,
+                    x = cl,
+                    y = ct,
+                    width = cr - cl,
+                    height = cb - ct,
+                    isClickable = isActionable,
+                    isEditable = node.isEditable,
+                    isCheckable = node.isCheckable,
+                    isKey = isKeyboardWindow,
+                    isFocused = node.isFocused,
+                    isPassword = isSensitive,
+                    packageName = node.packageName?.toString().orEmpty(),
+                    isScrollable = node.isScrollable,
+                    canScrollForward = canFwd,
+                    canScrollBackward = canBwd,
+                )
             }
-            val actions = node.actionList
-            val canFwd = node.isScrollable && actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
-            val canBwd = node.isScrollable && actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
-            out += ScreenElement(
-                index = out.size + 1,
-                kind = kind,
-                label = safeLabel,
-                identifier = id,
-                x = rect.left.toDouble(),
-                y = rect.top.toDouble(),
-                width = rect.width().toDouble(),
-                height = rect.height().toDouble(),
-                isClickable = node.isClickable,
-                isEditable = node.isEditable,
-                isCheckable = node.isCheckable,
-                isKey = isKeyboardWindow,
-                isFocused = node.isFocused,
-                isPassword = isSensitive,
-                packageName = node.packageName?.toString().orEmpty(),
-                isScrollable = node.isScrollable,
-                canScrollForward = canFwd,
-                canScrollBackward = canBwd,
-            )
         }
 
         for (i in 0 until node.childCount) {
             collectElements(node.getChild(i), out, screenW, screenH, isKeyboardWindow)
         }
+    }
+
+    /**
+     * Drops duplicate overlapping wrapper nodes with identical label/bounds so indices stay
+     * compact and focused on actionable controls.
+     */
+    private fun deduplicateElements(raw: List<ScreenElement>): List<ScreenElement> {
+        if (raw.size <= 1) return raw
+        val kept = ArrayList<ScreenElement>(raw.size)
+        for (el in raw) {
+            val dupIdx = kept.indexOfFirst { prev ->
+                prev.packageName == el.packageName &&
+                    prev.label.equals(el.label, ignoreCase = true) &&
+                    prev.isEditable == el.isEditable &&
+                    prev.isCheckable == el.isCheckable &&
+                    kotlin.math.abs(prev.centerX - el.centerX) <= 8.0 &&
+                    kotlin.math.abs(prev.centerY - el.centerY) <= 8.0 &&
+                    kotlin.math.abs(prev.width - el.width) <= 14.0 &&
+                    kotlin.math.abs(prev.height - el.height) <= 14.0
+            }
+            if (dupIdx < 0) {
+                kept.add(el)
+            } else {
+                val prev = kept[dupIdx]
+                // Keep the richer / more actionable node (clickable, editable, or has resource ID).
+                val elScore = (if (el.isClickable) 4 else 0) + (if (el.identifier.isNotBlank()) 2 else 0) + (if (el.label.isNotBlank()) 1 else 0)
+                val prevScore = (if (prev.isClickable) 4 else 0) + (if (prev.identifier.isNotBlank()) 2 else 0) + (if (prev.label.isNotBlank()) 1 else 0)
+                if (elScore > prevScore) {
+                    kept[dupIdx] = el
+                }
+            }
+        }
+        return kept.mapIndexed { idx, el -> el.copy(index = idx + 1) }
     }
 
     private suspend fun dispatchTap(x: Float, y: Float) {
@@ -1009,7 +1171,7 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
                                 val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
                                     ?: return@runCatching null
                                 val soft = hw.copy(Bitmap.Config.ARGB_8888, false)
-                                val scale = (720f / maxOf(soft.width, soft.height)).coerceAtMost(1f)
+                                val scale = (MAX_CAPTURE_DIM_PX / maxOf(soft.width, soft.height)).coerceAtMost(1f)
                                 val scaled = if (scale < 1f) {
                                     Bitmap.createScaledBitmap(
                                         soft,
@@ -1019,7 +1181,7 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
                                     )
                                 } else soft
                                 val out = ByteArrayOutputStream()
-                                scaled.compress(Bitmap.CompressFormat.JPEG, 72, out)
+                                scaled.compress(Bitmap.CompressFormat.JPEG, CAPTURE_JPEG_QUALITY, out)
                                 if (scaled !== soft) scaled.recycle()
                                 soft.recycle()
                                 hw.recycle()
@@ -1052,6 +1214,16 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
     }
 
     companion object {
+        private const val MAX_LIVE_CANDIDATES = 280
+        private const val MAX_COLLECTED_ELEMENTS = 220
+        private const val MAX_CAPTURE_DIM_PX = 1280f
+        private const val CAPTURE_JPEG_QUALITY = 82
+        private const val CONTENT_EVENT_THROTTLE_MS = 280L
+
+        private val revisionCounter = AtomicLong(0L)
+        private val _screenChanges = MutableStateFlow(ScreenChangeEvent())
+        val screenChanges: StateFlow<ScreenChangeEvent> = _screenChanges.asStateFlow()
+
         private val _instance = MutableStateFlow<StardiveAccessibilityService?>(null)
         val instance: StateFlow<StardiveAccessibilityService?> = _instance.asStateFlow()
     }

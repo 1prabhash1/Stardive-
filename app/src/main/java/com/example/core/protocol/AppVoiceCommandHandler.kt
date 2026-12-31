@@ -165,6 +165,8 @@ object AppVoiceCommandHandler {
                     AppVoiceAction.NavigateTo("wake_word", "Custom Wake Word")
                 text.contains("personalization") ->
                     AppVoiceAction.NavigateTo("personalization", "Personalization")
+                text.contains("system access") || text.contains("memory") || text.contains("journal") || text.contains("notification rule") ->
+                    AppVoiceAction.NavigateTo("system_access", "System Access & Memory")
                 text.contains("learning") ->
                     AppVoiceAction.NavigateTo("learning", "Learning & Memory")
                 text.contains("settings") ->
