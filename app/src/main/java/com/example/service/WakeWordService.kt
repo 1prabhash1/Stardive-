@@ -545,6 +545,10 @@ class WakeWordService : Service(), SensorEventListener {
                 stopForeground(true)
             }
         }
+        runCatching {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.cancel(NOTIFICATION_ID)
+        }
     }
 
     private fun ensureChannel() {

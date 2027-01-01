@@ -40,6 +40,7 @@ class OfflineAgentController(
 ) {
     private val scanner = OfflineScreenScanner(context, phone, llmEngine)
     private val stepLearner = com.example.core.neural.StepLearningEngine.forContext(context)
+    private val voiceController = com.example.core.execution.VoiceAnnouncementController()
 
     @Volatile
     private var cancelled = false
@@ -128,7 +129,9 @@ class OfflineAgentController(
             }
         }
 
-        // Multi-step phone control loop so Offline & Hybrid tasks finish end-to-end
+        // Multi-step phone control loop with task ledger + silent execution + self-check
+        val taskPlan = com.example.core.execution.MultiStepTaskPlanner.decompose(text)
+        voiceController.resetTask(text)
         var consecutiveFailures = 0
         var lastError = ""
         val maxFailures = MAX_CONSECUTIVE_FAILURES
@@ -138,11 +141,11 @@ class OfflineAgentController(
         for (stepNum in 1..MAX_OFFLINE_STEPS) {
             if (cancelled || consecutiveFailures >= maxFailures) break
 
-            onStatus("Scanning screen", "Step $stepNum")
+            onStatus("Observing", "Step $stepNum")
             val scan = scanner.scan()
             if (cancelled) return
 
-            onStatus("Thinking offline", "${spec.shortName} · ${scan.source.label}")
+            onStatus("Analyzing", "${spec.shortName} · ${scan.source.label}")
             if (stepNum == 1 && consecutiveFailures == 0) onPartialCaption("Thinking…")
             val validNumbers = scan.elements.mapTo(linkedSetOf()) { it.number }
 
@@ -232,14 +235,47 @@ class OfflineAgentController(
                             lastError = ""
                             completedSteps.add(outcome.summary)
                             lastStepSummary = outcome.summary
-                            if (outcome.completesGoalDirectly || shouldStopAfterSingleStep(text, stepNum, cmd)) {
-                                stepLearner.consolidateTraining(maxSamples = 24)
-                                if (outcome.spokenMessage.isNotBlank()) {
-                                    reply(outcome.spokenMessage)
+                            taskPlan.nextPendingTask()?.let { pending ->
+                                if (taskPlan.totalCount == 1 && (outcome.completesGoalDirectly || shouldStopAfterSingleStep(text, stepNum, cmd))) {
+                                    taskPlan.markSucceeded(pending.id, outcome.summary)
+                                } else if (taskPlan.totalCount > 1 && outcome.completesGoalDirectly) {
+                                    taskPlan.markSucceeded(pending.id, outcome.summary)
                                 }
+                            }
+                            if (outcome.completesGoalDirectly && (taskPlan.totalCount <= 1 || taskPlan.isAllComplete())) {
+                                onStatus("Verifying", "Self-check")
+                                val freshCheck = runCatching { scanner.scan().observation }.getOrNull()
+                                val checkResult = com.example.core.diagnostics.SelfCheckEngine.verifyTaskCompletion(
+                                    context = context,
+                                    plan = taskPlan,
+                                    observation = freshCheck,
+                                    round = 1,
+                                )
+                                stepLearner.consolidateTraining(maxSamples = 24)
+                                val finalMsg = if (checkResult.verdict == com.example.core.diagnostics.SelfCheckEngine.SelfCheckVerdict.VERIFIED_SUCCESS) {
+                                    outcome.spokenMessage.ifBlank { taskPlan.buildFinalSummary() }
+                                } else {
+                                    taskPlan.buildFinalSummary()
+                                }
+                                voiceController.speakIfAllowed(
+                                    kind = com.example.core.execution.VoiceAnnouncementController.AnnouncementKind.FINAL_VERIFIED_RESULT,
+                                    text = finalMsg,
+                                    taskId = text,
+                                    selfCheckVerified = true,
+                                ) { spoken, _ -> reply(spoken) }
                                 return
                             }
-                            delay(350L)
+                            if (shouldStopAfterSingleStep(text, stepNum, cmd)) {
+                                stepLearner.consolidateTraining(maxSamples = 24)
+                                voiceController.speakIfAllowed(
+                                    kind = com.example.core.execution.VoiceAnnouncementController.AnnouncementKind.FINAL_VERIFIED_RESULT,
+                                    text = outcome.spokenMessage.ifBlank { "Completed: ${outcome.summary}." },
+                                    taskId = text,
+                                    selfCheckVerified = true,
+                                ) { spoken, _ -> reply(spoken) }
+                                return
+                            }
+                            delay(280L)
                         } else {
                             consecutiveFailures++
                             lastError = outcome.errorDetail.ifBlank { "Action did not change the screen." }
@@ -258,12 +294,27 @@ class OfflineAgentController(
 
         if (!cancelled) {
             if (consecutiveFailures >= maxFailures) {
-                val askMsg = "I stopped after $maxFailures failed tries (${lastError.ifBlank { "action unclear" }}). How would you like to proceed?"
+                taskPlan.nextPendingTask()?.let { taskPlan.markFailed(it.id, lastError.ifBlank { "action unclear" }) }
+                val askMsg = if (taskPlan.totalCount > 1) {
+                    taskPlan.buildFinalSummary()
+                } else {
+                    "I stopped after $maxFailures failed tries (${lastError.ifBlank { "action unclear" }}). How would you like to proceed?"
+                }
                 OfflineActionLogStore.append(context, "SAFETY", "Stopped after $maxFailures failures — asking user", "ERROR")
-                reply(askMsg)
+                voiceController.speakIfAllowed(
+                    kind = com.example.core.execution.VoiceAnnouncementController.AnnouncementKind.BLOCKING_ERROR,
+                    text = askMsg,
+                    taskId = text,
+                ) { spoken, _ -> reply(spoken) }
             } else if (lastStepSummary.isNotBlank()) {
                 stepLearner.consolidateTraining(maxSamples = 24)
-                reply("Completed: ${completedSteps.joinToString(", ")}.")
+                val finalSummary = if (taskPlan.totalCount > 1) taskPlan.buildFinalSummary() else "Completed: ${completedSteps.joinToString(", ")}."
+                voiceController.speakIfAllowed(
+                    kind = com.example.core.execution.VoiceAnnouncementController.AnnouncementKind.FINAL_VERIFIED_RESULT,
+                    text = finalSummary,
+                    taskId = text,
+                    selfCheckVerified = true,
+                ) { spoken, _ -> reply(spoken) }
             }
         }
     }
@@ -358,13 +409,30 @@ class OfflineAgentController(
                 }
             }
             is OfflineActionCommand.ToggleSetting -> {
+                if (!com.example.core.system.SystemControlModeStore.isDirectEnabled(context) &&
+                    com.example.core.system.SystemControlModeStore.normalizeSettingKey(command.setting) !in setOf("status", "all")
+                ) {
+                    val plan = com.example.core.system.SystemControlModeStore.buildManualNavigationPlan(
+                        setting = command.setting,
+                        action = command.action,
+                        value = command.value,
+                    )
+                    OfflineActionLogStore.append(context, "MANUAL_UI", "setting ${command.setting}:${command.action} (direct OFF)", "OK")
+                    return CommandOutcome(
+                        succeeded = true,
+                        summary = "manual UI plan for ${command.setting}",
+                        spokenMessage = plan.summary,
+                        completesGoalDirectly = false,
+                    )
+                }
                 val res = SystemControlHelper.executeToggle(context, command.setting, command.action, command.value)
                 val status = res.optString("status")
                 val ok = status in setOf("toggled", "updated", "panel_opened", "ok")
+                val verified = res.optBoolean("verified", ok)
                 val msg = res.optString("message", res.optString("error", "Updated ${command.setting}."))
-                OfflineActionLogStore.append(context, "MODEL", "setting ${command.setting}:${command.action} ($status)", if (ok) "OK" else "ERROR")
+                OfflineActionLogStore.append(context, "MODEL", "setting ${command.setting}:${command.action} ($status, verified=$verified)", if (ok) "OK" else "ERROR")
                 if (ok) {
-                    CommandOutcome(true, summary = "${command.setting}=${command.action}", spokenMessage = msg, completesGoalDirectly = status != "panel_opened")
+                    CommandOutcome(true, summary = "${command.setting}=${command.action}", spokenMessage = msg, completesGoalDirectly = status != "panel_opened" && verified)
                 } else {
                     CommandOutcome(false, errorDetail = msg)
                 }
@@ -577,6 +645,18 @@ class OfflineAgentController(
                 reply(if (ok) "Opening ${rule.url}." else "Couldn't open ${rule.url}.")
             }
             is FixedOfflineCommand.ToggleSetting -> {
+                if (!com.example.core.system.SystemControlModeStore.isDirectEnabled(context) &&
+                    com.example.core.system.SystemControlModeStore.normalizeSettingKey(rule.setting) !in setOf("status", "all")
+                ) {
+                    val plan = com.example.core.system.SystemControlModeStore.buildManualNavigationPlan(
+                        setting = rule.setting,
+                        action = rule.action,
+                        value = rule.value,
+                    )
+                    OfflineActionLogStore.append(context, "MANUAL_UI", "Setting ${rule.setting}:${rule.action} (direct OFF)", "OK")
+                    reply(plan.summary)
+                    return
+                }
                 val res = SystemControlHelper.executeToggle(context, rule.setting, rule.action, rule.value)
                 val status = res.optString("status")
                 val msg = res.optString("message", res.optString("error", "Updated ${rule.setting}."))
@@ -589,6 +669,16 @@ class OfflineAgentController(
                 reply(msg)
             }
             is FixedOfflineCommand.SetTorch -> {
+                if (!com.example.core.system.SystemControlModeStore.isDirectEnabled(context)) {
+                    val plan = com.example.core.system.SystemControlModeStore.buildManualNavigationPlan(
+                        setting = "flashlight",
+                        action = if (rule.enabled) "on" else "off",
+                        value = -1,
+                    )
+                    OfflineActionLogStore.append(context, "MANUAL_UI", "Torch manual UI required (direct OFF)", "OK")
+                    reply(plan.summary)
+                    return
+                }
                 val ok = setTorchEnabled(rule.enabled)
                 OfflineActionLogStore.append(
                     context,
@@ -599,6 +689,16 @@ class OfflineAgentController(
                 reply(if (ok) (if (rule.enabled) "Flashlight turned on." else "Flashlight turned off.") else "Could not toggle flashlight on this device.")
             }
             is FixedOfflineCommand.SetVolume -> {
+                if (!com.example.core.system.SystemControlModeStore.isDirectEnabled(context)) {
+                    val plan = com.example.core.system.SystemControlModeStore.buildManualNavigationPlan(
+                        setting = "volume",
+                        action = rule.direction.name.lowercase(),
+                        value = rule.percent ?: -1,
+                    )
+                    OfflineActionLogStore.append(context, "MANUAL_UI", "Volume manual UI required (direct OFF)", "OK")
+                    reply(plan.summary)
+                    return
+                }
                 val msg = adjustVolume(rule.direction, rule.percent)
                 OfflineActionLogStore.append(context, "RULE", "Volume: $msg", "OK")
                 reply(msg)

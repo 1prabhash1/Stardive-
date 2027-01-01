@@ -215,13 +215,27 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
         val isProtected = privacyBlock != null
         StardiveSessionService.updateProtected(this, isProtected, privacyBlock.orEmpty())
 
+        val currentRev = revisionCounter.get()
         val jpeg = if (includeImage && privacyBlock == null) {
-            val a11yShot = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                captureScreenshotJpeg()
+            val cached = lastCachedShot
+            if (cached != null &&
+                currentRev > 0L &&
+                cached.revision == currentRev &&
+                (System.currentTimeMillis() - cached.capturedAtMs) <= SCREENSHOT_CACHE_TTL_MS
+            ) {
+                cached.bytes
             } else {
-                null
+                val a11yShot = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    captureScreenshotJpeg()
+                } else {
+                    null
+                }
+                val freshBytes = a11yShot ?: MediaProjectionCaptureService.captureJpeg()
+                if (freshBytes != null && freshBytes.isNotEmpty()) {
+                    lastCachedShot = CachedShot(revision = currentRev, bytes = freshBytes, capturedAtMs = System.currentTimeMillis())
+                }
+                freshBytes
             }
-            a11yShot ?: MediaProjectionCaptureService.captureJpeg()
         } else {
             null
         }
@@ -243,6 +257,32 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
             privacyBlockedReason = if (allowSensitiveBypass) null else privacyBlock,
             capturedAtMs = System.currentTimeMillis(),
         )
+    }
+
+    /** Crops a normalized region [x1, y1, x2, y2] from the latest screenshot for low-bandwidth targeted analysis. */
+    suspend fun captureCroppedJpeg(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        quality: Int = 80,
+    ): ByteArray? {
+        val obs = observeInternal(includeImage = true, allowSensitiveBypass = false)
+        val raw = obs.jpegBytes ?: return null
+        if (obs.privacyBlockedReason != null) return null
+        return runCatching {
+            val bmp = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return null
+            val left = (x1.coerceIn(0f, 1f) * bmp.width).toInt().coerceIn(0, bmp.width - 1)
+            val top = (y1.coerceIn(0f, 1f) * bmp.height).toInt().coerceIn(0, bmp.height - 1)
+            val right = (x2.coerceIn(0f, 1f) * bmp.width).toInt().coerceIn(left + 1, bmp.width)
+            val bottom = (y2.coerceIn(0f, 1f) * bmp.height).toInt().coerceIn(top + 1, bmp.height)
+            val cropped = android.graphics.Bitmap.createBitmap(bmp, left, top, right - left, bottom - top)
+            val out = java.io.ByteArrayOutputStream()
+            cropped.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality.coerceIn(40, 95), out)
+            if (cropped !== bmp) cropped.recycle()
+            bmp.recycle()
+            out.toByteArray()
+        }.getOrNull()
     }
 
     override suspend fun perform(action: Action, decidedFrom: Observation) {
@@ -1219,6 +1259,16 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
         private const val MAX_CAPTURE_DIM_PX = 1280f
         private const val CAPTURE_JPEG_QUALITY = 82
         private const val CONTENT_EVENT_THROTTLE_MS = 280L
+        private const val SCREENSHOT_CACHE_TTL_MS = 1_200L
+
+        private data class CachedShot(
+            val revision: Long,
+            val bytes: ByteArray,
+            val capturedAtMs: Long,
+        )
+
+        @Volatile
+        private var lastCachedShot: CachedShot? = null
 
         private val revisionCounter = AtomicLong(0L)
         private val _screenChanges = MutableStateFlow(ScreenChangeEvent())

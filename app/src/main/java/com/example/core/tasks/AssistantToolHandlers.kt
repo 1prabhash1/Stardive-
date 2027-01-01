@@ -416,12 +416,38 @@ object AssistantToolHandlers {
         val setting = args.optString("setting").trim()
         val action = args.optString("action", "toggle").trim()
         val value = if (args.has("value") && !args.isNull("value")) args.optInt("value") else null
-        return com.example.core.system.SystemControlHelper.executeToggle(
+        val normalized = com.example.core.system.SystemControlModeStore.normalizeSettingKey(setting)
+
+        // Read-only status queries remain allowed regardless of toggle state.
+        if (normalized == "status" || normalized == "all") {
+            return JSONObject()
+                .put("status", "ok")
+                .put("executionMethod", com.example.core.system.SystemControlModeStore.activeMethod(context).wire)
+                .put("setting", "status")
+                .put("deviceStatus", com.example.core.system.SystemControlHelper.readDeviceStatus(context).toJson())
+        }
+
+        // Issue 1: IF System Control = OFF, NEVER silently invoke direct APIs!
+        if (!com.example.core.system.SystemControlModeStore.isDirectEnabled(context)) {
+            val plan = com.example.core.system.SystemControlModeStore.buildManualNavigationPlan(
+                setting = setting,
+                action = action,
+                value = value,
+            )
+            return plan.toJson()
+                .put("currentDeviceStatus", com.example.core.system.SystemControlHelper.readDeviceStatus(context).toJson())
+        }
+
+        val result = com.example.core.system.SystemControlHelper.executeToggle(
             context = context,
             setting = setting,
             action = action,
             value = value,
         )
+        if (!result.has("executionMethod")) {
+            result.put("executionMethod", com.example.core.system.SystemExecutionMethod.DIRECT_API.wire)
+        }
+        return result
     }
 
     fun handleSearchGrantedFiles(context: Context, args: JSONObject): JSONObject {

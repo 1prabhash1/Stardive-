@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -121,6 +122,7 @@ fun SettingsScreen(
     onOpenOfflineMode: (OfflineModeTab) -> Unit = {},
     onOpenPermissions: () -> Unit = {},
     onOpenSystemAccess: () -> Unit = {},
+    onSetDirectSystemControl: (Boolean) -> Unit = {},
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showingWarning by remember { mutableStateOf(false) }
@@ -833,6 +835,69 @@ fun SettingsScreen(
                                     contentDescription = "Open Permissions & Control",
                                     tint = StarlightMuted,
                                     modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        val directSysOn = state.directSystemControlEnabled
+                        val directAccent = if (directSysOn) SignalEmerald else SignalAmber
+                        NeonGlassCard(
+                            cornerRadius = 20.dp,
+                            accent = directAccent,
+                            highlighted = directSysOn,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = SettingsRectangleHeight)
+                                    .clickable { onSetDirectSystemControl(!directSysOn) }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .testTag("direct_system_control_row"),
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(directAccent.copy(alpha = 0.16f))
+                                        .border(1.dp, directAccent.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = "Direct System Control",
+                                        tint = directAccent,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "System Control",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = StarlightWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = if (directSysOn) {
+                                            "ON: Direct system APIs + verification"
+                                        } else {
+                                            "OFF: Manual UI navigation via Quick Settings"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = StarlightMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                StardiveSliderSwitch(
+                                    checked = directSysOn,
+                                    onCheckedChange = onSetDirectSystemControl,
+                                    checkedAccent = SignalEmerald,
+                                    modifier = Modifier.testTag("direct_system_control_switch"),
                                 )
                             }
                         }

@@ -212,6 +212,7 @@ data class SessionUiState(
     val wakeWordLastError: String? = null,
     val personalizationEnabled: Boolean = false,
     val personalizationCount: Int = 0,
+    val directSystemControlEnabled: Boolean = true,
     val activeVisualSummary: VisualSummary? = null,
 ) {
     val isRunning: Boolean get() = lifecycle == SessionLifecycle.RUNNING
@@ -318,6 +319,7 @@ class SessionController(application: Application) : AndroidViewModel(application
             wakeWordBurstListening = WakeWordService.isBurstListening.value,
             personalizationEnabled = PersonalizationStore.load(appContext).enabled,
             personalizationCount = PersonalizationStore.current(appContext).items.size,
+            directSystemControlEnabled = com.example.core.system.SystemControlModeStore.load(appContext),
         )
     )
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
@@ -1558,6 +1560,11 @@ class SessionController(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(skipActionCountdowns = skip) }
     }
 
+    fun setDirectSystemControlEnabled(enabled: Boolean) {
+        com.example.core.system.SystemControlModeStore.setDirectEnabled(appContext, enabled)
+        _uiState.update { it.copy(directSystemControlEnabled = enabled) }
+    }
+
     fun clearTaps() {
         _uiState.update { it.copy(recentTaps = emptyList()) }
     }
@@ -2065,6 +2072,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                         neuralGuidance = stepLearningEngine.buildPromptGuidance(null),
                         personalizationGuidance = buildEnrichedContextGuidance(),
                         replyLanguageGuidance = VoiceOutputStore.buildReplyLanguageGuidance(appContext),
+                        directSystemControlEnabled = _uiState.value.directSystemControlEnabled,
                     ),
                     tools = LivePhoneTools.declarations(),
                 )
@@ -2826,6 +2834,10 @@ class SessionController(application: Application) : AndroidViewModel(application
             "hybrid_fallback", "hybrid_protected_fallback" -> {
                 OfflineModeStore.setHybridProtectedFallback(appContext, asBool)
                 if (asBool) "Hybrid offline fallback enabled." else "Hybrid offline fallback disabled."
+            }
+            "system_control", "direct_system_control" -> {
+                setDirectSystemControlEnabled(asBool)
+                if (asBool) "Direct system control enabled." else "Direct system control disabled. Manual UI navigation will be used."
             }
             "speak_replies", "voice_replies" -> {
                 VoiceOutputStore.setSpeakRepliesInStaticModes(appContext, asBool)

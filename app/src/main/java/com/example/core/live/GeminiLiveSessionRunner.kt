@@ -1131,10 +1131,10 @@ class GeminiLiveSessionRunner(
         }
 
         private const val MAX_COMPOUND_NUDGES = 2
-        private const val WINDOW_SETTLE_DELAY_MS = 320L
-        private const val CONTENT_SETTLE_DELAY_MS = 480L
-        private const val HEARTBEAT_POLL_INTERVAL_MS = 2_200L
-        private const val HEARTBEAT_MIN_GAP_MS = 1_800L
+        private const val WINDOW_SETTLE_DELAY_MS = 220L
+        private const val CONTENT_SETTLE_DELAY_MS = 300L
+        private const val HEARTBEAT_POLL_INTERVAL_MS = 1_600L
+        private const val HEARTBEAT_MIN_GAP_MS = 1_200L
 
         private val FOLLOW_UP_ACTION_TOOLS = setOf(
             "tap",
@@ -1282,9 +1282,9 @@ class GeminiLiveSessionRunner(
         val epochSnapshot = commandEpoch
         selfChecksForCommand++
         selfCheckJob = scope.launch(Dispatchers.IO) {
-            onStatus(AgentStatus(AgentPhase.THINKING, "Self-checking…", work.take(40)))
+            onStatus(AgentStatus.verifying(work.take(40)))
             try {
-                delay(450L)
+                delay(320L)
                 stepLearner?.consolidateTraining(maxSamples = 28)
                 if (!isConnected.get() || commandEpoch != epochSnapshot) return@launch
                 val freshObs = runCatching {

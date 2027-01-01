@@ -14,6 +14,8 @@ class ScreenProgressGuard {
         ERROR_SCREEN("error_screen"),
         REPEATED_NO_PROGRESS("repeated_no_progress"),
         LOOP_DETECTED("loop_detected"),
+        UNEXPECTED_SCREEN("unexpected_screen"),
+        ACTION_TIMEOUT("action_timeout"),
     }
 
     data class StuckDiagnosis(
@@ -54,6 +56,16 @@ class ScreenProgressGuard {
 
     private val approvedSensitivePackages = mutableSetOf<String>()
     private val approvedPersonalEntryPackages = mutableSetOf<String>()
+    private val perTargetAttempts = mutableMapOf<String, Int>()
+    private var lastObservedSignature: String = ""
+
+    @Volatile
+    var progressStepCount: Int = 0
+        private set
+
+    @Volatile
+    var strategyShiftCount: Int = 0
+        private set
 
     @Synchronized
     fun approveSensitivePackage(packageName: String) {
@@ -82,12 +94,90 @@ class ScreenProgressGuard {
         lastTap = null
         approvedSensitivePackages.clear()
         approvedPersonalEntryPackages.clear()
+        perTargetAttempts.clear()
+        lastObservedSignature = ""
+        progressStepCount = 0
+        strategyShiftCount = 0
     }
 
     @Synchronized
     fun markResolved() {
         lastUnresolvedDiagnosis = null
         autoNudgeSentForCurrentIssue = false
+    }
+
+    @Synchronized
+    fun recordStrategyShift() {
+        strategyShiftCount += 1
+    }
+
+    @Synchronized
+    fun shouldShiftStrategy(
+        toolName: String,
+        targetKey: String,
+        signature: String,
+        maxRetriesPerAction: Int = DEFAULT_MAX_RETRIES_PER_ACTION,
+    ): Boolean {
+        val attemptKey = "$toolName|$targetKey|$signature"
+        return (perTargetAttempts[attemptKey] ?: 0) >= maxRetriesPerAction
+    }
+
+    @Synchronized
+    fun attemptsFor(toolName: String, targetKey: String, signature: String): Int =
+        perTargetAttempts["$toolName|$targetKey|$signature"] ?: 0
+
+    @Synchronized
+    fun isMultiStepProgress(
+        previousSignature: String,
+        newSignature: String,
+        previousTarget: String,
+        newTarget: String,
+    ): Boolean = previousSignature != newSignature || !previousTarget.equals(newTarget, ignoreCase = true)
+
+    @Synchronized
+    fun detectUnexpectedScreen(
+        expectedPackage: String,
+        observation: Observation,
+    ): StuckDiagnosis? {
+        val expected = expectedPackage.trim().lowercase()
+        val actual = observation.appPackage.trim().lowercase()
+        if (expected.isEmpty() || actual.isEmpty()) return null
+        if (actual == expected || actual.contains(expected) || expected.contains(actual)) return null
+        // Allow benign system overlays/choosers/keyboards while interacting inside an app.
+        if (actual.contains("inputmethod") || actual == "android" || actual.contains("systemui")) return null
+        val diag = StuckDiagnosis(
+            kind = Kind.UNEXPECTED_SCREEN,
+            reason = "Unexpected screen transition: expected \"$expectedPackage\" but now on \"${observation.appPackage}\".",
+            alternatives = buildList {
+                add("Press Back once to return to \"$expectedPackage\".")
+                addAll(buildAlternatives(observation, lastRequestedApp))
+            },
+        )
+        lastUnresolvedDiagnosis = diag
+        autoNudgeSentForCurrentIssue = false
+        return diag
+    }
+
+    @Synchronized
+    fun checkActionTimeout(
+        toolName: String,
+        startedAtMs: Long,
+        timeoutMs: Long = DEFAULT_ACTION_TIMEOUT_MS,
+        nowMs: Long = System.currentTimeMillis(),
+        observation: Observation? = null,
+    ): StuckDiagnosis? {
+        val elapsed = (nowMs - startedAtMs).coerceAtLeast(0L)
+        if (elapsed <= timeoutMs) return null
+        val diag = StuckDiagnosis(
+            kind = Kind.ACTION_TIMEOUT,
+            reason = "Action \"$toolName\" timed out after ${elapsed}ms (limit ${timeoutMs}ms).",
+            alternatives = if (observation != null) buildAlternatives(observation, lastRequestedApp) else listOf(
+                "Observe a fresh screen before retrying with a different control or navigation path.",
+            ),
+        )
+        lastUnresolvedDiagnosis = diag
+        autoNudgeSentForCurrentIssue = false
+        return diag
     }
 
     @Synchronized
@@ -209,18 +299,37 @@ class ScreenProgressGuard {
             return null
         }
 
+        val screenChanged = lastObservedSignature.isNotEmpty() && lastObservedSignature != screenSignature
+        if (screenChanged) {
+            perTargetAttempts.clear()
+        }
+        lastObservedSignature = screenSignature
+
         val entry = StepEntry(toolName, targetKey, screenSignature, actionSucceeded)
         val sameActionRecent = history.takeLast(3).count {
             it.toolName == toolName &&
                 it.targetKey == targetKey &&
                 it.signature == screenSignature
         }
+        val attemptKey = "$toolName|$targetKey|$screenSignature"
+        val currentAttemptCount = if (toolName != "read_screen") {
+            (perTargetAttempts[attemptKey] ?: 0) + 1
+        } else {
+            0
+        }
+        if (toolName != "read_screen") {
+            perTargetAttempts[attemptKey] = currentAttemptCount
+        }
         append(entry)
+
+        if (toolName != "read_screen" && actionSucceeded && (screenChanged || sameActionRecent == 0)) {
+            progressStepCount += 1
+        }
 
         if (toolName != "read_screen" && !actionSucceeded && sameActionRecent >= 1) {
             val diag = StuckDiagnosis(
                 kind = Kind.REPEATED_NO_PROGRESS,
-                reason = "Repeated \"$toolName\" on the same screen with no progress.",
+                reason = "Repeated \"$toolName\" on \"$targetKey\" on the same screen with no progress (attempt $currentAttemptCount).",
                 alternatives = buildAlternatives(observation, requestedApp ?: lastRequestedApp),
             )
             lastUnresolvedDiagnosis = diag
@@ -229,21 +338,27 @@ class ScreenProgressGuard {
         }
 
         val actionSteps = history.filter { it.toolName != "read_screen" }
-        val sameSigCount = actionSteps.takeLast(5).count { it.signature == screenSignature }
+        val tailOnSameScreen = actionSteps.takeLast(5).filter { it.signature == screenSignature }
+        val distinctTargetsOnSameScreen = tailOnSameScreen.map { "${it.toolName}:${it.targetKey.lowercase()}" }.distinct().size
+        val sameSigCount = tailOnSameScreen.size
+        // Legitimate multi-step interactions (e.g. filling multiple fields or tapping different
+        // controls on one form screen) must NOT be misclassified as a loop.
+        val isRepeatedSameTargetLoop = currentAttemptCount > DEFAULT_MAX_RETRIES_PER_ACTION
         val isPingPong = actionSteps.size >= 4 && run {
             val tail = actionSteps.takeLast(4)
             tail[0].signature == tail[2].signature &&
                 tail[1].signature == tail[3].signature &&
-                tail[0].signature != tail[1].signature
+                tail[0].signature != tail[1].signature &&
+                tail[0].targetKey.equals(tail[2].targetKey, ignoreCase = true)
         }
 
-        if (sameSigCount >= 3 || isPingPong) {
+        if (isRepeatedSameTargetLoop || isPingPong || (sameSigCount >= 4 && distinctTargetsOnSameScreen <= 1)) {
             val diag = StuckDiagnosis(
                 kind = Kind.LOOP_DETECTED,
                 reason = if (isPingPong) {
                     "Stuck switching back and forth between the same two screens."
                 } else {
-                    "Stuck in a loop on the same screen after $sameSigCount attempts."
+                    "Stuck in a loop on \"$targetKey\" after $currentAttemptCount attempts on the same screen."
                 },
                 alternatives = buildAlternatives(observation, requestedApp ?: lastRequestedApp),
             )
@@ -268,7 +383,9 @@ class ScreenProgressGuard {
     }
 
     companion object {
-        private const val MAX_HISTORY = 10
+        const val DEFAULT_MAX_RETRIES_PER_ACTION = 2
+        const val DEFAULT_ACTION_TIMEOUT_MS = 8_000L
+        private const val MAX_HISTORY = 12
         private const val DOUBLE_CLICK_GUARD_WINDOW_MS = 12_000L
 
         private val MULTI_CLICK_TOKENS = listOf(

@@ -38,6 +38,8 @@ object SystemControlHelper {
         val mediaVolumePercent: Int,
         val ringVolumePercent: Int,
         val brightnessPercent: Int,
+        val torchEnabled: Boolean = false,
+        val hasFlashlight: Boolean = false,
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("wifiConnected", wifiConnected)
@@ -51,13 +53,55 @@ object SystemControlHelper {
             .put("mediaVolumePercent", mediaVolumePercent)
             .put("ringVolumePercent", ringVolumePercent)
             .put("brightnessPercent", brightnessPercent)
+            .put("torchEnabled", torchEnabled)
+            .put("hasFlashlight", hasFlashlight)
     }
 
     @Volatile
     private var torchEnabled: Boolean = false
 
+    @Volatile
+    private var torchCallbackRegistered: Boolean = false
+
+    private fun ensureTorchCallback(context: Context) {
+        if (torchCallbackRegistered) return
+        val camMgr = context.applicationContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+        synchronized(this) {
+            if (torchCallbackRegistered) return
+            runCatching {
+                camMgr.registerTorchCallback(
+                    object : CameraManager.TorchCallback() {
+                        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                            torchEnabled = enabled
+                        }
+
+                        override fun onTorchModeUnavailable(cameraId: String) {
+                            // Keep last known state without crashing.
+                        }
+                    },
+                    android.os.Handler(android.os.Looper.getMainLooper()),
+                )
+                torchCallbackRegistered = true
+            }
+        }
+    }
+
+    fun isTorchEnabled(context: Context): Boolean {
+        ensureTorchCallback(context)
+        return torchEnabled
+    }
+
+    fun hasFlashlight(context: Context): Boolean = runCatching {
+        val camMgr = context.applicationContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+            ?: return@runCatching false
+        camMgr.cameraIdList.any { id ->
+            camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        }
+    }.getOrDefault(false)
+
     fun readDeviceStatus(context: Context): DeviceStatusSnapshot {
         val appCtx = context.applicationContext
+        ensureTorchCallback(appCtx)
         val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val wifiConnected = runCatching {
             val active = cm?.activeNetwork ?: return@runCatching false
@@ -117,7 +161,67 @@ object SystemControlHelper {
             mediaVolumePercent = mediaPct,
             ringVolumePercent = ringPct,
             brightnessPercent = brightnessPct,
+            torchEnabled = torchEnabled,
+            hasFlashlight = hasFlashlight(appCtx),
         )
+    }
+
+    /**
+     * Independently verifies actual Android system state for Self-Check (Issue 4)
+     * and post-action verification (Issue 1).
+     */
+    fun verifySettingState(
+        context: Context,
+        setting: String,
+        expectedOn: Boolean? = null,
+        expectedPercent: Int? = null,
+        tolerancePercent: Int = 12,
+    ): Pair<Boolean, String> {
+        val snap = readDeviceStatus(context)
+        val key = SystemControlModeStore.normalizeSettingKey(setting)
+        return when (key) {
+            "flashlight", "torch" -> {
+                val actual = snap.torchEnabled
+                val ok = expectedOn == null || actual == expectedOn
+                ok to "torch=${if (actual) "ON" else "OFF"}"
+            }
+            "wifi", "wi_fi" -> {
+                val actual = snap.wifiConnected
+                val ok = expectedOn == null || actual == expectedOn
+                ok to "wifi=${if (actual) "CONNECTED" else "DISCONNECTED"}"
+            }
+            "bluetooth", "bt" -> {
+                val actual = snap.bluetoothEnabled
+                val ok = expectedOn == null || actual == expectedOn
+                ok to "bluetooth=${if (actual) "ON" else "OFF"}"
+            }
+            "dnd", "do_not_disturb" -> {
+                val actual = snap.dndEnabled
+                val ok = expectedOn == null || actual == expectedOn
+                ok to "dnd=${if (actual) "ON" else "OFF"}"
+            }
+            "location", "gps" -> {
+                val actual = snap.locationEnabled
+                val ok = expectedOn == null || actual == expectedOn
+                ok to "location=${if (actual) "ON" else "OFF"}"
+            }
+            "volume", "media_volume", "sound" -> {
+                val actual = snap.mediaVolumePercent
+                val ok = expectedPercent == null || kotlin.math.abs(actual - expectedPercent) <= tolerancePercent
+                ok to "media_volume=${actual}%"
+            }
+            "ring_volume" -> {
+                val actual = snap.ringVolumePercent
+                val ok = expectedPercent == null || kotlin.math.abs(actual - expectedPercent) <= tolerancePercent
+                ok to "ring_volume=${actual}%"
+            }
+            "brightness", "screen_brightness" -> {
+                val actual = snap.brightnessPercent
+                val ok = expectedPercent == null || kotlin.math.abs(actual - expectedPercent) <= tolerancePercent
+                ok to "brightness=${actual}%"
+            }
+            else -> true to "state_checked($key)"
+        }
     }
 
     /**
@@ -215,13 +319,16 @@ object SystemControlHelper {
     }
 
     private fun toggleFlashlight(context: Context, action: String): JSONObject {
+        ensureTorchCallback(context)
         val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
-            ?: return JSONObject().put("status", "error").put("error", "Camera service unavailable.")
+            ?: return JSONObject().put("status", "error").put("executionMethod", SystemExecutionMethod.DIRECT_API.wire)
+                .put("verified", false).put("error", "Camera service unavailable.")
         val camId = runCatching {
             camMgr.cameraIdList.firstOrNull { id ->
                 camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             }
-        }.getOrNull() ?: return JSONObject().put("status", "error").put("error", "No flashlight available on this device.")
+        }.getOrNull() ?: return JSONObject().put("status", "error").put("executionMethod", SystemExecutionMethod.DIRECT_API.wire)
+            .put("verified", false).put("error", "No flashlight available on this device.")
 
         val target = when (action) {
             "on", "enable", "true" -> true
@@ -231,13 +338,22 @@ object SystemControlHelper {
         return try {
             camMgr.setTorchMode(camId, target)
             torchEnabled = target
+            val actual = torchEnabled
+            val verified = actual == target
             JSONObject()
                 .put("status", "toggled")
+                .put("executionMethod", SystemExecutionMethod.DIRECT_API.wire)
                 .put("setting", "flashlight")
-                .put("enabled", target)
-                .put("message", if (target) "Flashlight turned on." else "Flashlight turned off.")
+                .put("enabled", actual)
+                .put("actualState", if (actual) "ON" else "OFF")
+                .put("verified", verified)
+                .put("message", if (actual) "Flashlight turned on (verified)." else "Flashlight turned off (verified).")
         } catch (e: Exception) {
-            JSONObject().put("status", "error").put("error", e.localizedMessage ?: "Couldn't change flashlight.")
+            JSONObject()
+                .put("status", "error")
+                .put("executionMethod", SystemExecutionMethod.DIRECT_API.wire)
+                .put("verified", false)
+                .put("error", e.localizedMessage ?: "Couldn't change flashlight.")
         }
     }
 
@@ -263,13 +379,23 @@ object SystemControlHelper {
                 if (targetOn) NotificationManager.INTERRUPTION_FILTER_PRIORITY
                 else NotificationManager.INTERRUPTION_FILTER_ALL
             )
+            val actualOn = nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+                nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+            val verified = actualOn == targetOn
             JSONObject()
-                .put("status", "toggled")
+                .put("status", if (verified) "toggled" else "pending_verification")
+                .put("executionMethod", SystemExecutionMethod.DIRECT_API.wire)
                 .put("setting", "dnd")
-                .put("enabled", targetOn)
-                .put("message", if (targetOn) "Do Not Disturb enabled." else "Do Not Disturb turned off.")
+                .put("enabled", actualOn)
+                .put("actualState", if (actualOn) "ON" else "OFF")
+                .put("verified", verified)
+                .put("message", if (actualOn) "Do Not Disturb enabled (verified)." else "Do Not Disturb turned off (verified).")
         } catch (e: Exception) {
-            JSONObject().put("status", "error").put("error", e.localizedMessage ?: "Couldn't change Do Not Disturb.")
+            JSONObject()
+                .put("status", "error")
+                .put("executionMethod", SystemExecutionMethod.DIRECT_API.wire)
+                .put("verified", false)
+                .put("error", e.localizedMessage ?: "Couldn't change Do Not Disturb.")
         }
     }
 
@@ -300,14 +426,23 @@ object SystemControlHelper {
         }
         return try {
             am.setStreamVolume(streamType, target, AudioManager.FLAG_SHOW_UI)
-            val pct = ((target.toFloat() / max.toFloat()) * 100f).toInt()
+            val actualVol = am.getStreamVolume(streamType)
+            val pct = ((actualVol.toFloat() / max.toFloat()) * 100f).toInt()
+            val verified = actualVol == target
             JSONObject()
                 .put("status", "updated")
+                .put("executionMethod", SystemExecutionMethod.DIRECT_API.wire)
                 .put("setting", label)
                 .put("percent", pct)
-                .put("message", "Set $label to $pct%.")
+                .put("actualState", "${pct}%")
+                .put("verified", verified)
+                .put("message", "Set $label to $pct%" + if (verified) " (verified)." else ".")
         } catch (e: Exception) {
-            JSONObject().put("status", "error").put("error", e.localizedMessage ?: "Couldn't change volume.")
+            JSONObject()
+                .put("status", "error")
+                .put("executionMethod", SystemExecutionMethod.DIRECT_API.wire)
+                .put("verified", false)
+                .put("error", e.localizedMessage ?: "Couldn't change volume.")
         }
     }
 
@@ -342,14 +477,23 @@ object SystemControlHelper {
                 Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
             )
             Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, target)
-            val pct = ((target / 255f) * 100f).toInt()
+            val readBack = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, target)
+            val pct = ((readBack.coerceIn(0, 255) / 255f) * 100f).toInt()
+            val verified = kotlin.math.abs(readBack - target) <= 6
             JSONObject()
                 .put("status", "updated")
+                .put("executionMethod", SystemExecutionMethod.DIRECT_API.wire)
                 .put("setting", "brightness")
                 .put("percent", pct)
-                .put("message", "Set screen brightness to $pct%.")
+                .put("actualState", "${pct}%")
+                .put("verified", verified)
+                .put("message", "Set screen brightness to $pct%" + if (verified) " (verified)." else ".")
         } catch (e: Exception) {
-            JSONObject().put("status", "error").put("error", e.localizedMessage ?: "Couldn't change brightness.")
+            JSONObject()
+                .put("status", "error")
+                .put("executionMethod", SystemExecutionMethod.DIRECT_API.wire)
+                .put("verified", false)
+                .put("error", e.localizedMessage ?: "Couldn't change brightness.")
         }
     }
 

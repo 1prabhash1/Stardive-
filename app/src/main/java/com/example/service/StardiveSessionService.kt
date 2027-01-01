@@ -77,6 +77,7 @@ class StardiveSessionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP_FROM_NOTIFICATION -> {
+                acceptingUpdates.set(false)
                 onStopRequested?.invoke()
                 stopForegroundCompat()
                 removePill()
@@ -149,6 +150,9 @@ class StardiveSessionService : Service() {
                 hideAiFeedbackUi()
             }
             ACTION_UPDATE_STATUS -> {
+                if (!acceptingUpdates.get() || !isForegroundActive) {
+                    return START_NOT_STICKY
+                }
                 val label = intent.getStringExtra(EXTRA_LABEL) ?: "Listening"
                 val detail = intent.getStringExtra(EXTRA_DETAIL).orEmpty()
                 val phase = runCatching {
@@ -160,11 +164,7 @@ class StardiveSessionService : Service() {
                 val countdown = intent.getIntExtra(EXTRA_COUNTDOWN, -1).takeIf { it > 0 }
                 val needsApproval = intent.getBooleanExtra(EXTRA_NEEDS_APPROVAL, false)
                 val notification = buildNotification(label, detail, countdown, needsApproval)
-                if (!isForegroundActive) {
-                    enterForeground(notification)
-                } else {
-                    notifySafe(notification)
-                }
+                notifySafe(notification)
                 updatePill(phase, label, detail, countdown, needsApproval)
             }
             ACTION_SHOW_FLOATING_TEXT -> {
@@ -195,11 +195,20 @@ class StardiveSessionService : Service() {
                 }
                 updatePill(currentPhase, currentLabel, currentDetail, null, false)
             }
-            else -> {
+            null -> {
+                acceptingUpdates.set(true)
                 val notification = buildNotification("Listening", "Speak a command…", null, false)
                 if (enterForeground(notification)) {
                     showPillIfPermitted()
                 } else {
+                    acceptingUpdates.set(false)
+                    stopForegroundCompat()
+                    stopSelf()
+                }
+            }
+            else -> {
+                if (!acceptingUpdates.get() || !isForegroundActive) {
+                    stopForegroundCompat()
                     stopSelf()
                 }
             }
@@ -208,6 +217,7 @@ class StardiveSessionService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        acceptingUpdates.set(false)
         onStopRequested?.invoke()
         stopForegroundCompat()
         removePill()
@@ -215,7 +225,9 @@ class StardiveSessionService : Service() {
     }
 
     override fun onDestroy() {
+        acceptingUpdates.set(false)
         isForegroundActive = false
+        stopForegroundCompat()
         pointerOverlay?.detach()
         if (activeOverlayRef === pointerOverlay) activeOverlayRef = null
         pointerOverlay = null
@@ -355,6 +367,10 @@ class StardiveSessionService : Service() {
     private fun stopForegroundCompat() {
         isForegroundActive = false
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(NOTIFICATION_ID)
+        }
     }
 
     private fun ensureChannel() {
@@ -836,7 +852,9 @@ class StardiveSessionService : Service() {
             isProtected -> "#E038BDF8"
             needsApproval -> "#CCF59E0B"
             phase == AgentPhase.ERROR -> "#CCF43F5E"
-            phase == AgentPhase.ACTING -> "#9934D399"
+            phase == AgentPhase.ACTING || phase == AgentPhase.EXECUTING -> "#9934D399"
+            phase == AgentPhase.VERIFYING -> "#99F59E0B"
+            phase == AgentPhase.OBSERVING || phase == AgentPhase.ANALYZING -> "#9938BDF8"
             else -> "#6638BDF8"
         }
         activeStrokeBg?.setStroke((density * if (isProtected || needsApproval) 1.5f else 1f).toInt().coerceAtLeast(1), Color.parseColor(strokeColor))
@@ -845,8 +863,12 @@ class StardiveSessionService : Service() {
         val color = when {
             isProtected -> "#38BDF8"
             phase == AgentPhase.LISTENING -> "#38BDF8"
+            phase == AgentPhase.OBSERVING -> "#06B6D4"
+            phase == AgentPhase.ANALYZING -> "#6366F1"
             phase == AgentPhase.THINKING -> "#818CF8"
+            phase == AgentPhase.EXECUTING -> "#34D399"
             phase == AgentPhase.ACTING -> "#34D399"
+            phase == AgentPhase.VERIFYING -> "#F59E0B"
             phase == AgentPhase.CONFIRMING -> "#F59E0B"
             phase == AgentPhase.DONE -> "#34D399"
             phase == AgentPhase.ERROR -> "#F43F5E"
@@ -1027,6 +1049,11 @@ class StardiveSessionService : Service() {
 
         @Volatile
         private var currentPhase: AgentPhase = AgentPhase.LISTENING
+        private val acceptingUpdates = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun isAcceptingUpdates(): Boolean = acceptingUpdates.get()
+        fun isForegroundActiveForTest(): Boolean = isForegroundActive
+        fun notificationIdForTest(): Int = NOTIFICATION_ID
 
         @Volatile
         private var currentLabel: String = "Listening"
@@ -1171,10 +1198,12 @@ class StardiveSessionService : Service() {
 
         fun start(context: Context, mode: InteractionMode = currentMode) {
             currentMode = mode
+            acceptingUpdates.set(true)
             val intent = Intent(context, StardiveSessionService::class.java)
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
             }.onFailure { e ->
+                acceptingUpdates.set(false)
                 Log.w(TAG, "Unable to start foreground session service", e)
             }
         }
@@ -1202,7 +1231,7 @@ class StardiveSessionService : Service() {
         }
 
         fun updateStatus(context: Context, status: AgentStatus) {
-            if (!isForegroundActive) return
+            if (!acceptingUpdates.get() || !isForegroundActive) return
             val intent = Intent(context, StardiveSessionService::class.java).apply {
                 action = ACTION_UPDATE_STATUS
                 putExtra(EXTRA_PHASE, status.phase.name)
@@ -1298,7 +1327,7 @@ class StardiveSessionService : Service() {
         fun updateProtected(context: Context, isProtected: Boolean, reason: String = "") {
             isScreenProtected = isProtected
             protectedReason = reason
-            if (!isForegroundActive && !isProtected) return
+            if (!acceptingUpdates.get() || !isForegroundActive) return
             val intent = Intent(context, StardiveSessionService::class.java).apply {
                 action = ACTION_SET_PROTECTED
                 putExtra(EXTRA_IS_PROTECTED, isProtected)
@@ -1308,11 +1337,16 @@ class StardiveSessionService : Service() {
         }
 
         fun stop(context: Context) {
+            acceptingUpdates.set(false)
             isForegroundActive = false
             activeFeedbackAgent = null
             activeFeedbackNext = null
             activeFeedbackChoosingOnly = false
             activeFeedbackOptions = null
+            runCatching {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(NOTIFICATION_ID)
+            }
             runCatching { context.stopService(Intent(context, StardiveSessionService::class.java)) }
         }
     }

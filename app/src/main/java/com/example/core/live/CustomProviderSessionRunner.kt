@@ -437,6 +437,7 @@ class CustomProviderSessionRunner(
                     neuralGuidance = stepLearner?.buildPromptGuidance(lastObservation, recentUserUtterances.lastOrNull().orEmpty()).orEmpty(),
                     personalizationGuidance = personalizationGuidanceProvider(),
                     replyLanguageGuidance = replyLanguageGuidanceProvider(),
+                    directSystemControlEnabled = com.example.core.system.SystemControlModeStore.directEnabled.value,
                 )
             )
             val customExtra = config.systemPromptOverride.trim()

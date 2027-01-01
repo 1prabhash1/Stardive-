@@ -274,8 +274,12 @@ interface SpeechRecognizing {
 
 enum class AgentPhase {
     LISTENING,
+    OBSERVING,
+    ANALYZING,
     THINKING,
+    EXECUTING,
     ACTING,
+    VERIFYING,
     CONFIRMING,
     DONE,
     ERROR,
@@ -289,10 +293,15 @@ data class AgentStatus(
 ) {
     companion object {
         val Listening = AgentStatus(AgentPhase.LISTENING, "Listening")
+        fun observing(detail: String = "") = AgentStatus(AgentPhase.OBSERVING, "Observing", detail)
+        fun analyzing(detail: String = "") = AgentStatus(AgentPhase.ANALYZING, "Analyzing", detail)
         fun thinking(heard: String) = AgentStatus(AgentPhase.THINKING, "Thinking", heard)
+        fun executing(label: String, detail: String = "") = AgentStatus(AgentPhase.EXECUTING, label, detail)
         fun acting(action: Action, detail: String) = AgentStatus(AgentPhase.ACTING, action.statusLabel, detail)
+        fun verifying(detail: String = "") = AgentStatus(AgentPhase.VERIFYING, "Verifying", detail)
         fun confirming(what: String, secondsLeft: Int) =
             AgentStatus(AgentPhase.CONFIRMING, "Confirming", what, secondsLeft)
+        fun completed(detail: String) = AgentStatus(AgentPhase.DONE, "Completed", detail)
         fun done(detail: String) = AgentStatus(AgentPhase.DONE, "Done", detail)
         fun halted(label: String, detail: String) = AgentStatus(AgentPhase.DONE, label, detail)
         fun failed(label: String, detail: String) = AgentStatus(AgentPhase.ERROR, label, detail)

@@ -49,6 +49,8 @@ object LivePhoneTools {
         neuralGuidance: String = "",
         personalizationGuidance: String = "",
         replyLanguageGuidance: String = "",
+        directSystemControlEnabled: Boolean = true,
+        activeTaskChecklist: String = "",
     ): String {
         val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm (EEEE, z)", Locale.getDefault()).format(Date())
         val scheduleSection = if (allowScheduleCreation) """
@@ -172,6 +174,15 @@ object LivePhoneTools {
           * For recurring schedules like "every weekday at 8:30 AM", "every 15 minutes", "every Monday at 9 AM", or any cron pattern, call `create_task` with `trigger_type="cron"`, `cron_expression="<5-field min hr dom mon dow>"` (e.g. `"30 8 * * 1-5"`, `"*/15 * * * *"`), and a friendly `cron_label`.
         - FLOATING TEXT OUTPUT MODE (AI-CONTROLLED, NO SETTINGS TOGGLE):
           * When the user asks to "switch to text", "reply in text", "show floating text", "text mode", or "stop speaking and show text", call `set_output_mode(mode="floating_text", bg_color="#0B1120", bg_alpha=0.88, text_color="#F1F5F9", text_size_sp=15, position="bottom")`. Every reply will appear as crisp floating text over a rounded dark glass background card. Call `set_output_mode(mode="voice")` when asked to switch back to voice. You control its background color, opacity, text color, font size, position (`top|center|bottom`), and visibility directly using `set_output_mode` or `show_floating_text`.
+        - SYSTEM CONTROL MODE (${if (directSystemControlEnabled) "ON — DIRECT EXECUTION" else "OFF — MANUAL UI AUTOMATION"}):
+          * ${if (directSystemControlEnabled) "System Control is ON. Use toggle_system_setting to execute supported Android system operations directly (torch, DND, volume, brightness) and verify the returned actualState and verified fields before reporting success." else "System Control is OFF. Do NOT rely on direct system-control APIs — instead operate the phone manually like a human! To change Torch, Wi-Fi, Bluetooth, Mobile Data, Airplane Mode, Brightness, Volume, or other settings: (1) observe the current screen, (2) swipe down from the top to open Quick Settings, (3) inspect visible tiles, (4) expand/scroll Quick Settings pages if needed, (5) tap the target tile or slider (or open Settings app if unavailable), (6) observe the updated screen to verify the new state, and (7) report success only after visual verification. toggle_system_setting will return manual_ui_required with step-by-step instructions."}
+        - MULTI-STEP TASK COMPLETION (NO FALSE COMPLETION):
+          * Whenever the user asks for multiple items (e.g. "Send a message to Person A, Person B and Person C", or multiple settings/actions), track EVERY single item separately and complete them sequentially one by one.
+          * NEVER mark the overall request complete after finishing only the first item, and NEVER repeat an item that already succeeded.
+          * Only finish after every item is verified or genuinely blocked; if only some succeeded, report the exact count (e.g. "2 out of 3 completed successfully. Person C could not be completed.").${if (activeTaskChecklist.isNotBlank()) "\n          * Active checklist:\n$activeTaskChecklist" else ""}
+        - INTELLIGENT VOICE ANNOUNCEMENTS (SILENT DURING EXECUTION):
+          * Stay SILENT while clicking, scrolling, swiping, observing, analyzing, navigating, waiting, retrying, or self-checking. Do NOT narrate intermediate steps ("Opening WhatsApp", "Clicking search", "Now checking...").
+          * Speak ONLY when: (1) a permission is missing, (2) user confirmation is required, (3) clarification is needed, (4) a blocking error prevents progress, (5) a manual user action is required, or (6) delivering ONE final verified result after Self-Check completes.
         - VIDEO PLAYBACK & FRAME-BY-FRAME ANALYSIS (`analyze_video_frames`):
           * Whenever a video is playing (YouTube, VLC, MX Player, Reels/Shorts, Chrome video, or active media playback) and the user asks what is happening in the video, to explain/summarize the scene, read moving text/code/captions, or follow a visual tutorial, call `analyze_video_frames(duration_seconds=3.5, frame_count=4, focus="...")`!
           * Compare consecutive frames chronologically: track (1) motion/action progression, (2) scene cuts/camera changes, (3) changing on-screen captions/subtitles/numbers/code, (4) UI/tool steps shown in tutorials, and (5) whether playback is actually moving or paused. Summarize clearly what happened across the frames rather than only describing a single frozen frame.${if (neuralGuidance.isNotBlank()) "\n        - ${neuralGuidance.trim()}" else ""}${if (personalizationGuidance.isNotBlank()) "\n        - ${personalizationGuidance.trim()}" else ""}${if (replyLanguageGuidance.isNotBlank()) "\n        - ${replyLanguageGuidance.trim()}" else ""}
