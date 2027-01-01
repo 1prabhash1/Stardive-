@@ -1,6 +1,8 @@
 package com.example.ui.theme
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -318,6 +320,7 @@ object AppThemeStore {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val id = AppThemeId.fromWire(prefs.getString(KEY_THEME_ID, AppThemeId.BLUE.wire))
         applyInMemory(id)
+        AppIconSwitcher.syncIcon(context, id)
         loaded = true
         return id
     }
@@ -326,6 +329,7 @@ object AppThemeStore {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_THEME_ID, id.wire).apply()
         applyInMemory(id)
+        AppIconSwitcher.syncIcon(context, id)
         loaded = true
     }
 
@@ -337,3 +341,51 @@ object AppThemeStore {
         _themeIdFlow.value = id
     }
 }
+
+object AppIconSwitcher {
+    private val aliasSuffixByTheme = mapOf(
+        AppThemeId.BLUE to "com.example.MainActivityBlue",
+        AppThemeId.ORANGE to "com.example.MainActivityOrange",
+        AppThemeId.GREEN to "com.example.MainActivityGreen",
+        AppThemeId.PURPLE to "com.example.MainActivityPurple",
+        AppThemeId.RED to "com.example.MainActivityRed",
+        AppThemeId.TEAL to "com.example.MainActivityTeal",
+        AppThemeId.GOLD to "com.example.MainActivityGold",
+    )
+
+    fun syncIcon(context: Context, themeId: AppThemeId) {
+        val appCtx = context.applicationContext
+        val pm = appCtx.packageManager
+        val pkgName = appCtx.packageName
+        val targetClass = aliasSuffixByTheme[themeId] ?: aliasSuffixByTheme.getValue(AppThemeId.BLUE)
+
+        // Enable the active alias FIRST so the home screen never briefly shows zero launcher icons.
+        runCatching {
+            val targetCn = ComponentName(pkgName, targetClass)
+            if (pm.getComponentEnabledSetting(targetCn) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                pm.setComponentEnabledSetting(
+                    targetCn,
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP,
+                )
+            }
+        }
+
+        aliasSuffixByTheme.values.forEach { aliasClass ->
+            if (aliasClass != targetClass) {
+                runCatching {
+                    val cn = ComponentName(pkgName, aliasClass)
+                    val cur = pm.getComponentEnabledSetting(cn)
+                    if (cur != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                        pm.setComponentEnabledSetting(
+                            cn,
+                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                            PackageManager.DONT_KILL_APP,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

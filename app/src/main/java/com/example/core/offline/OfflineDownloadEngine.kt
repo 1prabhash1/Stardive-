@@ -29,6 +29,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
 
 enum class OfflineDownloadKind(val wire: String) {
@@ -36,6 +37,7 @@ enum class OfflineDownloadKind(val wire: String) {
     VOSK("vosk"),
     VISION("vision"),
     OCR("ocr"),
+    TINYASR("tinyasr"),
 }
 
 enum class OfflineDownloadStatus {
@@ -79,6 +81,7 @@ class OfflineAssetDownloadWorker(
             OfflineDownloadKind.VOSK -> downloadVosk(itemId)
             OfflineDownloadKind.VISION -> downloadVision(itemId)
             OfflineDownloadKind.OCR -> downloadOcr(itemId)
+            OfflineDownloadKind.TINYASR -> downloadTinyAsr(itemId)
         }
     }
 
@@ -370,6 +373,131 @@ class OfflineAssetDownloadWorker(
         }
     }
 
+    private suspend fun downloadTinyAsr(modelId: String): Result {
+        val spec = TinyAsrCatalog.findSpec(modelId)
+            ?: return failure(modelId, OfflineDownloadKind.TINYASR.wire, "Unknown TinyASR pack: $modelId")
+
+        val root = TinyAsrCatalog.rootDir(applicationContext)
+        if (!root.exists() && !root.mkdirs()) {
+            return failure(modelId, OfflineDownloadKind.TINYASR.wire, "Cannot create TinyASR storage directory.")
+        }
+
+        val partFile = TinyAsrCatalog.partialGzFile(applicationContext, spec)
+        val stagingFile = File(root, ".staging-${spec.id}")
+        val targetFile = TinyAsrCatalog.modelFile(applicationContext, spec)
+
+        return try {
+            // Also fetch Silero VAD when downloading any multilingual TinyASR pack
+            if (!spec.isVadHelper && !TinyAsrCatalog.isSileroVadInstalled(applicationContext)) {
+                val vadSpec = TinyAsrCatalog.SILERO_VAD_SPEC
+                val vadPart = TinyAsrCatalog.partialGzFile(applicationContext, vadSpec)
+                val vadStage = File(root, ".staging-silero_vad")
+                val vadTarget = TinyAsrCatalog.sileroVadFile(applicationContext)
+                downloadResumable(
+                    url = vadSpec.downloadUrl,
+                    partFile = vadPart,
+                    expectedSizeBytes = vadSpec.estimatedCompressedBytes,
+                    itemId = modelId,
+                    kind = OfflineDownloadKind.TINYASR,
+                    maxProgressPct = 15,
+                )
+                extractGzipSafely(vadPart, vadStage, maxOutBytes = 64L * 1024L * 1024L) { isStopped }
+                if (vadTarget.exists()) vadTarget.delete()
+                if (!vadStage.renameTo(vadTarget)) {
+                    vadStage.copyTo(vadTarget, overwrite = true)
+                    vadStage.delete()
+                }
+                runCatching { vadPart.delete() }
+            }
+
+            downloadResumable(
+                url = spec.downloadUrl,
+                partFile = partFile,
+                expectedSizeBytes = spec.estimatedCompressedBytes,
+                itemId = modelId,
+                kind = OfflineDownloadKind.TINYASR,
+                maxProgressPct = 84,
+            )
+
+            setProgress(
+                workDataOf(
+                    KEY_ITEM_ID to modelId,
+                    KEY_KIND to OfflineDownloadKind.TINYASR.wire,
+                    KEY_STAGE to STAGE_EXTRACTING,
+                    KEY_PROGRESS to 90,
+                    KEY_BYTES_READ to partFile.length(),
+                    KEY_TOTAL_BYTES to spec.estimatedCompressedBytes,
+                ),
+            )
+
+            extractGzipSafely(
+                gzFile = partFile,
+                destFile = stagingFile,
+                maxOutBytes = 256L * 1024L * 1024L,
+                shouldAbort = { isStopped },
+            )
+            if (stagingFile.length() < 80_000L) {
+                runCatching { stagingFile.delete() }
+                throw IOException("Extracted TinyASR file ${spec.id} is incomplete.")
+            }
+            if (targetFile.exists()) targetFile.delete()
+            if (!stagingFile.renameTo(targetFile)) {
+                stagingFile.copyTo(targetFile, overwrite = true)
+                stagingFile.delete()
+            }
+            runCatching { partFile.delete() }
+
+            if (!spec.isVadHelper) {
+                OfflineModeStore.selectTinyAsrModel(applicationContext, modelId)
+            } else {
+                OfflineModeStore.setUseTinyAsrOffline(applicationContext, true)
+            }
+
+            Result.success(
+                workDataOf(
+                    KEY_ITEM_ID to modelId,
+                    KEY_KIND to OfflineDownloadKind.TINYASR.wire,
+                ),
+            )
+        } catch (ce: CancellationException) {
+            runCatching { stagingFile.delete() }
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { stagingFile.delete() }
+            failure(modelId, OfflineDownloadKind.TINYASR.wire, t.localizedMessage ?: "TinyASR download failed.")
+        }
+    }
+
+    private fun extractGzipSafely(
+        gzFile: File,
+        destFile: File,
+        maxOutBytes: Long,
+        shouldAbort: () -> Boolean = { false },
+    ) {
+        var total = 0L
+        var completed = false
+        try {
+            GZIPInputStream(BufferedInputStream(FileInputStream(gzFile), 32 * 1024)).use { gzis ->
+                FileOutputStream(destFile).use { out ->
+                    val buffer = ByteArray(32 * 1024)
+                    while (true) {
+                        if (shouldAbort()) throw CancellationException("Extraction cancelled")
+                        val count = gzis.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > maxOutBytes) {
+                            throw IOException("Decompressed TinyASR file exceeds safe limit.")
+                        }
+                        out.write(buffer, 0, count)
+                    }
+                }
+            }
+            completed = true
+        } finally {
+            if (!completed) runCatching { destFile.delete() }
+        }
+    }
+
     private suspend fun downloadResumable(
         url: String,
         partFile: File,
@@ -637,6 +765,9 @@ object OfflineDownloadManager {
             }
             OfflineDownloadKind.OCR -> OfflineModelCatalog.OCR_LANGUAGE_SPECS.forEach { lang ->
                 runCatching { OfflineModelCatalog.ocrPartialFile(context, lang).delete() }
+            }
+            OfflineDownloadKind.TINYASR -> TinyAsrCatalog.findSpec(itemId)?.let {
+                runCatching { TinyAsrCatalog.partialGzFile(context, it).delete() }
             }
         }
     }

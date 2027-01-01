@@ -135,6 +135,10 @@ fun PermissionsScreen(
     onToggleWakeWord: (Boolean) -> Unit,
     onOpenPersonalization: () -> Unit,
     onTogglePersonalization: (Boolean) -> Unit,
+    onRequestBluetoothPermission: () -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
+    onRequestBatteryOptimization: () -> Unit = {},
+    onGrantAllAiRuntimePermissions: () -> Unit = onRequestMicPermission,
     onBack: () -> Unit,
 ) {
     val summary = summarizePermissions(state)
@@ -271,7 +275,7 @@ fun PermissionsScreen(
                             ChecklistNavRow(
                                 icon = Icons.Rounded.Mic,
                                 title = "Microphone",
-                                subtitle = "Capture voice commands online & offline (Vosk)",
+                                subtitle = "Capture voice commands online & offline (TinyASR / Vosk)",
                                 complete = summary.microphone,
                                 onClick = onRequestMicPermission,
                                 testTag = "perm_row_microphone",
@@ -371,8 +375,19 @@ fun PermissionsScreen(
                     } else true
                     val btConnectGranted = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                         androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.BLUETOOTH_CONNECT) ==
+                            android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                            androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.BLUETOOTH_SCAN) ==
                             android.content.pm.PackageManager.PERMISSION_GRANTED
                     } else true
+                    val notifPostGranted = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                        androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.POST_NOTIFICATIONS) ==
+                            android.content.pm.PackageManager.PERMISSION_GRANTED
+                    } else true
+                    val phoneStateGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+                        ctx,
+                        android.Manifest.permission.READ_PHONE_STATE,
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val allRuntimeGranted = summary.microphone && btConnectGranted && notifPostGranted && phoneStateGranted
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -382,6 +397,24 @@ fun PermissionsScreen(
                             color = HorizonCyan,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                         )
+                        if (!allRuntimeGranted) {
+                            NeonGlassOutlinedButton(
+                                onClick = onGrantAllAiRuntimePermissions,
+                                accent = HorizonCyan,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("permissions_grant_all_runtime_button"),
+                            ) {
+                                Text(
+                                    text = "Grant AI Runtime Permissions (Mic, Bluetooth, Alerts, Phone)",
+                                    color = StarlightWhite,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                         NeonGlassCard(
                             cornerRadius = 22.dp,
                             accent = HorizonCyan,
@@ -432,15 +465,20 @@ fun PermissionsScreen(
                                 NeonGlassDivider(modifier = Modifier.padding(start = 60.dp))
                                 ChecklistNavRow(
                                     icon = Icons.Rounded.Bluetooth,
-                                    title = "Bluetooth Connect",
-                                    subtitle = "Inspect & manage paired Bluetooth devices",
+                                    title = "Bluetooth Connect & Scan",
+                                    subtitle = "Inspect & manage Bluetooth audio and devices",
                                     complete = btConnectGranted,
-                                    onClick = {
-                                        runCatching {
-                                            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                                        }
-                                    },
+                                    onClick = onRequestBluetoothPermission,
                                     testTag = "perm_row_bluetooth",
+                                )
+                                NeonGlassDivider(modifier = Modifier.padding(start = 60.dp))
+                                ChecklistNavRow(
+                                    icon = Icons.Rounded.NotificationsActive,
+                                    title = "Post Reminders & Alerts",
+                                    subtitle = "Show floating AI alerts & scheduled task results",
+                                    complete = notifPostGranted,
+                                    onClick = onRequestNotificationPermission,
+                                    testTag = "perm_row_post_notifications",
                                 )
                                 NeonGlassDivider(modifier = Modifier.padding(start = 60.dp))
                                 ChecklistNavRow(
@@ -448,11 +486,7 @@ fun PermissionsScreen(
                                     title = "Background Battery Exemption",
                                     subtitle = "Keep scheduled tasks & watchers reliable",
                                     complete = batteryUnrestricted,
-                                    onClick = {
-                                        runCatching {
-                                            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                                        }
-                                    },
+                                    onClick = onRequestBatteryOptimization,
                                     testTag = "perm_row_battery_opt",
                                 )
                             }

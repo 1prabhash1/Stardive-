@@ -585,6 +585,7 @@ fun SettingsScreen(
                     val voiceInputSubtitle = remember(state.voiceChoice) {
                         when (state.voiceChoice) {
                             VoiceChoice.Automatic -> "Uses Soniox when configured, else Android Speech"
+                            VoiceChoice.TinyAsr -> "TinyASR neural Silero VAD + on-device recognition"
                             VoiceChoice.AndroidSpeech -> "On-device Android recognition"
                             VoiceChoice.Soniox -> "Live streaming transcription"
                             is VoiceChoice.OpenRouter -> if (state.voiceChoice.model.isLive) {
@@ -682,6 +683,7 @@ fun SettingsScreen(
                                     ) {
                                         val primaries = buildList {
                                             add(VoiceChoice.Automatic)
+                                            add(VoiceChoice.TinyAsr)
                                             if (state.sonioxSaved || state.voiceChoice == VoiceChoice.Soniox) {
                                                 add(VoiceChoice.Soniox)
                                             }

@@ -77,6 +77,7 @@ class CustomProviderSessionRunner(
     private val onAskApiAssistant: (suspend (ApiAssistantRequest) -> ApiAssistantResult)? = null,
     private val personalizationGuidanceProvider: () -> String = { "" },
     private val replyLanguageGuidanceProvider: () -> String = { "" },
+    private val onProtectedScreenFallback: (suspend (instruction: String, reason: String) -> Boolean)? = null,
 ) {
     private val runMutex = Mutex()
     private val conversationHistory = mutableListOf<JSONObject>()
@@ -151,6 +152,13 @@ class CustomProviderSessionRunner(
         }.getOrNull()
         if (initialObs != null) {
             lastObservation = initialObs
+            val blockedReason = initialObs.privacyBlockedReason
+            if (!unrestricted && blockedReason != null && onProtectedScreenFallback != null) {
+                if (onProtectedScreenFallback.invoke(userText, blockedReason)) {
+                    onStatus(AgentStatus.Listening)
+                    return StepExecutionResult(true, "Protected screen handled locally via Offline mode.")
+                }
+            }
         }
 
         val initialUserMsg = buildUserTurnMessage(
@@ -337,6 +345,24 @@ class CustomProviderSessionRunner(
                         },
                     )
                     val toolStatus = result.optString("status")
+                    val protectedFallback = onProtectedScreenFallback
+                    if (!unrestricted && toolStatus == "privacy_blocked" && protectedFallback != null) {
+                        val reason = result.optString("reason", "protected screen")
+                        val handledLocally = runCatching {
+                            protectedFallback.invoke(userText, reason)
+                        }.getOrDefault(false)
+                        if (handledLocally) {
+                            com.example.core.memory.AssistantContextJournal.recordToolAction(
+                                context = null,
+                                toolName = call.name,
+                                target = "hybrid_offline_fallback",
+                                status = "handled_locally_offline",
+                                appPackage = lastObservation?.appPackage.orEmpty(),
+                            )
+                            onStatus(AgentStatus.Listening)
+                            return StepExecutionResult(true, "Protected screen handled locally via Offline mode.")
+                        }
+                    }
                     val actionTarget = call.args.optString("target")
                         .ifBlank { call.args.optString("app") }
                         .ifBlank { call.args.optString("setting") }

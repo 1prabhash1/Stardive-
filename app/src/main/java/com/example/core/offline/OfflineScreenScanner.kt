@@ -52,12 +52,16 @@ data class OfflineScanResult(
     fun toUntrustedPromptBlock(maxItems: Int = 28): String = buildString {
         append("<untrusted_screen_data source=\"").append(source.label).append("\">\n")
         if (privacyBlocked) {
-            append("[Protected credential or payment screen redacted]\n")
+            append("[Protected screen active — handled 100% locally; sensitive values stay masked]\n")
+        }
+        if (elements.isEmpty() && privacyBlocked) {
+            append("[No accessible controls exposed on this protected screen]\n")
         } else {
             elements.take(maxItems).forEach { el ->
                 val flags = buildList {
                     if (el.clickable) add("clickable")
                     if (el.scrollable) add("scrollable")
+                    if (el.original?.isEditable == true) add("input")
                 }.joinToString(",")
                 val flagSuffix = if (flags.isNotEmpty()) " [$flags]" else ""
                 append(el.number)
@@ -81,6 +85,8 @@ data class OfflineScanResult(
 /**
  * 3-tier offline screen scanner:
  * 1. AccessibilityService element tree (text, role, bounds, clickable, scrollable)
+ *    - On protected screens, uses `observeApprovedSensitive(includeImage = false)` strictly on-device
+ *      so UI buttons/fields remain operable offline while passwords stay redacted and zero images leave memory.
  * 2. Offline OCR with Tesseract4Android (`eng` + `hin`) if labels are missing
  * 3. SmolVLM-500M on `takeScreenshot` (Android 11+) if still unclear and RAM >= 6 GB
  *
@@ -95,19 +101,25 @@ class OfflineScreenScanner(
 
     suspend fun scan(): OfflineScanResult {
         // Tier 1: AccessibilityService element tree
-        val obs = runCatching { phone.observe(includeImage = false) }.getOrNull()
-        val privacyBlocked = obs?.privacyBlockedReason != null
-        val treeElements = if (obs != null && !privacyBlocked) {
-            numberAccessibilityElements(obs.elements)
+        val initialObs = runCatching { phone.observe(includeImage = false) }.getOrNull()
+        val isProtected = initialObs?.privacyBlockedReason != null
+        val obs = if (isProtected) {
+            runCatching { phone.observeApprovedSensitive(includeImage = false) }.getOrNull() ?: initialObs
+        } else {
+            initialObs
+        }
+        val treeElements = if (obs != null) {
+            numberAccessibilityElements(obs.elements, includeProtected = isProtected)
         } else {
             emptyList()
         }
 
-        if (privacyBlocked) {
+        // Never capture screenshots on protected screens; rely strictly on local accessibility tree
+        if (isProtected) {
             return OfflineScanResult(
                 source = ScanSource.ACCESSIBILITY,
                 observation = obs,
-                elements = emptyList(),
+                elements = treeElements,
                 visionNote = null,
                 privacyBlocked = true,
             )
@@ -231,12 +243,24 @@ class OfflineScreenScanner(
     }
 
     companion object {
-        fun numberAccessibilityElements(rawElements: List<ScreenElement>): List<ScannedElement> {
-            val safe = rawElements.filter { !it.isPassword && !ScreenPrivacyGuard.isSensitiveElement(it) && !it.isKey }
-            return safe.mapIndexedNotNull { idx, el ->
-                val cleanLabel = el.label.trim().takeIf { it != ScreenPrivacyGuard.REDACTED_LABEL }.orEmpty()
+        fun numberAccessibilityElements(
+            rawElements: List<ScreenElement>,
+            includeProtected: Boolean = false,
+        ): List<ScannedElement> {
+            val filtered = if (includeProtected) {
+                rawElements.filter { !it.isKey }
+            } else {
+                rawElements.filter { !it.isPassword && !ScreenPrivacyGuard.isSensitiveElement(it) && !it.isKey }
+            }
+            return filtered.mapIndexedNotNull { idx, el ->
+                val isSensitive = el.isPassword || ScreenPrivacyGuard.isSensitiveElement(el)
+                val cleanLabel = when {
+                    isSensitive && el.isEditable -> "[Protected input]"
+                    isSensitive -> "[Protected field]"
+                    else -> el.label.trim().takeIf { it != ScreenPrivacyGuard.REDACTED_LABEL }.orEmpty()
+                }
                 val num = if (el.index > 0) el.index else idx + 1
-                val hasInfo = cleanLabel.isNotEmpty() || el.isClickable || el.isScrollable
+                val hasInfo = cleanLabel.isNotEmpty() || el.isClickable || el.isScrollable || el.isEditable
                 if (!hasInfo) null
                 else ScannedElement(
                     number = num,

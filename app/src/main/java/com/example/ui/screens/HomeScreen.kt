@@ -164,9 +164,11 @@ fun HomeScreen(
     val offlineSettings by com.example.core.offline.OfflineModeStore.state.collectAsState()
     val voiceOutputSettings by VoiceOutputStore.state.collectAsState()
     var installedVoskIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var installedTinyAsrIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     LaunchedEffect(context, offlineSettings, state.engineMode) {
-        installedVoskIds = withContext(Dispatchers.IO) {
-            com.example.core.offline.VoskCatalog.installedModelIds(context)
+        withContext(Dispatchers.IO) {
+            installedVoskIds = com.example.core.offline.VoskCatalog.installedModelIds(context)
+            installedTinyAsrIds = com.example.core.offline.TinyAsrCatalog.installedModelIds(context)
         }
     }
     val voiceOutputLabel = remember(state.engineMode, voiceOutputSettings) {
@@ -610,9 +612,15 @@ fun HomeScreen(
                             openRouterSaved = state.openRouterSaved,
                             offlineVoskModelId = offlineSettings.activeVoskModelId,
                             installedVoskModelIds = installedVoskIds,
+                            offlineTinyAsrModelId = offlineSettings.activeTinyAsrModelId,
+                            installedTinyAsrModelIds = installedTinyAsrIds,
+                            useTinyAsrOffline = offlineSettings.useTinyAsrOffline,
                             voiceOutputLabel = voiceOutputLabel,
                             onSelectOfflineVosk = { modelId ->
                                 com.example.core.offline.OfflineModeStore.selectVoskModel(context, modelId)
+                            },
+                            onSelectOfflineTinyAsr = { modelId ->
+                                com.example.core.offline.OfflineModeStore.selectTinyAsrModel(context, modelId)
                             },
                             onOpenOfflineSpeech = onOpenOfflineSpeech,
                             onOpenVoiceOutput = onOpenVoiceOutput,

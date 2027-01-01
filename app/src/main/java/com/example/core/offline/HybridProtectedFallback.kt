@@ -45,18 +45,22 @@ object HybridProtectedFallback {
         onStatus: (String, String) -> Unit,
         onPartialCaption: (String) -> Unit = onCaption,
     ): Boolean {
-        val spec = activeOfflineSpec(context) ?: return false
+        val spec = activeOfflineSpec(context)
+        val hasRule = OfflineFixedRuleParser.parse(instruction) != null
+        if (spec == null && !hasRule) return false
+
+        val label = spec?.shortName ?: "Offline Rules"
         OfflineActionLogStore.append(
             context = context,
             source = "HYBRID",
-            action = "Protected screen ($privacyReason) → ${spec.shortName} offline",
+            action = "Protected screen ($privacyReason) → $label offline",
             outcome = "OK",
         )
         onStatus(
             "Protected screen (Offline)",
-            "${spec.shortName} · Local secure mode",
+            "$label · Local secure mode",
         )
-        onCaption("Protected screen detected — handling locally with ${spec.shortName} for security.")
+        onCaption("Protected screen detected — handling locally with $label for security.")
 
         val controller = OfflineAgentController(
             context = context,

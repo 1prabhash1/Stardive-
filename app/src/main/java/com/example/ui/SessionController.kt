@@ -105,6 +105,8 @@ import com.example.core.offline.OfflineAgentController
 import com.example.core.offline.OfflineLlmEngine
 import com.example.core.offline.OfflineModeStore
 import com.example.core.offline.OfflineModelCatalog
+import com.example.core.offline.TinyAsrCatalog
+import com.example.core.offline.TinyAsrRecognizer
 import com.example.core.offline.VoskCatalog
 import com.example.core.offline.VoskOfflineRecognizer
 import com.example.core.live.WritingStaticModelRouter
@@ -1760,7 +1762,7 @@ class SessionController(application: Application) : AndroidViewModel(application
 
         try {
             recognizer.start(16_000)
-            if (recognizer !is AndroidSpeechRecognizer) {
+            if (needsMicCapturePcm(recognizer)) {
                 val mic = MicCapture(
                     sampleRate = 16_000,
                     onPcm = { bytes -> recognizer.append(bytes) },
@@ -2048,6 +2050,9 @@ class SessionController(application: Application) : AndroidViewModel(application
             externalAssistantSettingsProvider = { ExternalAssistantPrefs.current(appContext) },
             onAskApiAssistant = { req -> apiAssistantRunner.ask(req) },
             screenChanges = StardiveAccessibilityService.screenChanges,
+            onProtectedScreenFallback = { instruction, reason ->
+                runHybridProtectedOffline(instruction, reason)
+            },
         )
         liveRunner = runner
 
@@ -2239,6 +2244,9 @@ class SessionController(application: Application) : AndroidViewModel(application
             replyLanguageGuidanceProvider = {
                 VoiceOutputStore.buildReplyLanguageGuidance(appContext)
             },
+            onProtectedScreenFallback = { instruction, reason ->
+                runHybridProtectedOffline(instruction, reason)
+            },
         )
         customRunner = runner
         activeRecognizer = recognizer
@@ -2281,7 +2289,7 @@ class SessionController(application: Application) : AndroidViewModel(application
 
         try {
             recognizer.start(16_000)
-            if (recognizer !is AndroidSpeechRecognizer) {
+            if (needsMicCapturePcm(recognizer)) {
                 val mic = MicCapture(
                     sampleRate = 16_000,
                     onPcm = { bytes -> recognizer.append(bytes) },
@@ -2321,9 +2329,16 @@ class SessionController(application: Application) : AndroidViewModel(application
             )
         }
 
+        val offlineSettings = OfflineModeStore.current(appContext)
         val installedVosk = VoskCatalog.installedModelIds(appContext)
-        val voskId = OfflineModeStore.current(appContext).activeVoskModelId
+        val installedTinyAsr = TinyAsrCatalog.installedModelIds(appContext)
+        val sileroReady = TinyAsrCatalog.isSileroVadInstalled(appContext)
+        val tinyAsrId = offlineSettings.activeTinyAsrModelId?.takeIf { installedTinyAsr.contains(it) }
+            ?: installedTinyAsr.firstOrNull()
+        val voskId = offlineSettings.activeVoskModelId?.takeIf { installedVosk.contains(it) }
             ?: installedVosk.firstOrNull()
+        val useTinyAsr = (offlineSettings.useTinyAsrOffline && (tinyAsrId != null || sileroReady)) ||
+            (voskId == null && (tinyAsrId != null || sileroReady))
         val hasModel = OfflineModelCatalog.downloadedModelIds(appContext).isNotEmpty()
 
         val speaker = AndroidTtsSpeaker(appContext).also { ttsSpeaker = it }
@@ -2360,10 +2375,16 @@ class SessionController(application: Application) : AndroidViewModel(application
         offlineController = ctrl
         StardiveSessionService.start(appContext, state.interactionMode)
 
-        val recognizer: SpeechRecognizing? = if (voskId != null) {
-            VoskOfflineRecognizer(appContext, voskId)
-        } else {
-            null
+        val recognizer: SpeechRecognizing? = when {
+            useTinyAsr -> TinyAsrRecognizer(
+                context = appContext,
+                modelId = tinyAsrId,
+                scope = viewModelScope,
+                allowAndroidFallback = false,
+                onLevel = { lvl -> emitAudioLevel(lvl) },
+            )
+            voskId != null -> VoskOfflineRecognizer(appContext, voskId)
+            else -> null
         }
         activeRecognizer = recognizer
 
@@ -2417,24 +2438,26 @@ class SessionController(application: Application) : AndroidViewModel(application
             }
             try {
                 recognizer.start(16_000)
-                val mic = MicCapture(
-                    sampleRate = 16_000,
-                    onPcm = { bytes -> recognizer.append(bytes) },
-                    onLevel = { lvl -> emitAudioLevel(lvl) },
-                )
-                if (!mic.start(viewModelScope)) {
-                    throw IllegalStateException("Couldn't open microphone for offline capture.")
+                if (needsMicCapturePcm(recognizer)) {
+                    val mic = MicCapture(
+                        sampleRate = 16_000,
+                        onPcm = { bytes -> recognizer.append(bytes) },
+                        onLevel = { lvl -> emitAudioLevel(lvl) },
+                    )
+                    if (!mic.start(viewModelScope)) {
+                        throw IllegalStateException("Couldn't open microphone for offline capture.")
+                    }
+                    micCapture = mic
                 }
-                micCapture = mic
             } catch (e: Exception) {
-                val msg = e.localizedMessage ?: "Couldn't start offline Vosk microphone."
+                val msg = e.localizedMessage ?: "Couldn't start offline speech microphone."
                 OfflineActionLogStore.append(appContext, "SPEECH", msg, "ERROR")
                 _uiState.update { it.copy(problem = "$msg Type commands below instead.") }
             }
         } else {
             _uiState.update {
                 it.copy(
-                    problem = "No Vosk speech model installed. Type commands below or download Hindi / English (India) in Offline Setup.",
+                    problem = "No TinyASR or Vosk speech model installed. Type commands below or download TinyASR / Vosk in Offline Setup.",
                 )
             }
         }
@@ -2442,7 +2465,11 @@ class SessionController(application: Application) : AndroidViewModel(application
         val readyStatus = AgentStatus(
             phase = AgentPhase.LISTENING,
             label = if (hasModel) "Offline Ready" else "Offline Rules Only",
-            detail = if (voskId != null) "Listening with Vosk" else "Type a command",
+            detail = when {
+                recognizer is TinyAsrRecognizer -> "Listening with TinyASR"
+                voskId != null -> "Listening with Vosk"
+                else -> "Type a command"
+            },
         )
         _uiState.update {
             it.copy(
@@ -2531,12 +2558,23 @@ class SessionController(application: Application) : AndroidViewModel(application
                     AndroidSpeechRecognizer(appContext) { lvl -> emitAudioLevel(lvl) }
                 }
             }
+            VoiceChoice.TinyAsr -> TinyAsrRecognizer(
+                context = appContext,
+                modelId = OfflineModeStore.current(appContext).activeTinyAsrModelId,
+                scope = viewModelScope,
+                allowAndroidFallback = true,
+                onLevel = { lvl -> emitAudioLevel(lvl) },
+            )
             VoiceChoice.Soniox -> sonioxKey?.takeIf { it.isNotBlank() }?.let { SonioxSpeechRecognizer(it) }
             VoiceChoice.AndroidSpeech ->
                 AndroidSpeechRecognizer(appContext) { lvl -> emitAudioLevel(lvl) }
             is VoiceChoice.OpenRouter -> OpenRouterSpeechRecognizer(openRouterKey, choice.model, viewModelScope)
         }
     }
+
+    private fun needsMicCapturePcm(recognizer: SpeechRecognizing): Boolean =
+        recognizer !is AndroidSpeechRecognizer &&
+            (recognizer !is TinyAsrRecognizer || recognizer.usesMicCapturePcm)
 
     private fun hasMicPermission(): Boolean =
         ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==

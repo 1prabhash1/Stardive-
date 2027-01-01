@@ -73,6 +73,7 @@ import com.example.core.offline.OfflineLlmEngine
 import com.example.core.offline.OfflineModeStore
 import com.example.core.offline.OfflineModelCatalog
 import com.example.core.offline.OfflineModelFamily
+import com.example.core.offline.TinyAsrCatalog
 import com.example.core.offline.VoskCatalog
 import com.example.speech.AndroidTtsSpeaker
 import com.example.speech.MyVoiceCatalog
@@ -109,7 +110,7 @@ enum class OfflineModeTab(val label: String) {
 }
 
 private enum class OfflineSpeechSubTab(val label: String) {
-    INPUT("Voice Input (Vosk)"),
+    INPUT("Input (TinyASR & Vosk)"),
     OUTPUT("Voice Output (Piper)"),
 }
 
@@ -122,6 +123,8 @@ private data class OfflineScreenSnapshot(
     val visionInstalled: Boolean,
     val ocrInstalledLangs: List<String>,
     val installedVosk: Set<String>,
+    val installedTinyAsr: Set<String>,
+    val sileroVadInstalled: Boolean,
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -141,15 +144,19 @@ fun OfflineModeScreen(
     var selectedSpeechSubTab by remember { mutableStateOf(OfflineSpeechSubTab.INPUT) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var modelsSearchQuery by remember { mutableStateOf("") }
+    var tinyAsrSearchQuery by remember { mutableStateOf("") }
     var voskSearchQuery by remember { mutableStateOf("") }
     var indianVoicesSearchQuery by remember { mutableStateOf("") }
     var globalVoicesSearchQuery by remember { mutableStateOf("") }
     var modelsExpanded by remember { mutableStateOf(false) }
+    var tinyAsrExpanded by remember { mutableStateOf(false) }
     var voskExpanded by remember { mutableStateOf(false) }
     var indianVoicesExpanded by remember { mutableStateOf(false) }
     var globalVoicesExpanded by remember { mutableStateOf(false) }
     var refreshingCatalog by remember { mutableStateOf(false) }
+    var refreshingTinyAsrCatalog by remember { mutableStateOf(false) }
     var catalogMessage by remember { mutableStateOf<String?>(null) }
+    var tinyAsrCatalogMessage by remember { mutableStateOf<String?>(null) }
     var benchmarkingModelId by remember { mutableStateOf<String?>(null) }
 
     val offlineSettings by OfflineModeStore.state.collectAsState()
@@ -191,6 +198,8 @@ fun OfflineModeScreen(
     var visionInstalled by remember { mutableStateOf(false) }
     var ocrInstalledLangs by remember { mutableStateOf<List<String>>(emptyList()) }
     var installedVosk by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var installedTinyAsr by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var sileroVadInstalled by remember { mutableStateOf(false) }
 
     fun refreshVoiceState() {
         SherpaVoiceCatalog.invalidateCache()
@@ -210,6 +219,8 @@ fun OfflineModeScreen(
                 visionInstalled = OfflineModelCatalog.isVisionInstalled(context),
                 ocrInstalledLangs = OfflineModelCatalog.installedOcrLangCodes(context),
                 installedVosk = VoskCatalog.installedModelIds(context),
+                installedTinyAsr = TinyAsrCatalog.installedModelIds(context),
+                sileroVadInstalled = TinyAsrCatalog.isSileroVadInstalled(context),
             )
         }
         installedPiper = snapshot.installedPiper
@@ -220,6 +231,8 @@ fun OfflineModeScreen(
         visionInstalled = snapshot.visionInstalled
         ocrInstalledLangs = snapshot.ocrInstalledLangs
         installedVosk = snapshot.installedVosk
+        installedTinyAsr = snapshot.installedTinyAsr
+        sileroVadInstalled = snapshot.sileroVadInstalled
 
         val active = VoiceOutputStore.current(context).activeVoiceId
         if (active == VoiceOutputStore.MY_VOICE_ID &&
@@ -696,6 +709,169 @@ fun OfflineModeScreen(
                         }
 
                         if (selectedSpeechSubTab == OfflineSpeechSubTab.INPUT) {
+                            val tinyAsrPacks = TinyAsrCatalog.allPacks()
+                            val tinyAsrQuery = if (tinyAsrExpanded) tinyAsrSearchQuery.trim() else ""
+                            val filteredTinyAsrPacks = if (tinyAsrQuery.isBlank()) {
+                                tinyAsrPacks
+                            } else {
+                                tinyAsrPacks.filter { spec ->
+                                    spec.displayName.contains(tinyAsrQuery, ignoreCase = true) ||
+                                        spec.languageLabel.contains(tinyAsrQuery, ignoreCase = true) ||
+                                        spec.languageCodes.any { it.contains(tinyAsrQuery, ignoreCase = true) }
+                                }
+                            }
+                            val activeTinyAsrId = offlineSettings.activeTinyAsrModelId ?: installedTinyAsr.firstOrNull()
+                            val displayedTinyAsrPacks = if (tinyAsrExpanded) {
+                                filteredTinyAsrPacks
+                            } else {
+                                val pinned = tinyAsrPacks.filter { spec ->
+                                    spec.id in installedTinyAsr ||
+                                        spec.id == activeTinyAsrId ||
+                                        spec.id == TinyAsrCatalog.MODEL_ID_HI_MR_UR ||
+                                        spec.id == TinyAsrCatalog.MODEL_ID_EN_RU_UK ||
+                                        downloadStates["${OfflineDownloadKind.TINYASR.wire}:${spec.id}"]?.status in setOf(
+                                            OfflineDownloadStatus.QUEUED,
+                                            OfflineDownloadStatus.DOWNLOADING,
+                                            OfflineDownloadStatus.EXTRACTING,
+                                        )
+                                }
+                                (pinned + tinyAsrPacks).distinctBy { it.id }.take(3)
+                            }
+
+                            item(key = "tinyasr_header") {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        NeonSectionHeader(
+                                            title = stringResource(R.string.section_tinyasr_input) + " (${filteredTinyAsrPacks.size})",
+                                            accent = HorizonCyan,
+                                        )
+                                    }
+                                    NeonGlassOutlinedButton(
+                                        onClick = {
+                                            if (!refreshingTinyAsrCatalog) {
+                                                refreshingTinyAsrCatalog = true
+                                                scope.launch {
+                                                    val res = withContext(Dispatchers.IO) { TinyAsrCatalog.refreshRemoteCatalog() }
+                                                    refreshingTinyAsrCatalog = false
+                                                    tinyAsrCatalogMessage = res.fold(
+                                                        onSuccess = { list -> "Synced ${list.size} TinyASR language packs." },
+                                                        onFailure = { err -> err.message ?: "TinyASR catalog refresh failed." },
+                                                    )
+                                                    refreshTick++
+                                                }
+                                            }
+                                        },
+                                        accent = HorizonCyan,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("offline_tinyasr_refresh_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = "Refresh TinyASR language packs",
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (refreshingTinyAsrCatalog) "Syncing…" else "Refresh")
+                                    }
+                                }
+                            }
+
+                            tinyAsrCatalogMessage?.let { msg ->
+                                item(key = "tinyasr_catalog_message") {
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = HorizonCyan,
+                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                    )
+                                }
+                            }
+
+                            item(key = "tinyasr_silero_vad") {
+                                val vadSpec = TinyAsrCatalog.SILERO_VAD_SPEC
+                                TinyAsrModelCard(
+                                    spec = vadSpec,
+                                    isInstalled = sileroVadInstalled,
+                                    isSelected = sileroVadInstalled,
+                                    partialBytes = TinyAsrCatalog.partialBytes(context, vadSpec.id),
+                                    downloadState = downloadStates["${OfflineDownloadKind.TINYASR.wire}:${vadSpec.id}"],
+                                    onDownload = { OfflineDownloadManager.enqueue(context, OfflineDownloadKind.TINYASR, vadSpec.id) },
+                                    onPause = { OfflineDownloadManager.pauseOrCancel(context, OfflineDownloadKind.TINYASR, vadSpec.id) },
+                                    onDiscardPartial = {
+                                        OfflineDownloadManager.cancelAndDiscard(context, OfflineDownloadKind.TINYASR, vadSpec.id)
+                                        refreshTick++
+                                    },
+                                    onSelect = {
+                                        OfflineModeStore.setUseTinyAsrOffline(context, true)
+                                        refreshTick++
+                                    },
+                                    onDelete = {
+                                        TinyAsrCatalog.deleteModel(context, vadSpec.id)
+                                        refreshTick++
+                                    },
+                                )
+                            }
+
+                            if (tinyAsrExpanded) {
+                                item(key = "offline_tinyasr_search") {
+                                    OfflineSectionSearchBar(
+                                        query = tinyAsrSearchQuery,
+                                        onQueryChange = { tinyAsrSearchQuery = it },
+                                        placeholder = "Search TinyASR packs…",
+                                        accent = HorizonCyan,
+                                        testTag = "offline_tinyasr_search_input",
+                                    )
+                                }
+                            }
+
+                            items(displayedTinyAsrPacks, key = { "tinyasr_${it.id}" }) { spec ->
+                                val installed = spec.id in installedTinyAsr
+                                val selected = offlineSettings.useTinyAsrOffline && activeTinyAsrId == spec.id
+                                TinyAsrModelCard(
+                                    spec = spec,
+                                    isInstalled = installed,
+                                    isSelected = selected,
+                                    partialBytes = TinyAsrCatalog.partialBytes(context, spec.id),
+                                    downloadState = downloadStates["${OfflineDownloadKind.TINYASR.wire}:${spec.id}"],
+                                    onDownload = { OfflineDownloadManager.enqueue(context, OfflineDownloadKind.TINYASR, spec.id) },
+                                    onPause = { OfflineDownloadManager.pauseOrCancel(context, OfflineDownloadKind.TINYASR, spec.id) },
+                                    onDiscardPartial = {
+                                        OfflineDownloadManager.cancelAndDiscard(context, OfflineDownloadKind.TINYASR, spec.id)
+                                        refreshTick++
+                                    },
+                                    onSelect = {
+                                        OfflineModeStore.selectTinyAsrModel(context, spec.id)
+                                        OfflineModeStore.setUseTinyAsrOffline(context, true)
+                                        refreshTick++
+                                    },
+                                    onDelete = {
+                                        TinyAsrCatalog.deleteModel(context, spec.id)
+                                        refreshTick++
+                                    },
+                                )
+                            }
+
+                            if (displayedTinyAsrPacks.size < tinyAsrPacks.size || tinyAsrExpanded) {
+                                item(key = "offline_tinyasr_view_more") {
+                                    ViewMoreToggleButton(
+                                        expanded = tinyAsrExpanded,
+                                        totalCount = tinyAsrPacks.size,
+                                        accent = HorizonCyan,
+                                        onClick = {
+                                            if (tinyAsrExpanded) tinyAsrSearchQuery = ""
+                                            tinyAsrExpanded = !tinyAsrExpanded
+                                        },
+                                        testTag = "offline_tinyasr_view_more_button",
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+
                             val voskQuery = if (voskExpanded) voskSearchQuery.trim() else ""
                             val filteredVoskModels = if (voskQuery.isBlank()) {
                                 VoskCatalog.SUPPORTED_MODELS
@@ -728,6 +904,7 @@ fun OfflineModeScreen(
                                 NeonSectionHeader(
                                     title = stringResource(R.string.section_speech_input_offline) + " (${filteredVoskModels.size} LANGUAGES)",
                                     accent = AuroraIndigo,
+                                    modifier = Modifier.padding(top = 6.dp),
                                 )
                             }
 
@@ -757,7 +934,8 @@ fun OfflineModeScreen(
                             } else {
                                 items(displayedVoskModels, key = { it.id }) { spec ->
                                     val installed = spec.id in installedVosk
-                                    val selected = (offlineSettings.activeVoskModelId ?: installedVosk.firstOrNull()) == spec.id
+                                    val selected = !offlineSettings.useTinyAsrOffline &&
+                                        (offlineSettings.activeVoskModelId ?: installedVosk.firstOrNull()) == spec.id
                                     VoskModelCard(
                                         spec = spec,
                                         isInstalled = installed,

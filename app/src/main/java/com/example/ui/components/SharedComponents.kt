@@ -60,6 +60,7 @@ import com.example.core.actionmodels.OpenRouterSpeechModel
 import com.example.core.actionmodels.VoiceChoice
 import com.example.core.live.GeminiModelCatalog
 import com.example.core.live.GeminiModelCategory
+import com.example.core.offline.TinyAsrCatalog
 import com.example.core.offline.VoskCatalog
 import com.example.data.ActionCatalog
 import com.example.ui.EngineMode
@@ -122,8 +123,12 @@ fun ModelPickersCard(
     openRouterSaved: Boolean = false,
     offlineVoskModelId: String? = null,
     installedVoskModelIds: Set<String> = emptySet(),
+    offlineTinyAsrModelId: String? = null,
+    installedTinyAsrModelIds: Set<String> = emptySet(),
+    useTinyAsrOffline: Boolean = false,
     voiceOutputLabel: String = "Puck",
     onSelectOfflineVosk: (String) -> Unit = {},
+    onSelectOfflineTinyAsr: (String) -> Unit = {},
     onOpenOfflineSpeech: () -> Unit = {},
     onOpenVoiceOutput: () -> Unit = {},
     onSelectVoice: (VoiceChoice) -> Unit,
@@ -149,13 +154,24 @@ fun ModelPickersCard(
         EngineMode.OFFLINE -> "Local GGUF + Fixed Rules"
     }
     val isOffline = engineMode == EngineMode.OFFLINE
+    val activeTinyAsrSpec = remember(offlineTinyAsrModelId, installedTinyAsrModelIds) {
+        val chosen = offlineTinyAsrModelId?.takeIf { installedTinyAsrModelIds.contains(it) }
+            ?: installedTinyAsrModelIds.firstOrNull()
+        TinyAsrCatalog.findSpec(chosen)
+    }
     val activeVoskSpec = remember(offlineVoskModelId, installedVoskModelIds) {
         val chosen = offlineVoskModelId?.takeIf { installedVoskModelIds.contains(it) }
             ?: installedVoskModelIds.firstOrNull()
         VoskCatalog.findSpec(chosen)
     }
+    val offlineSpeechReady = activeTinyAsrSpec != null || activeVoskSpec != null
     val voiceInputLabel = if (isOffline) {
-        activeVoskSpec?.let { "Vosk · ${it.displayName}" } ?: "Install Vosk"
+        when {
+            useTinyAsrOffline && activeTinyAsrSpec != null -> activeTinyAsrSpec.displayName
+            activeVoskSpec != null -> "Vosk · ${activeVoskSpec.displayName}"
+            activeTinyAsrSpec != null -> activeTinyAsrSpec.displayName
+            else -> "Install TinyASR / Vosk"
+        }
     } else {
         voiceChoice.title
     }
@@ -262,7 +278,7 @@ fun ModelPickersCard(
                                 fontWeight = FontWeight.SemiBold,
                                 color = when {
                                     !enabled -> StarlightMuted
-                                    isOffline && activeVoskSpec == null -> SignalAmber
+                                    isOffline && !offlineSpeechReady -> SignalAmber
                                     isOffline -> SignalEmerald
                                     else -> StarlightWhite
                                 },
@@ -280,6 +296,26 @@ fun ModelPickersCard(
                         modifier = Modifier.border(1.dp, BorderSubtle, RoundedCornerShape(16.dp)),
                     ) {
                     if (isOffline) {
+                        val installedTinySpecs = TinyAsrCatalog.allPacks().filter { installedTinyAsrModelIds.contains(it.id) }
+                        if (installedTinySpecs.isNotEmpty()) {
+                            Text(
+                                text = "TINYASR · SILERO VAD + MULTILINGUAL",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HorizonCyan,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            )
+                            installedTinySpecs.forEach { spec ->
+                                VoiceMenuItem(
+                                    label = spec.displayName,
+                                    selected = useTinyAsrOffline && spec.id == activeTinyAsrSpec?.id,
+                                    onClick = {
+                                        onSelectOfflineTinyAsr(spec.id)
+                                        showVoiceMenu = false
+                                    },
+                                )
+                            }
+                            HorizontalDivider(color = HorizonCyan.copy(alpha = 0.18f), modifier = Modifier.padding(vertical = 4.dp))
+                        }
                         Text(
                             text = "OFFLINE VOICE INPUT (VOSK)",
                             style = MaterialTheme.typography.labelSmall,
@@ -287,7 +323,7 @@ fun ModelPickersCard(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )
                         val installedSpecs = VoskCatalog.SUPPORTED_MODELS.filter { installedVoskModelIds.contains(it.id) }
-                        if (installedSpecs.isEmpty()) {
+                        if (installedSpecs.isEmpty() && installedTinySpecs.isEmpty()) {
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -304,7 +340,7 @@ fun ModelPickersCard(
                             installedSpecs.forEach { spec ->
                                 VoiceMenuItem(
                                     label = "${spec.displayName} (${spec.languageCode})",
-                                    selected = spec.id == activeVoskSpec?.id,
+                                    selected = !useTinyAsrOffline && spec.id == activeVoskSpec?.id,
                                     onClick = {
                                         onSelectOfflineVosk(spec.id)
                                         showVoiceMenu = false
@@ -316,7 +352,7 @@ fun ModelPickersCard(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    text = "Manage offline speech →",
+                                    text = "Manage TinyASR & Vosk speech →",
                                     fontWeight = FontWeight.SemiBold,
                                     color = HorizonCyan,
                                 )
@@ -329,6 +365,7 @@ fun ModelPickersCard(
                     } else {
                         val primaries = buildList {
                             add(VoiceChoice.Automatic)
+                            add(VoiceChoice.TinyAsr)
                             if (sonioxSaved || voiceChoice == VoiceChoice.Soniox) {
                                 add(VoiceChoice.Soniox)
                             }
@@ -451,14 +488,20 @@ fun ModelPickersCard(
         val hint = if (isRunning) {
             "Stop the session to change models."
         } else if (isOffline) {
-            if (activeVoskSpec != null) {
-                "Using offline Vosk (${activeVoskSpec.displayName}). No audio leaves your phone."
-            } else {
-                "Tap Voice input to install Hindi or English (India) Vosk for offline voice input."
+            when {
+                useTinyAsrOffline && activeTinyAsrSpec != null ->
+                    "Using offline TinyASR (${activeTinyAsrSpec.displayName}) + Silero VAD."
+                activeVoskSpec != null ->
+                    "Using offline Vosk (${activeVoskSpec.displayName}). No audio leaves your phone."
+                activeTinyAsrSpec != null ->
+                    "Using offline TinyASR (${activeTinyAsrSpec.displayName})."
+                else ->
+                    "Tap Voice input to install TinyASR or Hindi / English (India) Vosk offline."
             }
         } else {
             when (voiceChoice) {
                 VoiceChoice.Automatic -> "Automatic uses Soniox when a key is available, otherwise Android Speech."
+                VoiceChoice.TinyAsr -> "TinyASR neural Silero VAD + on-device speech recognition."
                 VoiceChoice.AndroidSpeech -> "Android Speech uses on-device recognition when available."
                 VoiceChoice.Soniox -> "Live streaming transcription with your Soniox key."
                 is VoiceChoice.OpenRouter -> if (voiceChoice.model.isLive) {

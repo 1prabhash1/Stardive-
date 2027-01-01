@@ -9,6 +9,8 @@ import org.json.JSONObject
 data class OfflineModeSettings(
     val selectedModelId: String? = null,
     val activeVoskModelId: String? = null,
+    val activeTinyAsrModelId: String? = null,
+    val useTinyAsrOffline: Boolean = false,
     val wifiOnlyDownloads: Boolean = true,
     val skipActionCountdowns: Boolean = false,
     val lastOnlineEngineWire: String = "gemini_live",
@@ -28,6 +30,8 @@ object OfflineModeStore {
     const val PREFS_NAME = "stardive_offline_mode"
     private const val KEY_SELECTED_MODEL = "selected_gguf_model_id"
     private const val KEY_ACTIVE_VOSK = "active_vosk_model_id"
+    private const val KEY_ACTIVE_TINYASR = "active_tinyasr_model_id"
+    private const val KEY_USE_TINYASR_OFFLINE = "use_tinyasr_offline"
     private const val KEY_WIFI_ONLY = "wifi_only_downloads"
     private const val KEY_SKIP_COUNTDOWNS = "skip_action_countdowns"
     private const val KEY_LAST_ONLINE_ENGINE = "last_online_engine_wire"
@@ -49,6 +53,9 @@ object OfflineModeStore {
         val validModel = rawModel?.takeIf { OfflineModelCatalog.isModelDownloaded(context, it) }
         val rawVosk = prefs.getString(KEY_ACTIVE_VOSK, null)?.trim()?.takeIf { it.isNotEmpty() }
         val validVosk = rawVosk?.takeIf { VoskCatalog.isModelInstalled(context, it) }
+        val rawTinyAsr = prefs.getString(KEY_ACTIVE_TINYASR, null)?.trim()?.takeIf { it.isNotEmpty() }
+        val validTinyAsr = rawTinyAsr?.takeIf { TinyAsrCatalog.isModelInstalled(context, it) }
+        val useTinyAsr = prefs.getBoolean(KEY_USE_TINYASR_OFFLINE, validTinyAsr != null)
         val wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, true)
         val skipCountdowns = prefs.getBoolean(KEY_SKIP_COUNTDOWNS, false)
         val lastOnline = prefs.getString(KEY_LAST_ONLINE_ENGINE, "gemini_live")
@@ -63,6 +70,8 @@ object OfflineModeStore {
         val next = OfflineModeSettings(
             selectedModelId = validModel,
             activeVoskModelId = validVosk,
+            activeTinyAsrModelId = validTinyAsr,
+            useTinyAsrOffline = useTinyAsr,
             wifiOnlyDownloads = wifiOnly,
             skipActionCountdowns = skipCountdowns,
             lastOnlineEngineWire = lastOnline,
@@ -88,7 +97,25 @@ object OfflineModeStore {
 
     fun selectVoskModel(context: Context, modelId: String?) {
         val valid = modelId?.takeIf { VoskCatalog.isModelInstalled(context, it) }
-        val next = current(context).copy(activeVoskModelId = valid)
+        val cur = current(context)
+        val next = cur.copy(
+            activeVoskModelId = valid,
+            useTinyAsrOffline = if (valid != null) false else cur.useTinyAsrOffline,
+        )
+        persist(context, next)
+    }
+
+    fun selectTinyAsrModel(context: Context, modelId: String?) {
+        val valid = modelId?.takeIf { TinyAsrCatalog.isModelInstalled(context, it) }
+        val next = current(context).copy(
+            activeTinyAsrModelId = valid,
+            useTinyAsrOffline = valid != null || TinyAsrCatalog.isSileroVadInstalled(context),
+        )
+        persist(context, next)
+    }
+
+    fun setUseTinyAsrOffline(context: Context, enabled: Boolean) {
+        val next = current(context).copy(useTinyAsrOffline = enabled)
         persist(context, next)
     }
 
@@ -173,6 +200,10 @@ object OfflineModeStore {
                 if (settings.activeVoskModelId == null) remove(KEY_ACTIVE_VOSK)
                 else putString(KEY_ACTIVE_VOSK, settings.activeVoskModelId)
 
+                if (settings.activeTinyAsrModelId == null) remove(KEY_ACTIVE_TINYASR)
+                else putString(KEY_ACTIVE_TINYASR, settings.activeTinyAsrModelId)
+
+                putBoolean(KEY_USE_TINYASR_OFFLINE, settings.useTinyAsrOffline)
                 putBoolean(KEY_WIFI_ONLY, settings.wifiOnlyDownloads)
                 putBoolean(KEY_SKIP_COUNTDOWNS, settings.skipActionCountdowns)
                 putString(KEY_LAST_ONLINE_ENGINE, settings.lastOnlineEngineWire)

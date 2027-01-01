@@ -90,6 +90,7 @@ enum class OpenRouterSpeechModel(val id: String, val title: String, val isLive: 
 
 sealed class VoiceChoice(val rawValue: String, val title: String) {
     data object Automatic : VoiceChoice("automatic", "Automatic")
+    data object TinyAsr : VoiceChoice("tinyasr", "TinyASR (On-Device)")
     data object Soniox : VoiceChoice("soniox", "Soniox Realtime")
     data object AndroidSpeech : VoiceChoice("android", "Android Speech")
     data class OpenRouter(val model: OpenRouterSpeechModel) : VoiceChoice(model.id, model.title)
@@ -97,6 +98,7 @@ sealed class VoiceChoice(val rawValue: String, val title: String) {
     companion object {
         fun fromRaw(raw: String?): VoiceChoice = when (raw) {
             null, "", "automatic" -> Automatic
+            "tinyasr" -> TinyAsr
             "soniox" -> Soniox
             "android", "apple" -> AndroidSpeech
             else -> OpenRouterSpeechModel.fromId(raw)?.let { OpenRouter(it) } ?: Automatic

@@ -155,6 +155,30 @@ class MainActivity : ComponentActivity() {
                         permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
                     }
                 }
+                val requestBluetoothPermission = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.BLUETOOTH_CONNECT,
+                                Manifest.permission.BLUETOOTH_SCAN,
+                            ),
+                        )
+                    }
+                }
+                val requestAllAiRuntimePermissions = {
+                    val perms = buildList {
+                        add(Manifest.permission.RECORD_AUDIO)
+                        add(Manifest.permission.READ_PHONE_STATE)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            add(Manifest.permission.BLUETOOTH_CONNECT)
+                            add(Manifest.permission.BLUETOOTH_SCAN)
+                        }
+                    }
+                    permissionLauncher.launch(perms.toTypedArray())
+                }
 
                 // Automatically exit secondary screens if a session begins.
                 LaunchedEffect(state.canConfigure) {
@@ -355,6 +379,10 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenPersonalization = { navController.navigate(ROUTE_PERSONALIZATION) },
                             onTogglePersonalization = { session.setPersonalizationEnabled(it) },
+                            onRequestBluetoothPermission = requestBluetoothPermission,
+                            onRequestNotificationPermission = requestNotificationPermission,
+                            onRequestBatteryOptimization = { openIgnoreBatteryOptimization() },
+                            onGrantAllAiRuntimePermissions = requestAllAiRuntimePermissions,
                             onBack = { navController.popBackStack() },
                         )
                     }
@@ -570,6 +598,24 @@ class MainActivity : ComponentActivity() {
             startActivity(
                 Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
+        }
+    }
+
+    private fun openIgnoreBatteryOptimization() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName"),
+            )
+        } else {
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { startActivity(intent) }.onFailure {
+            runCatching {
+                startActivity(
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
         }
     }
 

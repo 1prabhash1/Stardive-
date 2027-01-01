@@ -53,6 +53,7 @@ import com.example.core.offline.OfflineDownloadStatus
 import com.example.core.offline.OfflineModelCatalog
 import com.example.core.offline.OfflineModelSpec
 import com.example.core.offline.OfflineVisionModelSpec
+import com.example.core.offline.TinyAsrModelSpec
 import com.example.core.offline.VoskModelSpec
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.NeonGlassDivider
@@ -695,6 +696,183 @@ internal fun VoskModelCard(
                             icon = if (failed) Icons.Rounded.Refresh else Icons.Rounded.Download,
                             onClick = onDownload,
                             testTag = "offline_dl_vosk_${spec.id}",
+                        )
+                    }
+                }
+            }
+
+            if (active && downloadState != null) {
+                LinearProgressIndicator(
+                    progress = { (downloadState.progressPercent / 100f).coerceIn(0f, 1f) },
+                    color = HorizonCyan,
+                    trackColor = DeepSpace.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TinyAsrModelCard(
+    spec: TinyAsrModelSpec,
+    isInstalled: Boolean,
+    isSelected: Boolean,
+    partialBytes: Long,
+    downloadState: OfflineDownloadState?,
+    onDownload: () -> Unit,
+    onPause: () -> Unit,
+    onDiscardPartial: () -> Unit,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val active = downloadState?.status in setOf(
+        OfflineDownloadStatus.QUEUED,
+        OfflineDownloadStatus.DOWNLOADING,
+        OfflineDownloadStatus.EXTRACTING,
+    )
+    val failed = downloadState?.status == OfflineDownloadStatus.FAILED
+    val hasPartial = !isInstalled && partialBytes > 0L
+    val accent = when {
+        isSelected && isInstalled -> SignalEmerald
+        spec.isVadHelper && isInstalled -> SignalEmerald
+        failed -> SignalAmber
+        else -> HorizonCyan
+    }
+    NeonGlassCard(
+        cornerRadius = 16.dp,
+        accent = accent,
+        secondaryAccent = AuroraIndigo,
+        highlighted = isInstalled && (isSelected || spec.isVadHelper),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("offline_tinyasr_card_${spec.id}"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 60.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accent.copy(alpha = 0.16f))
+                        .border(1.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = spec.displayName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isSelected && isInstalled) FontWeight.Bold else FontWeight.SemiBold,
+                        color = StarlightWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val meta = when {
+                        active && downloadState != null -> when (downloadState.status) {
+                            OfflineDownloadStatus.QUEUED -> "Queued…"
+                            OfflineDownloadStatus.EXTRACTING -> "Decompressing…"
+                            else -> "${downloadState.progressPercent}% (${formatOfflineBytesMb(downloadState.bytesRead)})"
+                        }
+                        failed -> "Interrupted · Tap Retry"
+                        hasPartial -> "Paused at ${formatOfflineBytesMb(partialBytes)}"
+                        else -> "${spec.languageLabel} · ${spec.approxSizeLabel}"
+                    }
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when {
+                            active -> HorizonCyan
+                            failed || hasPartial -> SignalAmber
+                            else -> StarlightMuted
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                when {
+                    isInstalled -> {
+                        if (spec.isVadHelper) {
+                            NeonGlowBadge(text = "Active", accent = SignalEmerald)
+                        } else if (isSelected) {
+                            NeonSelectedCheckmark(
+                                accent = SignalEmerald,
+                                contentDescription = "Selected TinyASR voice input model",
+                                modifier = Modifier.size(22.dp),
+                            )
+                        } else {
+                            CompactRowActionChip(
+                                label = "Use",
+                                accent = HorizonCyan,
+                                onClick = onSelect,
+                                testTag = "offline_use_tinyasr_${spec.id}",
+                            )
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.testTag("offline_delete_tinyasr_${spec.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = "Delete ${spec.displayName}",
+                                tint = SignalCrimson,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    active -> {
+                        CompactRowActionChip(
+                            label = "Pause",
+                            accent = SignalAmber,
+                            icon = Icons.Rounded.Pause,
+                            onClick = onPause,
+                            testTag = "offline_pause_tinyasr_${spec.id}",
+                        )
+                        IconButton(
+                            onClick = onDiscardPartial,
+                            modifier = Modifier.testTag("offline_cancel_tinyasr_${spec.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cancel ${spec.displayName}",
+                                tint = SignalCrimson,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    else -> {
+                        CompactRowActionChip(
+                            label = when {
+                                failed -> "Retry"
+                                hasPartial -> "Resume"
+                                else -> "Download"
+                            },
+                            accent = if (failed) SignalAmber else HorizonCyan,
+                            icon = if (failed) Icons.Rounded.Refresh else Icons.Rounded.Download,
+                            onClick = onDownload,
+                            testTag = "offline_dl_tinyasr_${spec.id}",
                         )
                     }
                 }

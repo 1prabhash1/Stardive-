@@ -75,6 +75,7 @@ class GeminiLiveSessionRunner(
     private val externalAssistantSettingsProvider: (() -> ExternalAssistantSettings)? = null,
     private val onAskApiAssistant: (suspend (ApiAssistantRequest) -> ApiAssistantResult)? = null,
     private val screenChanges: StateFlow<ScreenChangeEvent>? = null,
+    private val onProtectedScreenFallback: (suspend (instruction: String, reason: String) -> Boolean)? = null,
 ) {
     private var eventJob: Job? = null
     private var screenWatchJob: Job? = null
@@ -143,6 +144,9 @@ class GeminiLiveSessionRunner(
 
     @Volatile
     private var commandEpoch: Long = 0L
+
+    @Volatile
+    private var protectedFallbackTriggeredForCommand: Boolean = false
 
     private val executedToolsThisCommand = java.util.Collections.synchronizedList(mutableListOf<String>())
     private val recentUserUtterances = java.util.Collections.synchronizedList(mutableListOf<String>())
@@ -267,6 +271,16 @@ class GeminiLiveSessionRunner(
                 if (safeObs != null) {
                     if (!toolCalledThisTurn || lastObservation == null) {
                         lastObservation = safeObs
+                    }
+                    val blocked = safeObs.privacyBlockedReason
+                    if (blocked != null && onProtectedScreenFallback != null && !protectedFallbackTriggeredForCommand) {
+                        protectedFallbackTriggeredForCommand = true
+                        if (onProtectedScreenFallback.invoke(clean, blocked)) {
+                            client.sendText(
+                                "SYSTEM NOTE: Screen is protected ($blocked) and was handled locally on-device via Offline mode. Acknowledge briefly without asking for sensitive data."
+                            )
+                            return@launch
+                        }
                     }
                     if (safeObs.privacyBlockedReason == null) {
                         safeObs.jpegBytes?.takeIf { it.isNotEmpty() }?.let { client.sendScreenImage(it) }
@@ -469,6 +483,7 @@ class GeminiLiveSessionRunner(
         selfChecksForCommand = 0
         lastToolBlockedOrDeclined = false
         lastApiModelUsedForCommand = null
+        protectedFallbackTriggeredForCommand = false
         executedToolsThisCommand.clear()
         turnAssistantReplyBuffer.clear()
         progressGuard.reset()
@@ -879,6 +894,41 @@ class GeminiLiveSessionRunner(
                                 },
                             )
                             val toolStatus = result.optString("status")
+                            if (toolStatus == "privacy_blocked" &&
+                                onProtectedScreenFallback != null &&
+                                !protectedFallbackTriggeredForCommand
+                            ) {
+                                protectedFallbackTriggeredForCommand = true
+                                val fallbackCmd = currentRawUtterance.ifBlank {
+                                    "Complete the requested action on the current protected screen."
+                                }
+                                val reason = result.optString("reason", "protected screen")
+                                val handledLocally = runCatching {
+                                    onProtectedScreenFallback.invoke(fallbackCmd, reason)
+                                }.getOrDefault(false)
+                                if (handledLocally) {
+                                    com.example.core.memory.AssistantContextJournal.recordToolAction(
+                                        context = null,
+                                        toolName = call.name,
+                                        target = "hybrid_offline_fallback",
+                                        status = "handled_locally_offline",
+                                        appPackage = lastObservation?.appPackage.orEmpty(),
+                                    )
+                                    client.sendToolResponse(
+                                        call.id,
+                                        call.name,
+                                        JSONObject()
+                                            .put("status", "handled_locally_offline")
+                                            .put("protected", true)
+                                            .put("reason", reason)
+                                            .put(
+                                                "message",
+                                                "Screen entered protected mode ($reason) and has been handed to local Offline mode for security. Inform the user briefly and do not request protected content."
+                                            ),
+                                    )
+                                    return@launch
+                                }
+                            }
                             val actionTarget = call.args.optString("target")
                                 .ifBlank { call.args.optString("app") }
                                 .ifBlank { call.args.optString("setting") }

@@ -115,7 +115,8 @@
     <string name="label_hybrid_protected_fallback">Use offline model on protected screens</string>
     <string name="hybrid_protected_fallback_hint">When a screen is protected (password, OTP, banking), Stardive runs the task with your downloaded offline model instead of sending it to the cloud.</string>
     <string name="hybrid_protected_fallback_needs_model">Download an offline model to enable automatic local handling on protected screens.</string>
-    <string name="section_speech_input_offline">VOICE INPUT · OFFLINE (VOSK)</string>
+    <string name="section_tinyasr_input">TINYASR · SILERO VAD &amp; MULTILINGUAL</string>
+    <string name="section_speech_input_offline">VOSK · OFFLINE SPEECH PACKS</string>
     <string name="section_speech_output_offline">VOICE OUTPUT · OFFLINE (PIPER &amp; MY VOICE)</string>
     <string name="label_voice_modify_app">Voice-only app changes</string>
     <string name="voice_modify_app_hint_on">AI can change theme, mode, speed &amp; open pages via spoken voice only.</string>
