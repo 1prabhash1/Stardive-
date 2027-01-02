@@ -1096,7 +1096,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                     s.copy(
                         activeVisualSummary = summary,
                         assistantCaption = summary.slide1Extract,
-                        utterances = (s.utterances + "Deepx: ${summary.fullTextResponse}").takeLast(40),
+                        utterances = (s.utterances + "Stardive: ${summary.fullTextResponse}").takeLast(40),
                         status = if (s.isRunning) AgentStatus.Listening else AgentStatus(AgentPhase.LISTENING, "Ready"),
                     )
                 }

@@ -102,7 +102,7 @@ fun VisualTopicSlidesCard(
                 )
                 .padding(horizontal = 18.dp, vertical = 14.dp),
         ) {
-            // Header: JARVIS • 01 / 04, dark/light icon, TTS play icon, close icon
+            // Header: App Name • 01 / 04, dark/light icon, TTS play icon, close icon
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),

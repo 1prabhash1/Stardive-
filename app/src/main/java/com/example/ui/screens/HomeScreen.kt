@@ -694,7 +694,7 @@ fun HomeScreen(
                                             fontWeight = FontWeight.SemiBold,
                                             color = when (sp) {
                                                 "You" -> HorizonCyan
-                                                "Verified", "Stardive", "Deepx" -> SignalEmerald
+                                                "Verified", "Stardive" -> SignalEmerald
                                                 "Photo check" -> SignalAmber
                                                 else -> StarlightMuted
                                             },
@@ -824,7 +824,7 @@ fun HomeScreen(
                     value = typedCommand,
                     onValueChange = { typedCommand = it },
                     placeholder = {
-                        Text("Ask Deepx anything…")
+                        Text("Ask Stardive anything…")
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(18.dp),
@@ -1375,13 +1375,6 @@ private fun parseLogEntry(raw: String): ParsedLogEntry {
             speaker = "Stardive",
             modelBadge = null,
             body = trimmed.removePrefix("Stardive:").trim(),
-        )
-    }
-    if (trimmed.startsWith("Deepx:")) {
-        return ParsedLogEntry(
-            speaker = "Deepx",
-            modelBadge = null,
-            body = trimmed.removePrefix("Deepx:").trim(),
         )
     }
     if (trimmed.startsWith("Verified (")) {

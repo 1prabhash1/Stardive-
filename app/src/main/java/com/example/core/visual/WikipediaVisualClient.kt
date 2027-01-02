@@ -185,7 +185,7 @@ object WikipediaVisualClient {
         val url = "https://en.wikipedia.org/w/api.php?action=opensearch&search=$encoded&limit=1&namespace=0&format=json"
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "StardiveDeepx/1.0 (Android; Visual Knowledge Assistant)")
+            .header("User-Agent", "Stardive/1.0 (Android; Visual Knowledge Assistant)")
             .build()
 
         return runCatching {
@@ -209,7 +209,7 @@ object WikipediaVisualClient {
         val url = "https://en.wikipedia.org/api/rest_v1/page/summary/$encoded"
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "StardiveDeepx/1.0 (Android; Visual Knowledge Assistant)")
+            .header("User-Agent", "Stardive/1.0 (Android; Visual Knowledge Assistant)")
             .build()
 
         return runCatching {

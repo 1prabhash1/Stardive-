@@ -80,7 +80,6 @@ object WakeWordStore {
     const val DEFAULT_PHRASE = "Hey Stardive"
     val DEFAULT_PHRASES = listOf(
         "Hey Stardive",
-        "Hey Jarvis",
         "OK Stardive",
         "Hey Nova",
         "Wake up",
