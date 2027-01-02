@@ -235,6 +235,7 @@ class MainActivity : ComponentActivity() {
                     },
                 ) {
                     composable(ROUTE_HOME) {
+                        val gamingState by session.gamingState.collectAsStateWithLifecycle()
                         HomeScreen(
                             state = state,
                             audioLevelFlow = session.audioLevel,
@@ -271,6 +272,11 @@ class MainActivity : ComponentActivity() {
                             onOpenVoiceOutput = { navController.navigate(ROUTE_VOICE_OUTPUT) },
                             onDismissVisualSummary = { session.dismissVisualSummary() },
                             onSpeakSlide = { text -> session.speakSlideText(text) },
+                            gamingState = gamingState,
+                            onToggleGamingMode = { session.toggleGamingMode() },
+                            onExitGamingMode = { session.exitGamingMode() },
+                            onToggleGamingShortConfirmations = { session.setGamingShortConfirmations(it) },
+                            onQuickGamingGesture = { session.runQuickGamingGesture(it) },
                         )
                     }
 

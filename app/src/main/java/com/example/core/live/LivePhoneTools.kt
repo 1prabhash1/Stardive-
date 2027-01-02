@@ -188,7 +188,10 @@ object LivePhoneTools {
           * Compare consecutive frames chronologically: track (1) motion/action progression, (2) scene cuts/camera changes, (3) changing on-screen captions/subtitles/numbers/code, (4) UI/tool steps shown in tutorials, and (5) whether playback is actually moving or paused. Summarize clearly what happened across the frames rather than only describing a single frozen frame.
         - ADVANCED WAVY & CURVED CANVAS READING (`read_wavy_canvas`):
           * Automatically call `read_wavy_canvas` whenever the user says "Read this canvas", "Read the entire page", "What is written here?", "Extract all text", "Read this wavy text", or "Read the whole document".
-          * It runs the multi-stage geometry detection, illumination/perspective/curved-baseline straightening, overlapping local-region multi-pass OCR, reading-order reconstruction, and verification pipeline — preserving `[unclear]` markers instead of guessing missing text.${if (neuralGuidance.isNotBlank()) "\n        - ${neuralGuidance.trim()}" else ""}${if (personalizationGuidance.isNotBlank()) "\n        - ${personalizationGuidance.trim()}" else ""}${if (replyLanguageGuidance.isNotBlank()) "\n        - ${replyLanguageGuidance.trim()}" else ""}
+          * It runs the multi-stage geometry detection, illumination/perspective/curved-baseline straightening, overlapping local-region multi-pass OCR, reading-order reconstruction, and verification pipeline — preserving `[unclear]` markers instead of guessing missing text.
+        - GAMING MODE & MULTI-TOUCH GESTURES (`gaming_gesture`):
+          * Use `gaming_gesture` for Gaming Mode activation/exit (`start_gaming_mode`, `stop_gaming_mode`) and precision multi-touch gestures: `long_press`, `double_tap`, `pinch_zoom_in`, `pinch_zoom_out`, `three_finger_screenshot`, `tap`, and `swipe`.
+          * Keep voice feedback short and announce success ONLY when the tool returns `verified=true`. Never claim a screenshot succeeded if the screen is protected.${if (neuralGuidance.isNotBlank()) "\n        - ${neuralGuidance.trim()}" else ""}${if (personalizationGuidance.isNotBlank()) "\n        - ${personalizationGuidance.trim()}" else ""}${if (replyLanguageGuidance.isNotBlank()) "\n        - ${replyLanguageGuidance.trim()}" else ""}
     """.trimIndent()
     }
 
@@ -933,6 +936,46 @@ object LivePhoneTools {
                             .put("writing_direction", JSONObject().put("type", "string").put("description", "Optional direction hint: 'ltr', 'rtl', or 'top_to_bottom'"))
                             .put("document_id", JSONObject().put("type", "string").put("description", "Optional identifier for persistent multi-page/long-document reading progress")),
                     ),
+            )
+        )
+        add(
+            LiveFunctionDeclaration(
+                name = "gaming_gesture",
+                description = "Execute a low-latency Gaming Mode toggle or multi-touch gesture (long press, exact double tap, two-finger pinch zoom in/out, three-finger screenshot with safe fallback, tap, or swipe) with rotation-aware coordinate mapping and verification.",
+                parametersSchema = JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties",
+                        JSONObject()
+                            .put(
+                                "gesture",
+                                JSONObject()
+                                    .put("type", "string")
+                                    .put(
+                                        "enum",
+                                        org.json.JSONArray(
+                                            listOf(
+                                                "tap",
+                                                "double_tap",
+                                                "long_press",
+                                                "pinch_zoom_in",
+                                                "pinch_zoom_out",
+                                                "three_finger_screenshot",
+                                                "swipe",
+                                                "start_gaming_mode",
+                                                "stop_gaming_mode",
+                                            ),
+                                        ),
+                                    )
+                                    .put("description", "Gesture or Gaming Mode action to execute."),
+                            )
+                            .put("x", JSONObject().put("type", "number").put("description", "Normalized horizontal coordinate 0..1 (default 0.5)."))
+                            .put("y", JSONObject().put("type", "number").put("description", "Normalized vertical coordinate 0..1 (default 0.5)."))
+                            .put("hold_ms", JSONObject().put("type", "integer").put("description", "Hold duration in ms for long_press (default 650)."))
+                            .put("zoom_distance_px", JSONObject().put("type", "number").put("description", "Pinch distance in pixels for pinch_zoom_in/out."))
+                            .put("label", JSONObject().put("type", "string").put("description", "Optional target element or game label.")),
+                    )
+                    .put("required", org.json.JSONArray(listOf("gesture"))),
             )
         )
     }
@@ -3505,6 +3548,7 @@ object LivePhoneTools {
         "summarize_page",
         "analyze_video_frames",
         "read_wavy_canvas",
+        "gaming_gesture",
         "show_floating_text",
     )
 

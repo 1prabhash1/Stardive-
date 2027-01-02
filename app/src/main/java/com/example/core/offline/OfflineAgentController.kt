@@ -67,6 +67,21 @@ class OfflineAgentController(
             return
         }
 
+        // Stage 1.2: Gaming Mode & low-latency local touch gestures (100% offline, zero LLM latency)
+        val gamingManager = com.example.core.gaming.GamingModeManager.shared(context)
+        val gamingOutcome = gamingManager.handleCommand(text, isOffline = true)
+        if (gamingOutcome.handled) {
+            if (cancelled) return
+            OfflineActionLogStore.append(
+                context,
+                "GAMING",
+                "${gamingOutcome.level.name}: ${gamingOutcome.spokenMessage}",
+                if (gamingOutcome.succeeded) "OK" else "ERROR",
+            )
+            reply(gamingOutcome.spokenMessage)
+            return
+        }
+
         // Stage 1.5: Dedicated local Wavy Canvas Reading Engine (100% offline, zero cloud calls)
         if (com.example.core.vision.wavy.WavyCanvasReadingEngine.isCanvasReadCommand(text)) {
             onStatus("Reading canvas", "Local multi-pass OCR")

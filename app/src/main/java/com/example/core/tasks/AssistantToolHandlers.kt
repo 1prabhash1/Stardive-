@@ -650,5 +650,87 @@ object AssistantToolHandlers {
                 if (result.errorMessage != null) put("error", result.errorMessage)
             }
     }
+
+    suspend fun handleGamingGesture(
+        context: Context,
+        args: JSONObject,
+    ): JSONObject {
+        val manager = com.example.core.gaming.GamingModeManager.shared(context)
+        val rawAction = args.optString("gesture").trim().lowercase()
+        val label = args.optString("label").trim()
+        val x = if (args.has("x") && !args.isNull("x")) args.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f) else 0.5f
+        val y = if (args.has("y") && !args.isNull("y")) args.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f) else 0.5f
+        val holdMs = args.optLong("hold_ms", com.example.core.gaming.GestureSpec.DEFAULT_LONG_PRESS_MS)
+        val zoomPx = args.optDouble("zoom_distance_px", com.example.core.gaming.GestureSpec.DEFAULT_ZOOM_DISTANCE_PX.toDouble()).toFloat()
+
+        val outcome = when (rawAction) {
+            "start_gaming_mode", "enable_gaming_mode", "gaming_mode_on" ->
+                manager.startGamingMode(gameHint = label)
+            "stop_gaming_mode", "disable_gaming_mode", "gaming_mode_off" ->
+                manager.stopGamingMode()
+            "tap" -> manager.executeStructuredGesture(
+                type = com.example.core.gaming.GestureType.TAP,
+                normalizedX = x,
+                normalizedY = y,
+                targetLabel = label,
+            )
+            "double_tap" -> manager.executeStructuredGesture(
+                type = com.example.core.gaming.GestureType.DOUBLE_TAP,
+                normalizedX = x,
+                normalizedY = y,
+                targetLabel = label,
+            )
+            "long_press" -> manager.executeStructuredGesture(
+                type = com.example.core.gaming.GestureType.LONG_PRESS,
+                normalizedX = x,
+                normalizedY = y,
+                holdDurationMs = holdMs,
+                targetLabel = label,
+            )
+            "pinch_zoom_in", "zoom_in" -> manager.executeStructuredGesture(
+                type = com.example.core.gaming.GestureType.PINCH_ZOOM_IN,
+                normalizedX = x,
+                normalizedY = y,
+                zoomDistancePx = zoomPx,
+                targetLabel = label,
+            )
+            "pinch_zoom_out", "zoom_out" -> manager.executeStructuredGesture(
+                type = com.example.core.gaming.GestureType.PINCH_ZOOM_OUT,
+                normalizedX = x,
+                normalizedY = y,
+                zoomDistancePx = zoomPx,
+                targetLabel = label,
+            )
+            "three_finger_screenshot", "screenshot" -> manager.executeStructuredGesture(
+                type = com.example.core.gaming.GestureType.THREE_FINGER_SCREENSHOT,
+                normalizedX = x,
+                normalizedY = y,
+                targetLabel = label,
+            )
+            "swipe" -> manager.executeStructuredGesture(
+                type = com.example.core.gaming.GestureType.SWIPE,
+                normalizedX = x,
+                normalizedY = y,
+                targetLabel = label,
+            )
+            else -> return JSONObject()
+                .put("status", "error")
+                .put("error", "Unsupported gesture '$rawAction'. Use tap, double_tap, long_press, pinch_zoom_in, pinch_zoom_out, three_finger_screenshot, swipe, start_gaming_mode, or stop_gaming_mode.")
+        }
+
+        val dispatch = outcome.gestureResult
+        val verification = outcome.verification
+        return JSONObject()
+            .put("status", if (outcome.succeeded) "ok" else "failed")
+            .put("gesture", rawAction)
+            .put("verified", verification?.verified ?: outcome.succeeded)
+            .put("reason", verification?.reason ?: outcome.spokenMessage)
+            .put("message", outcome.spokenMessage)
+            .put("latencyMs", dispatch?.latencyMs ?: 0L)
+            .put("pointersUsed", dispatch?.pointersUsed ?: 0)
+            .put("screenshotCaptured", dispatch?.screenshotCaptured ?: false)
+            .put("gamingModeEnabled", manager.isEnabled())
+    }
 }
+
 

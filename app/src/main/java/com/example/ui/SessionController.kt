@@ -959,6 +959,26 @@ class SessionController(application: Application) : AndroidViewModel(application
             runFreeStaticWritingCommand(trimmed)
             return true
         }
+        // Fast local Gaming Mode / Level 1 touch gesture path (works in both Online & Offline modes without cloud latency).
+        val gamingManager = com.example.core.gaming.GamingModeManager.shared(appContext)
+        val quickGaming = gamingManager.fastParser.parse(trimmed, gamingModeActive = gamingManager.isEnabled())
+        if (quickGaming !is com.example.core.gaming.ParsedGamingCommand.ComplexReasoning &&
+            state.engineMode != EngineMode.OFFLINE
+        ) {
+            viewModelScope.launch {
+                val outcome = gamingManager.handleCommand(trimmed, isOffline = false)
+                if (outcome.handled) {
+                    _uiState.update { s ->
+                        s.copy(
+                            problem = if (outcome.succeeded) "" else outcome.spokenMessage,
+                            assistantCaption = outcome.spokenMessage,
+                            utterances = (s.utterances + "You: $trimmed" + "Stardive: ${outcome.spokenMessage}").takeLast(40),
+                        )
+                    }
+                }
+            }
+            return true
+        }
         if (!state.isRunning) {
             _uiState.update { it.copy(problem = "Tap Talk first to start the assistant, then speak or type a command.") }
             return false
@@ -1050,6 +1070,49 @@ class SessionController(application: Application) : AndroidViewModel(application
     fun speakSlideText(text: String) {
         val speaker = ttsSpeaker ?: AndroidTtsSpeaker(appContext).also { ttsSpeaker = it }
         speaker.speak(text.take(600))
+    }
+
+    val gamingState: StateFlow<com.example.core.gaming.GamingModeState>
+        get() = com.example.core.gaming.GamingModeManager.shared(appContext).state
+
+    fun toggleGamingMode() {
+        val manager = com.example.core.gaming.GamingModeManager.shared(appContext)
+        if (manager.isEnabled()) {
+            val out = manager.stopGamingMode()
+            _uiState.update { it.copy(assistantCaption = out.spokenMessage) }
+        } else {
+            viewModelScope.launch {
+                val obsPkg = runCatching {
+                    StardiveAccessibilityService.instance.value?.observe(includeImage = false)?.appPackage
+                }.getOrNull().orEmpty()
+                val out = manager.startGamingMode(activePackage = obsPkg)
+                manager.updateVoiceListening(_uiState.value.isRunning)
+                _uiState.update { it.copy(assistantCaption = out.spokenMessage) }
+            }
+        }
+    }
+
+    fun exitGamingMode() {
+        val out = com.example.core.gaming.GamingModeManager.shared(appContext).stopGamingMode()
+        _uiState.update { it.copy(assistantCaption = out.spokenMessage) }
+    }
+
+    fun setGamingShortConfirmations(enabled: Boolean) {
+        com.example.core.gaming.GamingModeManager.shared(appContext).setShortConfirmationsEnabled(enabled)
+    }
+
+    fun runQuickGamingGesture(type: com.example.core.gaming.GestureType) {
+        viewModelScope.launch {
+            val manager = com.example.core.gaming.GamingModeManager.shared(appContext)
+            manager.updateVoiceListening(_uiState.value.isRunning)
+            val outcome = manager.executeStructuredGesture(type = type)
+            _uiState.update { s ->
+                s.copy(
+                    problem = if (outcome.succeeded) "" else outcome.spokenMessage,
+                    assistantCaption = outcome.spokenMessage,
+                )
+            }
+        }
     }
 
     fun runVisualWikipediaCommand(prompt: String) {
@@ -2682,6 +2745,7 @@ class SessionController(application: Application) : AndroidViewModel(application
                     voiceController = taskCoordinator.voiceController,
                 )
             }
+            "gaming_gesture" -> AssistantToolHandlers.handleGamingGesture(appContext, args)
             else -> null
         }
     }

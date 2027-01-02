@@ -943,6 +943,155 @@ class StardiveAccessibilityService : AccessibilityService(), PhoneControl {
             if (!ok && cont.isActive) cont.resume(false)
         }
 
+    /** Executes a real Android Accessibility long-press gesture with configurable hold duration. */
+    suspend fun performLongPress(x: Float, y: Float, holdDurationMs: Long): Boolean {
+        val clampedHold = holdDurationMs.coerceIn(350L, 5_000L)
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, clampedHold))
+            .build()
+        return dispatchGestureSuspend(gesture)
+    }
+
+    /** Executes exactly two consecutive taps separated by [intervalMs] (never a third tap). */
+    suspend fun performDoubleTap(x: Float, y: Float, intervalMs: Long = 110L): Pair<Boolean, Int> {
+        val clampedGap = intervalMs.coerceIn(60L, 250L)
+        val tap1Path = Path().apply { moveTo(x, y) }
+        val tap1 = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(tap1Path, 0L, 50L))
+            .build()
+        if (!dispatchGestureSuspend(tap1)) return false to 0
+        kotlinx.coroutines.delay(clampedGap)
+        val tap2Path = Path().apply { moveTo(x, y) }
+        val tap2 = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(tap2Path, 0L, 50L))
+            .build()
+        val ok2 = dispatchGestureSuspend(tap2)
+        return ok2 to if (ok2) 2 else 1
+    }
+
+    /** Executes a real two-pointer smooth pinch-in / pinch-out gesture. */
+    suspend fun performPinchZoom(
+        p1Start: com.example.core.gaming.TouchPoint,
+        p1End: com.example.core.gaming.TouchPoint,
+        p2Start: com.example.core.gaming.TouchPoint,
+        p2End: com.example.core.gaming.TouchPoint,
+        durationMs: Long = 360L,
+    ): Boolean {
+        val clampedDur = durationMs.coerceIn(160L, 1_200L)
+        val path1 = Path().apply {
+            moveTo(p1Start.x, p1Start.y)
+            lineTo(p1End.x, p1End.y)
+        }
+        val path2 = Path().apply {
+            moveTo(p2Start.x, p2Start.y)
+            lineTo(p2End.x, p2End.y)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path1, 0L, clampedDur))
+            .addStroke(GestureDescription.StrokeDescription(path2, 0L, clampedDur))
+            .build()
+        return dispatchGestureSuspend(gesture)
+    }
+
+    /** Executes a simultaneous 3-finger downward swipe screenshot gesture when supported by the OS. */
+    suspend fun performThreeFingerScreenshot(
+        tracks: List<Pair<com.example.core.gaming.TouchPoint, com.example.core.gaming.TouchPoint>>,
+        durationMs: Long = 220L,
+    ): Boolean {
+        if (tracks.size < 3) return false
+        val clampedDur = durationMs.coerceIn(120L, 600L)
+        val builder = GestureDescription.Builder()
+        tracks.take(3).forEach { (start, end) ->
+            val path = Path().apply {
+                moveTo(start.x, start.y)
+                lineTo(end.x, end.y)
+            }
+            builder.addStroke(GestureDescription.StrokeDescription(path, 0L, clampedDur))
+        }
+        return dispatchGestureSuspend(builder.build())
+    }
+
+    /** Executes a smooth single-pointer swipe between two mapped coordinates. */
+    suspend fun performSwipePointToPoint(
+        start: com.example.core.gaming.TouchPoint,
+        end: com.example.core.gaming.TouchPoint,
+        durationMs: Long = 260L,
+    ): Boolean {
+        val path = Path().apply {
+            moveTo(start.x, start.y)
+            lineTo(end.x, end.y)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(100L, 900L)))
+            .build()
+        return dispatchGestureSuspend(gesture)
+    }
+
+    /** Captures the current screen using authorized Android APIs (never bypasses FLAG_SECURE). */
+    suspend fun takeAuthorizedScreenshotBytes(): ByteArray? {
+        val check = observeInternal(includeImage = false, allowSensitiveBypass = false)
+        if (check.privacyBlockedReason != null) return null
+        val a11yShot = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) captureScreenshotJpeg() else null
+        return a11yShot ?: MediaProjectionCaptureService.captureJpeg()
+    }
+
+    /** Exposes this live AccessibilityService as a [com.example.core.gaming.TouchGestureBackend]. */
+    fun asTouchGestureBackend(): com.example.core.gaming.TouchGestureBackend {
+        val service = this
+        return object : com.example.core.gaming.TouchGestureBackend {
+            override val isReady: Boolean get() = instance.value === service
+            override val unavailableReason: String = "Accessibility Service disconnected."
+
+            override suspend fun dispatchTap(x: Float, y: Float, durationMs: Long): Boolean {
+                val p = Path().apply { moveTo(x, y) }
+                val g = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(p, 0L, durationMs.coerceIn(30L, 200L)))
+                    .build()
+                return dispatchGestureSuspend(g)
+            }
+
+            override suspend fun dispatchLongPress(x: Float, y: Float, holdDurationMs: Long): Boolean =
+                performLongPress(x, y, holdDurationMs)
+
+            override suspend fun dispatchDoubleTap(x: Float, y: Float, intervalMs: Long): Pair<Boolean, Int> =
+                performDoubleTap(x, y, intervalMs)
+
+            override suspend fun dispatchPinchZoom(
+                p1Start: com.example.core.gaming.TouchPoint,
+                p1End: com.example.core.gaming.TouchPoint,
+                p2Start: com.example.core.gaming.TouchPoint,
+                p2End: com.example.core.gaming.TouchPoint,
+                durationMs: Long,
+            ): Boolean = performPinchZoom(p1Start, p1End, p2Start, p2End, durationMs)
+
+            override suspend fun dispatchThreeFingerScreenshot(
+                tracks: List<Pair<com.example.core.gaming.TouchPoint, com.example.core.gaming.TouchPoint>>,
+                durationMs: Long,
+            ): Boolean = performThreeFingerScreenshot(tracks, durationMs)
+
+            override suspend fun dispatchSwipe(
+                start: com.example.core.gaming.TouchPoint,
+                end: com.example.core.gaming.TouchPoint,
+                durationMs: Long,
+            ): Boolean = performSwipePointToPoint(start, end, durationMs)
+
+            override suspend fun captureScreenshotFallback(): ByteArray? = takeAuthorizedScreenshotBytes()
+
+            override suspend fun triggerSystemScreenshotApi(): Boolean =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+                } else {
+                    false
+                }
+
+            override suspend fun isProtectedScreen(): Boolean {
+                val obs = observeInternal(includeImage = false, allowSensitiveBypass = false)
+                return obs.privacyBlockedReason != null
+            }
+        }
+    }
+
     private fun typeIntoTarget(
         text: String,
         explicitTarget: ScreenElement?,

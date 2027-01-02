@@ -100,6 +100,7 @@ import com.example.data.ActionCatalog
 import com.example.speech.VoiceOutputStore
 import com.example.ui.EngineMode
 import com.example.ui.SessionUiState
+import com.example.ui.components.GamingModeCard
 import com.example.ui.components.LevelBar
 import com.example.ui.components.ModelPickersCard
 import com.example.ui.components.NeonGlassBackground
@@ -156,6 +157,11 @@ fun HomeScreen(
     onOpenVoiceOutput: () -> Unit = {},
     onDismissVisualSummary: () -> Unit = {},
     onSpeakSlide: (String) -> Unit = {},
+    gamingState: com.example.core.gaming.GamingModeState = com.example.core.gaming.GamingModeState(),
+    onToggleGamingMode: () -> Unit = {},
+    onExitGamingMode: () -> Unit = {},
+    onToggleGamingShortConfirmations: (Boolean) -> Unit = {},
+    onQuickGamingGesture: (com.example.core.gaming.GestureType) -> Unit = {},
     audioLevelFlow: StateFlow<Float>? = null,
 ) {
     val context = LocalContext.current
@@ -424,6 +430,12 @@ fun HomeScreen(
                     onClick = onRequestMicPermission,
                     modifier = Modifier.testTag("status_mic_chip"),
                 )
+                StatusChip(
+                    label = if (gamingState.enabled) "Gaming On" else "Gaming Mode",
+                    ready = gamingState.enabled,
+                    onClick = onToggleGamingMode,
+                    modifier = Modifier.testTag("status_gaming_chip"),
+                )
             }
 
             // Scrollable glass content feed
@@ -435,6 +447,16 @@ fun HomeScreen(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (gamingState.enabled) {
+                    item(key = "gaming_mode_card") {
+                        GamingModeCard(
+                            gamingState = gamingState.copy(voiceListening = state.isRunning),
+                            onToggleShortConfirmations = onToggleGamingShortConfirmations,
+                            onQuickGesture = onQuickGamingGesture,
+                            onExitGamingMode = onExitGamingMode,
+                        )
+                    }
+                }
                 if (state.activeVisualSummary != null) {
                     item {
                         VisualTopicSlidesCard(
