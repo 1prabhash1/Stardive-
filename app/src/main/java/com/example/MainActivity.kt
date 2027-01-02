@@ -468,6 +468,7 @@ class MainActivity : ComponentActivity() {
                             onResetNeuralWeights = { session.resetNeuralLearning() },
                             onConsolidateTraining = { session.consolidateNeuralTraining() },
                             onBack = { navController.popBackStack() },
+                            onOpenPersonalization = { navController.navigate(ROUTE_PERSONALIZATION) },
                         )
                     }
 

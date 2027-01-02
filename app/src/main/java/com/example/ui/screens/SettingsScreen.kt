@@ -1096,7 +1096,7 @@ fun SettingsScreen(
                                             color = StarlightWhite,
                                         )
                                         Text(
-                                            text = "Neural step weights & saved correction rules",
+                                            text = "Neural weights, memory & personalization",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = StarlightMuted,
                                             maxLines = 1,

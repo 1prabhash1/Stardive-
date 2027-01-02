@@ -96,7 +96,7 @@ private enum class LearningTab(val label: String) {
     ALL("All"),
     NEURAL("Neural"),
     RULES("Rules"),
-    MEMORY("Memory"),
+    MEMORY("Memory & Profile"),
 }
 
 @Composable
@@ -108,14 +108,17 @@ fun LearningScreen(
     onResetNeuralWeights: () -> Unit,
     onConsolidateTraining: () -> Unit = {},
     onBack: () -> Unit,
+    onOpenPersonalization: () -> Unit = {},
 ) {
     val context = LocalContext.current
     LaunchedEffect(context) {
         com.example.core.memory.LongTermMemoryStore.load(context)
         com.example.core.memory.AssistantContextJournal.load(context)
+        com.example.core.personalization.PersonalizationStore.load(context)
     }
     val memoryFacts by com.example.core.memory.LongTermMemoryStore.facts.collectAsState()
     val usageInsights by com.example.core.memory.LongTermMemoryStore.usageInsights.collectAsState()
+    val personalConfig by com.example.core.personalization.PersonalizationStore.state.collectAsState()
     var journalRefreshTick by remember { mutableStateOf(0) }
     val journalEntries = remember(journalRefreshTick) {
         com.example.core.memory.AssistantContextJournal.current(context).asReversed().take(30)
@@ -453,6 +456,108 @@ fun LearningScreen(
                 }
 
                 if (activeTab == LearningTab.ALL || activeTab == LearningTab.MEMORY) {
+                    item(key = "merged_personalization_card") {
+                        NeonGlassCard(
+                            cornerRadius = 18.dp,
+                            accent = if (personalConfig.enabled) SignalEmerald else HorizonCyan,
+                            highlighted = personalConfig.enabled,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("learning_merged_personalization_card"),
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Personalization & Memory",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StarlightWhite,
+                                        )
+                                        Text(
+                                            text = if (personalConfig.enabled) {
+                                                "${personalConfig.items.size} profile detail(s) · Always asks before using"
+                                            } else {
+                                                "Profile sharing off · ${personalConfig.items.size} saved detail(s)"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = StarlightMuted,
+                                        )
+                                    }
+                                    com.example.ui.components.StardiveSliderSwitch(
+                                        checked = personalConfig.enabled,
+                                        onCheckedChange = { enabled ->
+                                            com.example.core.personalization.PersonalizationStore.setEnabled(context, enabled)
+                                        },
+                                        checkedAccent = SignalEmerald,
+                                        modifier = Modifier.testTag("merged_personalization_switch"),
+                                    )
+                                }
+                                if (personalConfig.items.isNotEmpty()) {
+                                    NeonGlassDivider()
+                                    personalConfig.items.take(6).forEach { item ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = item.label,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = HorizonCyan,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.widthIn(min = 84.dp),
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = item.value,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = StarlightWhite,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    com.example.core.personalization.PersonalizationStore.deleteItem(context, item.id)
+                                                },
+                                                modifier = Modifier.testTag("delete_merged_personal_${item.id}"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = androidx.compose.material.icons.Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "Delete ${item.label}",
+                                                    tint = StarlightMuted,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                TextButton(
+                                    onClick = onOpenPersonalization,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .align(Alignment.End)
+                                        .testTag("learning_manage_personalization_button"),
+                                ) {
+                                    Text(
+                                        text = "Manage Profile Details",
+                                        color = HorizonCyan,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     item {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

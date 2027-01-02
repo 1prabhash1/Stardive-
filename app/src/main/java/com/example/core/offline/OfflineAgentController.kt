@@ -41,6 +41,8 @@ class OfflineAgentController(
     private val scanner = OfflineScreenScanner(context, phone, llmEngine)
     private val stepLearner = com.example.core.neural.StepLearningEngine.forContext(context)
     private val voiceController = com.example.core.execution.VoiceAnnouncementController()
+    private val coordinator: com.example.core.execution.TaskCoordinator
+        get() = com.example.core.execution.TaskCoordinator.shared(context)
 
     @Volatile
     private var cancelled = false
@@ -62,6 +64,32 @@ class OfflineAgentController(
         val rule = OfflineFixedRuleParser.parse(text)
         if (rule != null) {
             executeRule(rule)
+            return
+        }
+
+        // Stage 1.5: Dedicated local Wavy Canvas Reading Engine (100% offline, zero cloud calls)
+        if (com.example.core.vision.wavy.WavyCanvasReadingEngine.isCanvasReadCommand(text)) {
+            onStatus("Reading canvas", "Local multi-pass OCR")
+            val res = com.example.core.tasks.AssistantToolHandlers.handleReadWavyCanvas(
+                context = context,
+                phone = phone,
+                args = org.json.JSONObject(),
+                isOffline = true,
+                voiceController = coordinator.voiceController,
+            )
+            if (cancelled) return
+            val err = res.optString("error")
+            val extracted = res.optString("text")
+            val geom = res.optString("geometryType", "Canvas")
+            val verdict = res.optString("verificationVerdict", "")
+            val confPct = (res.optDouble("recognitionConfidence", 0.0) * 100.0).toInt().coerceIn(0, 100)
+            val msg = when {
+                err.isNotBlank() && extracted.isBlank() -> err
+                extracted.isBlank() -> "No readable text found on this $geom."
+                else -> "$geom (${verdict.lowercase()}, ~${confPct}% confidence): $extracted"
+            }
+            OfflineActionLogStore.append(context, "WAVY_OCR", "$geom ($verdict, ${confPct}%)", if (err.isBlank()) "OK" else "ERROR")
+            reply(msg)
             return
         }
 
@@ -92,7 +120,7 @@ class OfflineAgentController(
             onPartialCaption("Thinking…")
             try {
                 val journalHint = com.example.core.memory.AssistantContextJournal.buildCompactOfflineSummary(6)
-                val memoryHint = com.example.core.memory.LongTermMemoryStore.buildPromptGuidance(context)
+                val memoryHint = com.example.core.memory.LongTermMemoryStore.buildUnifiedGuidance(context)
                 val chatSystem = buildString {
                     append("You are a helpful, concise offline Android assistant. Answer directly in 1-3 short sentences.")
                     if (journalHint.isNotBlank()) append(' ').append(journalHint)
@@ -129,7 +157,8 @@ class OfflineAgentController(
             }
         }
 
-        // Multi-step phone control loop with task ledger + silent execution + self-check
+        // Multi-step phone control loop coordinated through the shared TaskCoordinator
+        coordinator.stateManager.logEvent("OfflineAgentController", "offline_turn", "STARTED", text.take(80))
         val taskPlan = com.example.core.execution.MultiStepTaskPlanner.decompose(text)
         voiceController.resetTask(text)
         var consecutiveFailures = 0

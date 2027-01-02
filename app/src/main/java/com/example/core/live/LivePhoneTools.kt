@@ -185,7 +185,10 @@ object LivePhoneTools {
           * Speak ONLY when: (1) a permission is missing, (2) user confirmation is required, (3) clarification is needed, (4) a blocking error prevents progress, (5) a manual user action is required, or (6) delivering ONE final verified result after Self-Check completes.
         - VIDEO PLAYBACK & FRAME-BY-FRAME ANALYSIS (`analyze_video_frames`):
           * Whenever a video is playing (YouTube, VLC, MX Player, Reels/Shorts, Chrome video, or active media playback) and the user asks what is happening in the video, to explain/summarize the scene, read moving text/code/captions, or follow a visual tutorial, call `analyze_video_frames(duration_seconds=3.5, frame_count=4, focus="...")`!
-          * Compare consecutive frames chronologically: track (1) motion/action progression, (2) scene cuts/camera changes, (3) changing on-screen captions/subtitles/numbers/code, (4) UI/tool steps shown in tutorials, and (5) whether playback is actually moving or paused. Summarize clearly what happened across the frames rather than only describing a single frozen frame.${if (neuralGuidance.isNotBlank()) "\n        - ${neuralGuidance.trim()}" else ""}${if (personalizationGuidance.isNotBlank()) "\n        - ${personalizationGuidance.trim()}" else ""}${if (replyLanguageGuidance.isNotBlank()) "\n        - ${replyLanguageGuidance.trim()}" else ""}
+          * Compare consecutive frames chronologically: track (1) motion/action progression, (2) scene cuts/camera changes, (3) changing on-screen captions/subtitles/numbers/code, (4) UI/tool steps shown in tutorials, and (5) whether playback is actually moving or paused. Summarize clearly what happened across the frames rather than only describing a single frozen frame.
+        - ADVANCED WAVY & CURVED CANVAS READING (`read_wavy_canvas`):
+          * Automatically call `read_wavy_canvas` whenever the user says "Read this canvas", "Read the entire page", "What is written here?", "Extract all text", "Read this wavy text", or "Read the whole document".
+          * It runs the multi-stage geometry detection, illumination/perspective/curved-baseline straightening, overlapping local-region multi-pass OCR, reading-order reconstruction, and verification pipeline — preserving `[unclear]` markers instead of guessing missing text.${if (neuralGuidance.isNotBlank()) "\n        - ${neuralGuidance.trim()}" else ""}${if (personalizationGuidance.isNotBlank()) "\n        - ${personalizationGuidance.trim()}" else ""}${if (replyLanguageGuidance.isNotBlank()) "\n        - ${replyLanguageGuidance.trim()}" else ""}
     """.trimIndent()
     }
 
@@ -915,6 +918,20 @@ object LivePhoneTools {
                             .put("duration_seconds", JSONObject().put("type", "number").put("description", "Seconds to sample across (1.5..10, default 3.5)"))
                             .put("frame_count", JSONObject().put("type", "integer").put("description", "Number of frames to capture (3..6, default 4)"))
                             .put("focus", JSONObject().put("type", "string").put("description", "Optional focus, e.g. 'read captions', 'track code steps', 'describe action'")),
+                    ),
+            )
+        )
+        add(
+            LiveFunctionDeclaration(
+                name = "read_wavy_canvas",
+                description = "Run the multi-stage Wavy Canvas Reading Engine (geometry detection, preprocessing, curved baseline straightening, overlapping region multi-pass OCR, reading-order reconstruction, and verification) to extract text accurately from wavy, curved, perspective-distorted, rotated, or multi-column canvases.",
+                parametersSchema = JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties",
+                        JSONObject()
+                            .put("writing_direction", JSONObject().put("type", "string").put("description", "Optional direction hint: 'ltr', 'rtl', or 'top_to_bottom'"))
+                            .put("document_id", JSONObject().put("type", "string").put("description", "Optional identifier for persistent multi-page/long-document reading progress")),
                     ),
             )
         )
@@ -3487,6 +3504,7 @@ object LivePhoneTools {
         "toggle_system_setting",
         "summarize_page",
         "analyze_video_frames",
+        "read_wavy_canvas",
         "show_floating_text",
     )
 

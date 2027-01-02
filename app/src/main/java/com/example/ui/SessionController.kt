@@ -2512,6 +2512,7 @@ class SessionController(application: Application) : AndroidViewModel(application
         customRunner = null
         ttsSpeaker?.shutdown()
         ttsSpeaker = null
+        activeLongTaskManager?.interrupt()
         voiceAudioSession.release()
         speechEventsJob?.cancel()
         speechEventsJob = null
@@ -2542,6 +2543,40 @@ class SessionController(application: Application) : AndroidViewModel(application
             WakeWordService.start(appContext)
         }
     }
+
+    @Volatile
+    private var activeLongTaskManager: com.example.core.execution.longtask.LongTaskManager? = null
+
+    val taskCoordinator: com.example.core.execution.TaskCoordinator
+        get() = com.example.core.execution.TaskCoordinator.shared(
+            context = appContext,
+            speakStatus = { text, interrupt ->
+                val speaker = ttsSpeaker ?: AndroidTtsSpeaker(appContext).also { ttsSpeaker = it }
+                if (interrupt) speaker.interrupt()
+                speaker.speak(text)
+            },
+            onContentReadingActive = { activeLongTaskManager?.isReadingActive() == true },
+        )
+
+    fun getOrCreateLongTaskManager(): com.example.core.execution.longtask.LongTaskManager {
+        activeLongTaskManager?.let { return it }
+        val speaker = ttsSpeaker ?: AndroidTtsSpeaker(appContext).also { ttsSpeaker = it }
+        val mgr = com.example.core.execution.longtask.LongTaskManager(
+            ttsManager = com.example.core.execution.longtask.ContinuousTTSManager(
+                com.example.core.execution.longtask.AndroidTtsPlaybackAdapter(speaker),
+            ),
+            progressManager = com.example.core.execution.longtask.ReadingProgressManager(appContext),
+            voiceController = taskCoordinator.voiceController,
+            stateManager = taskCoordinator.stateManager,
+        )
+        activeLongTaskManager = mgr
+        return mgr
+    }
+
+    fun pauseLongReading() = activeLongTaskManager?.pause()
+    fun stopLongReading() = activeLongTaskManager?.stop()
+    fun nextReadingSection() = activeLongTaskManager?.jumpToNextSection()
+    fun previousReadingSection() = activeLongTaskManager?.jumpToPreviousSection()
 
     private fun buildActionModel(choice: ActionChoice, apiKey: String): ActionModel {
         return ChatCompletionsActionModel.openRouterModel(
@@ -2601,14 +2636,13 @@ class SessionController(application: Application) : AndroidViewModel(application
         }
 
     private fun buildEnrichedContextGuidance(): String = buildString {
-        val personal = PersonalizationStore.buildPromptGuidance(PersonalizationStore.current(appContext))
-        val memory = com.example.core.memory.LongTermMemoryStore.buildPromptGuidance(appContext)
+        val unifiedMemoryAndPersonal = com.example.core.memory.LongTermMemoryStore.buildUnifiedGuidance(appContext)
         val notif = com.example.core.system.NotificationRulesStore.buildPromptGuidance(
             com.example.core.system.NotificationRulesStore.current(appContext),
         )
         val journal = com.example.core.memory.AssistantContextJournal.buildPromptSummary(appContext, maxEntries = 16)
         val neural = stepLearningEngine.buildPromptGuidance(null)
-        listOf(personal, memory, notif, journal, neural)
+        listOf(unifiedMemoryAndPersonal, notif, journal, neural)
             .filter { it.isNotBlank() }
             .forEachIndexed { idx, block ->
                 if (idx > 0) append("\n        - ")
@@ -2637,6 +2671,17 @@ class SessionController(application: Application) : AndroidViewModel(application
             "set_output_mode" -> handleSetOutputMode(args)
             "show_floating_text" -> handleShowFloatingText(args)
             "analyze_video_frames" -> handleAnalyzeVideoFrames(args)
+            "read_wavy_canvas" -> {
+                val accessibility = StardiveAccessibilityService.instance.value
+                    ?: return JSONObject().put("status", "error").put("error", "Enable Accessibility Service to capture screen for canvas reading.")
+                AssistantToolHandlers.handleReadWavyCanvas(
+                    context = appContext,
+                    phone = accessibility,
+                    args = args,
+                    isOffline = false,
+                    voiceController = taskCoordinator.voiceController,
+                )
+            }
             else -> null
         }
     }

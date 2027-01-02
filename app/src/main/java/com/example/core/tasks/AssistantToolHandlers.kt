@@ -571,5 +571,84 @@ object AssistantToolHandlers {
             .put("count", arr.length())
             .put("entries", arr)
     }
+
+    suspend fun handleReadWavyCanvas(
+        context: Context,
+        phone: com.example.core.protocol.PhoneControl,
+        args: JSONObject,
+        isOffline: Boolean = false,
+        voiceController: com.example.core.execution.VoiceController? = null,
+    ): JSONObject {
+        val dirHint = when (args.optString("writing_direction").trim().lowercase()) {
+            "rtl" -> com.example.core.vision.wavy.WritingDirection.RTL
+            "top_to_bottom", "vertical" -> com.example.core.vision.wavy.WritingDirection.TOP_TO_BOTTOM
+            "ltr" -> com.example.core.vision.wavy.WritingDirection.LTR
+            else -> null
+        }
+        val docId = args.optString("document_id").trim().ifBlank { "canvas_${System.currentTimeMillis()}" }
+        val obs = runCatching { phone.observe(includeImage = true) }.getOrNull()
+            ?: return JSONObject()
+                .put("status", "error")
+                .put("error", "Could not observe screen for canvas reading.")
+        if (obs.privacyBlockedReason != null) {
+            return JSONObject()
+                .put("status", "privacy_blocked")
+                .put("error", "Protected screen active; screenshot capture suppressed for privacy.")
+        }
+        val jpeg = obs.jpegBytes
+            ?: return JSONObject()
+                .put("status", "error")
+                .put("error", "No screen image available. Ensure screenshot permission / Accessibility Service is active.")
+        val mode = if (isOffline) {
+            com.example.core.vision.wavy.RecognitionEngineMode.OFFLINE
+        } else {
+            com.example.core.vision.wavy.RecognitionEngineMode.ONLINE
+        }
+        val engine = com.example.core.vision.wavy.WavyCanvasReadingEngine.createDefault(
+            context = context,
+            voiceController = voiceController,
+        )
+        val result = engine.readJpegBytes(
+            jpegBytes = jpeg,
+            mode = mode,
+            writingDirectionHint = dirHint,
+            documentId = docId,
+            taskId = docId,
+        )
+        val paragraphsArr = JSONArray().apply { result.paragraphs.forEach(::put) }
+        val unclearArr = JSONArray().apply { result.unclearRegionIds.forEach(::put) }
+        val checksArr = JSONArray().apply {
+            result.verification.checks.forEach { c ->
+                put(
+                    JSONObject()
+                        .put("name", c.checkName)
+                        .put("passed", c.passed)
+                        .put("detail", c.detail),
+                )
+            }
+        }
+        return JSONObject()
+            .put("status", if (result.errorMessage != null) "error" else "ok")
+            .put("text", result.extractedText)
+            .put("paragraphs", paragraphsArr)
+            .put("geometryType", result.structure.geometryType.label)
+            .put("writingDirection", result.structure.writingDirection.label)
+            .put("columns", result.structure.columns.size)
+            .put("verificationVerdict", result.verification.verdict.name)
+            .put("verificationSummary", result.verification.summary)
+            .put("recognitionConfidence", result.verification.recognitionConfidence)
+            .put("unclearRegionIds", unclearArr)
+            .put("checks", checksArr)
+            .put("engineMode", result.engineMode.wire)
+            .put("ocrEngine", result.ocrEngineSummary)
+            .put("processingTimeMs", result.metrics.processingTimeMs)
+            .put("passesExecuted", result.metrics.passCount)
+            .put("duplicatesRemoved", result.metrics.duplicateCount)
+            .put("isLongDocument", result.isLongDocument)
+            .apply {
+                if (result.savedDocumentId != null) put("savedDocumentId", result.savedDocumentId)
+                if (result.errorMessage != null) put("error", result.errorMessage)
+            }
+    }
 }
 

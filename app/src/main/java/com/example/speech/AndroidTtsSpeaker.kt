@@ -172,6 +172,69 @@ class AndroidTtsSpeaker(context: Context) {
         }
     }
 
+    /**
+     * Speaks [text] and notifies [onCompleted] only when Android TTS actually finishes
+     * playing the utterance (used by ContinuousTTSManager for reliable long-form reading).
+     */
+    fun speakWithCallback(
+        text: String,
+        onStarted: () -> Unit = {},
+        onCompleted: () -> Unit = {},
+        onError: (String) -> Unit = {},
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty() || shutdownRequested.get()) {
+            onError("Empty text or TTS shut down.")
+            return
+        }
+        val utteranceId = "stardive_long_${System.currentTimeMillis()}"
+        fun enqueue(engine: TextToSpeech) {
+            engine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(id: String?) {
+                    if (id == utteranceId) onStarted()
+                }
+                override fun onDone(id: String?) {
+                    if (id == utteranceId) onCompleted()
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(id: String?) {
+                    if (id == utteranceId) onError("TTS playback failed.")
+                }
+                override fun onError(id: String?, errorCode: Int) {
+                    if (id == utteranceId) onError("TTS playback failed (code=$errorCode).")
+                }
+            })
+            VoiceOutputStore.applyDefaultTtsSettings(engine, VoiceOutputStore.current(appContext))
+            val res = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            if (res == TextToSpeech.ERROR) {
+                onError("Android TTS rejected utterance.")
+            }
+        }
+        if (defaultTts == null || !defaultTtsInitialized.get()) {
+            ensureDefaultTts()
+            mainHandler.postDelayed({
+                val ready = defaultTts
+                if (ready != null && defaultTtsInitialized.get()) {
+                    runCatching { enqueue(ready) }.onFailure { onError(it.localizedMessage ?: "TTS error") }
+                } else {
+                    onError("TTS engine is not ready yet.")
+                }
+            }, 600L)
+            return
+        }
+        mainHandler.post {
+            if (shutdownRequested.get()) {
+                onError("TTS shut down.")
+                return@post
+            }
+            val engine = defaultTts ?: run {
+                onError("TTS engine unavailable.")
+                return@post
+            }
+            runCatching { enqueue(engine) }.onFailure { onError(it.localizedMessage ?: "TTS error") }
+        }
+    }
+
     fun invalidateVoice(voiceId: String) {
         sherpaPlayer.invalidateVoice(voiceId)
     }

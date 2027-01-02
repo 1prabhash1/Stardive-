@@ -174,6 +174,27 @@ object LongTermMemoryStore {
         }.trimEnd()
     }
 
+    /**
+     * Merged Long-Term Memory + Personalization context block for both Online and Offline AI.
+     * Combines profile details (with mandatory ask-before-using consent rule when enabled),
+     * durable memory facts, and adaptive usage insights into one unified guidance section.
+     */
+    fun buildUnifiedGuidance(context: Context): String {
+        ensureLoaded(context)
+        val personalCfg = com.example.core.personalization.PersonalizationStore.current(context)
+        val personalBlock = com.example.core.personalization.PersonalizationStore.buildPromptGuidance(personalCfg)
+        val memoryBlock = buildPromptGuidance(context)
+        return listOf(personalBlock, memoryBlock)
+            .filter { it.isNotBlank() }
+            .joinToString("\n        - ")
+    }
+
+    fun mergedItemCount(context: Context): Int {
+        ensureLoaded(context)
+        val personalCount = com.example.core.personalization.PersonalizationStore.current(context).items.size
+        return _facts.value.size + personalCount
+    }
+
     fun buildInsightsJson(limit: Int = 10): JSONObject {
         val bucket = currentTimeBucket()
         val arr = JSONArray()
