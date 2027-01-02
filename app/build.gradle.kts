@@ -16,7 +16,8 @@ android {
     applicationId = "com.aistudio.stardive.kxzpmr"
     minSdk = 24
     targetSdk = 37
-    versionCode = 2
+    val ciRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()
+    versionCode = if (ciRunNumber != null && ciRunNumber > 0) 2 + ciRunNumber else 3
     versionName = "2.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

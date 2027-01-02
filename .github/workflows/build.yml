@@ -43,28 +43,50 @@ jobs:
           "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0"
 
       - name: Restore debug keystore
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+          DEBUG_KEYSTORE_PASSWORD: ${{ secrets.DEBUG_KEYSTORE_PASSWORD }}
+          DEBUG_KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          STORE_PASS="${DEBUG_KEYSTORE_PASSWORD:-android}"
+          KEY_ALIAS="${DEBUG_KEY_ALIAS:-androiddebugkey}"
+
+          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            echo "Restoring debug.keystore from DEBUG_KEYSTORE_B64 secret..."
+            printf '%s' "$DEBUG_KEYSTORE_B64" | tr -d ' \t\r\n' | base64 -d > debug.keystore
+          elif [ -f debug.keystore.base64 ]; then
+            echo "Restoring debug.keystore from repository debug.keystore.base64..."
+            tr -d ' \t\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+          else
+            echo "ERROR: Neither DEBUG_KEYSTORE_B64 secret nor debug.keystore.base64 was found."
+            echo "Refusing to generate a random debug keystore because it would break APK updates."
+            exit 1
           fi
-          
+
+          # Verify the restored keystore matches the credentials expected by signingConfigs.debugConfig
+          keytool -list -v -keystore debug.keystore -storepass "$STORE_PASS" -alias "$KEY_ALIAS" \
+            | grep -E "Alias name:|Owner:|Valid from:|SHA1:|SHA256:"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
       - name: Build Stardive
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug --stacktrace
-          
+
+      - name: Print APK SHA-1 signing certificate
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "ERROR: apksigner not found under $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
