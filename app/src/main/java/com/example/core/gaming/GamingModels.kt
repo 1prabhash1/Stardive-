@@ -173,6 +173,8 @@ data class GamingModeState(
     val lastGestureType: GestureType? = null,
     val lastVerificationOk: Boolean = false,
     val lastError: String? = null,
+    val autoDetected: Boolean = false,
+    val autoPlayStepsCompleted: Int = 0,
     val metrics: GamingMetrics = GamingMetrics(),
 )
 
@@ -221,4 +223,44 @@ sealed interface ParsedGamingCommand {
     ) : ParsedGamingCommand {
         override val level: ProcessingLevel = ProcessingLevel.LEVEL_3_REASONING
     }
+
+    /** Natural command asking AI to automatically detect, understand, and play/solve the on-screen game. */
+    data class AutoPlayGame(
+        override val rawText: String,
+        val goal: String,
+    ) : ParsedGamingCommand {
+        override val level: ProcessingLevel = ProcessingLevel.LEVEL_3_REASONING
+    }
 }
+
+sealed interface GameAutoPlayStep {
+    data class ExecuteGesture(
+        val spec: GestureSpec,
+        val reasoning: String = "",
+    ) : GameAutoPlayStep
+
+    data class WaitForAnimation(
+        val delayMs: Long = 350L,
+        val reasoning: String = "",
+    ) : GameAutoPlayStep
+
+    data class Completed(
+        val summary: String,
+    ) : GameAutoPlayStep
+
+    data class NeedHelp(
+        val reason: String,
+    ) : GameAutoPlayStep
+}
+
+fun interface GamePlayPlanner {
+    suspend fun decideNextStep(
+        goal: String,
+        observation: com.example.core.protocol.Observation?,
+        snapshot: GameStateSnapshot,
+        detection: GameDetectionResult,
+        history: List<String>,
+        stepIndex: Int,
+    ): GameAutoPlayStep
+}
+

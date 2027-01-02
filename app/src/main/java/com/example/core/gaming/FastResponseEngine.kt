@@ -21,6 +21,13 @@ class FastResponseEngine {
         val lower = text.lowercase(Locale.US)
         if (text.isEmpty()) return ParsedGamingCommand.ComplexReasoning(text)
 
+        // 0. Natural autonomous game-solving request (auto-detects & enables Gaming Mode silently)
+        if (!NEGATION_OR_QUESTION_PREFIX.containsMatchIn(lower) &&
+            SOLVE_OR_COMPLETE_GAME_REGEX.containsMatchIn(lower)
+        ) {
+            return ParsedGamingCommand.AutoPlayGame(rawText = text, goal = text)
+        }
+
         // 1. Gaming Mode ON / OFF triggers
         if (DISABLE_GAMING_REGEX.containsMatchIn(lower)) {
             return ParsedGamingCommand.ToggleGamingMode(text, enable = false)
@@ -184,6 +191,9 @@ class FastResponseEngine {
             .trim()
 
     companion object {
+        private val SOLVE_OR_COMPLETE_GAME_REGEX = Regex(
+            """\b(?:let'?s\s+)?(?:solve|complete|finish|beat|win|clear|play(?:\s+the)?\s+complete|play\s+and\s+(?:solve|complete|finish|beat|win)|play)\s+(?:the\s+|this\s+|a\s+)?(?:game|puzzle|level|stage|quiz|challenge|match)(?:\s+(?:present\s+)?(?:on|in)\s+(?:the\s+)?screen)?\b|\b(?:solve|complete|finish|beat)\s+(?:what'?s|the\s+one)\s+(?:on|in)\s+(?:the\s+)?screen\b""",
+        )
         private val ENABLE_GAMING_REGEX = Regex("""\b(?:start|enable|activate|enter|turn\s+on)\s+gaming\s+mode\b|\bplay\s+(?:the\s+game\s+|a\s+game\s*)?([a-z0-9 ]{2,24})?$""")
         private val DISABLE_GAMING_REGEX = Regex("""\b(?:stop|exit|disable|deactivate|leave|turn\s+off|end)\s+gaming\s+mode\b""")
         private val HELP_GAMEPLAY_REGEX = Regex("""\bhelp\s+(?:me\s+)?(?:in|with|during)\s+(?:this\s+|the\s+)?game\b|\bhelp\s+during\s+gameplay\b""")

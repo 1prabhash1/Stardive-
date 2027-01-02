@@ -93,7 +93,12 @@ class GamingModeManager(
         }
     }
 
-    fun startGamingMode(activePackage: String = "", gameHint: String = ""): GamingCommandOutcome {
+    fun startGamingMode(
+        activePackage: String = "",
+        gameHint: String = "",
+        autoDetected: Boolean = false,
+        silent: Boolean = false,
+    ): GamingCommandOutcome {
         val resolvedPkg = activePackage.ifBlank {
             perceptionEngine.currentSnapshot()?.packageName.orEmpty()
         }
@@ -106,17 +111,200 @@ class GamingModeManager(
                 touchControllerReady = touchController.isReady(),
                 touchControllerNote = touchController.statusNote(),
                 screenPerceptionReady = phoneProvider() != null,
-                currentTask = "Monitoring $label",
+                currentTask = if (autoDetected) "" else "Monitoring $label",
+                autoDetected = autoDetected,
                 lastError = null,
             )
         }
-        val msg = "Gaming Mode on for $label."
-        speakShort(msg, taskId = "gaming_mode_on", verified = true)
+        val msg = if (autoDetected) "Detected $label." else "Gaming Mode on for $label."
+        if (!silent) speakShort(msg, taskId = "gaming_mode_on", verified = true)
         return GamingCommandOutcome(
             handled = true,
             level = ProcessingLevel.LEVEL_1_IMMEDIATE,
             succeeded = true,
             spokenMessage = msg,
+        )
+    }
+
+    /**
+     * Automatically inspects the active screen/package and silently turns Gaming Mode ON
+     * when a game is detected (or OFF if the user switched away from a game).
+     */
+    suspend fun detectAndAutoSync(
+        observationOverride: Observation? = null,
+        explicitUserRequest: Boolean = false,
+    ): GameDetectionResult {
+        val obs = observationOverride ?: runCatching { phoneProvider()?.observe(includeImage = false) }.getOrNull()
+        val snap = perceptionEngine.analyze(obs, screenRevision = phoneProvider()?.screenRevision() ?: 0L)
+        val detection = GameAutoDetector.detect(
+            context = context,
+            observation = obs,
+            snapshot = snap,
+            explicitUserRequestedGame = explicitUserRequest,
+        )
+        if (detection.isGame) {
+            startGamingMode(
+                activePackage = detection.packageName,
+                gameHint = detection.gameLabel,
+                autoDetected = true,
+                silent = true,
+            )
+        } else if (_state.value.autoDetected && _state.value.currentTask.isBlank()) {
+            perceptionEngine.clearCache()
+            _state.update { it.copy(enabled = false, autoDetected = false, activePackage = "", activeGameLabel = "") }
+        }
+        return detection
+    }
+
+    /**
+     * Autonomous Observe -> Understand -> Act -> Verify -> Repeat loop that plays the game
+     * present on screen until [GameAutoDetector] or [planner] confirms completion, the task
+     * is cancelled, the screen is protected, or repeated failures indicate it is stuck.
+     */
+    suspend fun solveGameOnScreen(
+        goal: String,
+        planner: GamePlayPlanner,
+        maxSteps: Int = DEFAULT_MAX_AUTOPLAY_STEPS,
+        includeImages: Boolean = true,
+        isCancelled: () -> Boolean = { false },
+    ): GamingCommandOutcome {
+        val cmdStartMs = System.currentTimeMillis()
+        val initialObs = runCatching { phoneProvider()?.observe(includeImage = includeImages) }.getOrNull()
+        if (initialObs?.privacyBlockedReason != null || backendProvider()?.isProtectedScreen() == true) {
+            val reason = "Cannot play this game automatically because the screen is protected."
+            speakShort(reason, taskId = "gaming_autoplay_blocked", verified = false)
+            return GamingCommandOutcome(
+                handled = true,
+                level = ProcessingLevel.LEVEL_3_REASONING,
+                succeeded = false,
+                spokenMessage = reason,
+            )
+        }
+
+        val detection = detectAndAutoSync(observationOverride = initialObs, explicitUserRequest = true)
+        val history = mutableListOf<String>()
+        var lastFailedSignature = ""
+        var repeatedFailures = 0
+        var completedSummary: String? = null
+        var stoppedReason: String? = null
+        var stepsDone = 0
+        var lastDispatch: GestureDispatchResult? = null
+        var lastVerification: GamingVerificationResult? = null
+
+        _state.update {
+            it.copy(
+                currentTask = "Solving ${detection.gameLabel}",
+                autoPlayStepsCompleted = 0,
+                lastError = null,
+            )
+        }
+
+        for (stepIdx in 0 until maxSteps.coerceIn(1, 60)) {
+            if (isCancelled()) {
+                stoppedReason = "Stopped playing ${detection.gameLabel}."
+                break
+            }
+            val obs = if (stepIdx == 0 && initialObs != null) {
+                initialObs
+            } else {
+                runCatching { phoneProvider()?.observe(includeImage = includeImages) }.getOrNull()
+            }
+            if (obs?.privacyBlockedReason != null || backendProvider()?.isProtectedScreen() == true) {
+                stoppedReason = "Stopped because a protected screen appeared."
+                break
+            }
+            val snap = perceptionEngine.analyze(obs, screenRevision = phoneProvider()?.screenRevision() ?: 0L, forceRefresh = stepIdx > 0)
+            val stepDetection = GameAutoDetector.detect(
+                context = context,
+                observation = obs,
+                snapshot = snap,
+                explicitUserRequestedGame = true,
+            )
+            if (stepDetection.gameCompleted && stepIdx > 0) {
+                completedSummary = "Completed ${stepDetection.gameLabel} in $stepsDone steps."
+                break
+            }
+
+            val next = planner.decideNextStep(
+                goal = goal,
+                observation = obs,
+                snapshot = snap,
+                detection = stepDetection,
+                history = history.toList(),
+                stepIndex = stepIdx,
+            )
+            when (next) {
+                is GameAutoPlayStep.Completed -> {
+                    completedSummary = next.summary.ifBlank { "Completed ${stepDetection.gameLabel} in $stepsDone steps." }
+                    break
+                }
+                is GameAutoPlayStep.NeedHelp -> {
+                    stoppedReason = next.reason.ifBlank { "Could not complete ${stepDetection.gameLabel}." }
+                    break
+                }
+                is GameAutoPlayStep.WaitForAnimation -> {
+                    history += "Step ${stepIdx + 1}: wait ${next.delayMs}ms${if (next.reasoning.isNotBlank()) " (${next.reasoning})" else ""}"
+                    kotlinx.coroutines.delay(next.delayMs.coerceIn(50L, 3_000L))
+                }
+                is GameAutoPlayStep.ExecuteGesture -> {
+                    val geom = resolveGeometry()
+                    val beforeRev = phoneProvider()?.screenRevision() ?: 0L
+                    val dispatch = touchController.execute(next.spec, geom)
+                    val afterRev = phoneProvider()?.screenRevision() ?: 0L
+                    val screenChanged = afterRev != beforeRev && beforeRev > 0L
+                    val verification = verifier.verify(next.spec, dispatch, screenChanged = screenChanged)
+                    lastDispatch = dispatch
+                    lastVerification = verification
+                    val desc = "${next.spec.type.label}${if (next.spec.targetLabel.isNotBlank()) " '${next.spec.targetLabel}'" else ""}"
+                    if (verification.verified) {
+                        stepsDone++
+                        repeatedFailures = 0
+                        lastFailedSignature = ""
+                        history += "Step ${stepIdx + 1}: $desc -> OK"
+                        _state.update {
+                            it.copy(
+                                autoPlayStepsCompleted = stepsDone,
+                                lastCompletedAction = desc,
+                            )
+                        }
+                    } else {
+                        val sig = "${next.spec.type.name}:${next.spec.target.x.toInt() / 20}:${next.spec.target.y.toInt() / 20}"
+                        if (sig == lastFailedSignature) repeatedFailures++ else {
+                            lastFailedSignature = sig
+                            repeatedFailures = 1
+                        }
+                        history += "Step ${stepIdx + 1}: $desc -> failed (${verification.reason})"
+                        if (repeatedFailures >= MAX_REPEATED_FAILURES) {
+                            stoppedReason = "Stopped after $repeatedFailures repeated failed moves on $desc."
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
+        val elapsed = (System.currentTimeMillis() - cmdStartMs).coerceAtLeast(0L)
+        val ok = completedSummary != null
+        val finalMessage = completedSummary
+            ?: stoppedReason
+            ?: "Reached step limit after $stepsDone moves in ${detection.gameLabel}."
+
+        _state.update {
+            it.copy(
+                currentTask = "",
+                lastCompletedAction = if (ok) "Solved (${elapsed}ms)" else it.lastCompletedAction,
+                lastVerificationOk = ok,
+                lastError = if (ok) null else finalMessage,
+            )
+        }
+        speakShort(finalMessage, taskId = "gaming_autoplay_done_${System.currentTimeMillis() / 1000}", verified = ok)
+        return GamingCommandOutcome(
+            handled = true,
+            level = ProcessingLevel.LEVEL_3_REASONING,
+            succeeded = ok,
+            spokenMessage = finalMessage,
+            gestureResult = lastDispatch,
+            verification = lastVerification,
         )
     }
 
@@ -196,6 +384,17 @@ class GamingModeManager(
                     level = ProcessingLevel.LEVEL_2_PERCEPTION,
                     succeeded = true,
                     spokenMessage = msg,
+                )
+            }
+
+            is ParsedGamingCommand.AutoPlayGame -> {
+                // Auto-detect game and silently activate Gaming Mode, then let the active Online/Offline AI planner play it!
+                detectAndAutoSync(explicitUserRequest = true)
+                GamingCommandOutcome(
+                    handled = false,
+                    level = ProcessingLevel.LEVEL_3_REASONING,
+                    succeeded = false,
+                    spokenMessage = "",
                 )
             }
 
@@ -436,6 +635,9 @@ class GamingModeManager(
     }
 
     companion object {
+        const val DEFAULT_MAX_AUTOPLAY_STEPS = 20
+        private const val MAX_REPEATED_FAILURES = 3
+
         @Volatile
         private var sharedInstance: GamingModeManager? = null
 

@@ -67,8 +67,58 @@ class OfflineAgentController(
             return
         }
 
-        // Stage 1.2: Gaming Mode & low-latency local touch gestures (100% offline, zero LLM latency)
+        // Stage 1.2: Automatic game detection, fast local touch gestures & autonomous game solving (100% offline)
         val gamingManager = com.example.core.gaming.GamingModeManager.shared(context)
+        val parsedGaming = gamingManager.fastParser.parse(text, gamingModeActive = gamingManager.isEnabled())
+        if (parsedGaming is com.example.core.gaming.ParsedGamingCommand.AutoPlayGame) {
+            val settings = OfflineModeStore.current(context)
+            val modelId = settings.selectedModelId ?: OfflineModelCatalog.downloadedModelIds(context).firstOrNull()
+            val spec = OfflineModelCatalog.findSpec(modelId, settings.hfMetadataOverrides)
+            if (spec == null) {
+                gamingManager.detectAndAutoSync(explicitUserRequest = true)
+                OfflineActionLogStore.append(context, "GAMING", "No offline model for autonomous game solving", "ERROR")
+                reply("No offline model is downloaded yet. Open Settings to install one, or switch to Online mode to solve this game.")
+                return
+            }
+            onStatus("Solving game", spec.shortName)
+            val gameOutcome = gamingManager.solveGameOnScreen(
+                goal = text,
+                isCancelled = { cancelled },
+                includeImages = true,
+                planner = com.example.core.gaming.GamePlayPlanner { goal, obs, snapshot, detection, history, stepIdx ->
+                    val screenInfo = scanner.scan()
+                    val sysPrompt = """
+                        You are playing an Android game/puzzle autonomously. Return ONLY one compact JSON object describing the next move:
+                        {"action":"tap|double_tap|long_press|zoom_in|zoom_out|swipe|wait|done|blocked","x":0.5,"y":0.5,"label":"","summary":""}
+                        Coordinates x,y are normalized 0.0..1.0. Return action="done" only when victory/solved/level complete is clearly visible. Return action="blocked" if you cannot safely solve it.
+                    """.trimIndent()
+                    val userPrompt = buildString {
+                        append("Goal: ").append(goal).append('\n')
+                        append("Game: ").append(detection.gameLabel).append(" (").append(detection.reason).append(")\n")
+                        append("HUD: ").append(snapshot.summary).append('\n')
+                        append("Visible screen elements:\n").append(screenInfo.toUntrustedPromptBlock(28).take(2400)).append('\n')
+                        if (history.isNotEmpty()) append("Recent moves:\n").append(history.takeLast(6).joinToString("\n"))
+                    }
+                    val resp = llmEngine.generateProgressive(
+                        modelSpec = spec,
+                        systemPrompt = sysPrompt,
+                        userPrompt = userPrompt,
+                        maxTokens = 160,
+                        compactContext = true,
+                        onPartialText = {},
+                    )
+                    parseOfflineGameStep(resp.text, gamingManager.coordinateMapper, context, obs)
+                },
+            )
+            OfflineActionLogStore.append(
+                context,
+                "GAMING",
+                "AutoPlay: ${gameOutcome.spokenMessage}",
+                if (gameOutcome.succeeded) "OK" else "ERROR",
+            )
+            reply(gameOutcome.spokenMessage)
+            return
+        }
         val gamingOutcome = gamingManager.handleCommand(text, isOffline = true)
         if (gamingOutcome.handled) {
             if (cancelled) return
@@ -910,6 +960,71 @@ class OfflineAgentController(
                 true
             }.getOrDefault(false)
         }
+
+    private fun parseOfflineGameStep(
+        rawOutput: String,
+        mapper: com.example.core.gaming.CoordinateMappingEngine,
+        ctx: Context,
+        obs: com.example.core.protocol.Observation?,
+    ): com.example.core.gaming.GameAutoPlayStep {
+        val jsonSlice = rawOutput.substringAfter('{', "").substringBeforeLast('}', "")
+        if (jsonSlice.isBlank()) {
+            return com.example.core.gaming.GameAutoPlayStep.NeedHelp("Offline model did not return a valid game move.")
+        }
+        val obj = runCatching { org.json.JSONObject("{$jsonSlice}") }.getOrNull()
+            ?: return com.example.core.gaming.GameAutoPlayStep.NeedHelp("Could not parse offline game move JSON.")
+        val action = obj.optString("action").trim().lowercase(Locale.US)
+        val nx = obj.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f)
+        val ny = obj.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f)
+        val label = obj.optString("label").trim()
+        val summary = obj.optString("summary").trim()
+        val geom = mapper.readDisplayGeometry(
+            ctx,
+            screenshotWidthPx = obs?.width?.toInt() ?: 0,
+            screenshotHeightPx = obs?.height?.toInt() ?: 0,
+        )
+        val target = mapper.mapNormalizedToTouch(com.example.core.gaming.TouchPoint(nx, ny), geom)
+        return when (action) {
+            "done", "complete", "completed", "solved", "win" ->
+                com.example.core.gaming.GameAutoPlayStep.Completed(summary.ifBlank { "Game completed." })
+            "blocked", "cannot", "need_help" ->
+                com.example.core.gaming.GameAutoPlayStep.NeedHelp(summary.ifBlank { "Need user help to finish this game." })
+            "wait" ->
+                com.example.core.gaming.GameAutoPlayStep.WaitForAnimation(delayMs = 450L, reasoning = summary)
+            "double_tap" ->
+                com.example.core.gaming.GameAutoPlayStep.ExecuteGesture(
+                    com.example.core.gaming.GestureSpec(com.example.core.gaming.GestureType.DOUBLE_TAP, target, targetLabel = label),
+                    reasoning = summary,
+                )
+            "long_press" ->
+                com.example.core.gaming.GameAutoPlayStep.ExecuteGesture(
+                    com.example.core.gaming.GestureSpec(com.example.core.gaming.GestureType.LONG_PRESS, target, targetLabel = label),
+                    reasoning = summary,
+                )
+            "zoom_in", "pinch_zoom_in" ->
+                com.example.core.gaming.GameAutoPlayStep.ExecuteGesture(
+                    com.example.core.gaming.GestureSpec(com.example.core.gaming.GestureType.PINCH_ZOOM_IN, target, targetLabel = label),
+                    reasoning = summary,
+                )
+            "zoom_out", "pinch_zoom_out" ->
+                com.example.core.gaming.GameAutoPlayStep.ExecuteGesture(
+                    com.example.core.gaming.GestureSpec(com.example.core.gaming.GestureType.PINCH_ZOOM_OUT, target, targetLabel = label),
+                    reasoning = summary,
+                )
+            "swipe" ->
+                com.example.core.gaming.GameAutoPlayStep.ExecuteGesture(
+                    com.example.core.gaming.GestureSpec(com.example.core.gaming.GestureType.SWIPE, target, targetLabel = label),
+                    reasoning = summary,
+                )
+            "tap" ->
+                com.example.core.gaming.GameAutoPlayStep.ExecuteGesture(
+                    com.example.core.gaming.GestureSpec(com.example.core.gaming.GestureType.TAP, target, targetLabel = label),
+                    reasoning = summary,
+                )
+            else ->
+                com.example.core.gaming.GameAutoPlayStep.NeedHelp("Unsupported game move '$action'.")
+        }
+    }
 
     companion object {
         const val MAX_CONSECUTIVE_FAILURES = 2

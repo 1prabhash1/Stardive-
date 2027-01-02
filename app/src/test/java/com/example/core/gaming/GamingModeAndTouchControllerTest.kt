@@ -424,4 +424,125 @@ class GamingModeAndTouchControllerTest {
         val off = mgr.handleCommand("Exit Gaming Mode", isOffline = true)
         assertTrue(off.handled && off.succeeded && !mgr.isEnabled())
     }
+
+    // Scenario 15: Automatic game detection (no manual Home toggle) & natural solve/complete parsing
+    @Test
+    fun scenario15_autoDetectGameAndNaturalSolveCommands() = runBlocking {
+        val parser = FastResponseEngine()
+        val p1 = parser.parse("Let's solve the game present in screen")
+        val p2 = parser.parse("Complete the game on screen")
+        val p3 = parser.parse("Finish this puzzle")
+        val p4 = parser.parse("Beat this level")
+        assertTrue(p1 is ParsedGamingCommand.AutoPlayGame)
+        assertTrue(p2 is ParsedGamingCommand.AutoPlayGame)
+        assertTrue(p3 is ParsedGamingCommand.AutoPlayGame)
+        assertTrue(p4 is ParsedGamingCommand.AutoPlayGame)
+
+        val negated = parser.parse("don't solve the game")
+        assertFalse(negated is ParsedGamingCommand.AutoPlayGame)
+
+        val gameObs = Observation(
+            jpegBytes = null,
+            width = 1080.0,
+            height = 1920.0,
+            elements = listOf(
+                ScreenElement(0, "text", "Score: 150", "score", 40.0, 40.0, 200.0, 60.0),
+                ScreenElement(1, "text", "Level 3", "level", 400.0, 40.0, 200.0, 60.0),
+                ScreenElement(2, "button", "Moves left: 5", "moves", 760.0, 40.0, 240.0, 60.0),
+            ),
+            appPackage = "com.studio.puzzlequest",
+        )
+        val nonGameObs = Observation(
+            jpegBytes = null,
+            width = 1080.0,
+            height = 1920.0,
+            elements = listOf(
+                ScreenElement(0, "text", "Inbox", "inbox", 40.0, 40.0, 200.0, 60.0),
+                ScreenElement(1, "button", "Compose", "compose", 800.0, 1700.0, 180.0, 80.0, isClickable = true),
+            ),
+            appPackage = "com.google.android.gm",
+        )
+
+        val backend = FakeTouchBackend()
+        val (mgr, _, voice) = buildManager(backend)
+        val nonGame = mgr.detectAndAutoSync(observationOverride = nonGameObs)
+        assertFalse(nonGame.isGame)
+        assertFalse(mgr.isEnabled())
+
+        val detected = mgr.detectAndAutoSync(observationOverride = gameObs)
+        assertTrue(detected.isGame)
+        assertTrue(mgr.isEnabled())
+        assertTrue(mgr.state.value.autoDetected)
+        assertTrue("Auto-detect should stay silent", voice.spoken.isEmpty())
+
+        // Leaving game automatically turns Gaming Mode back off
+        val left = mgr.detectAndAutoSync(observationOverride = nonGameObs)
+        assertFalse(left.isGame)
+    }
+
+    // Scenario 16: Autonomous observe -> understand -> gesture -> verify -> completion loop
+    @Test
+    fun scenario16_autonomousSolveGameOnScreenToCompletion() = runBlocking {
+        val backend = FakeTouchBackend()
+        val phone = FakePhoneControl(pkg = "com.example.sudoku")
+        val voice = VoiceRecorder()
+        backend.phoneToBump = phone
+        val mgr = GamingModeManager(
+            context = null,
+            backendProvider = { backend },
+            phoneProvider = { phone },
+            voiceControllerProvider = { voice.controller },
+        )
+
+        val plan = listOf(
+            GameAutoPlayStep.ExecuteGesture(
+                GestureSpec(GestureType.TAP, TouchPoint(300f, 600f), targetLabel = "Cell A1"),
+                reasoning = "Select empty cell",
+            ),
+            GameAutoPlayStep.ExecuteGesture(
+                GestureSpec(GestureType.TAP, TouchPoint(540f, 1600f), targetLabel = "Digit 5"),
+                reasoning = "Place solving digit",
+            ),
+            GameAutoPlayStep.Completed("Solved Sudoku puzzle in 2 moves."),
+        )
+
+        val outcome = mgr.solveGameOnScreen(
+            goal = "Let's solve the game present in screen",
+            maxSteps = 10,
+            planner = GamePlayPlanner { _, _, _, _, _, idx -> plan[idx] },
+        )
+
+        assertTrue(outcome.handled)
+        assertTrue(outcome.succeeded)
+        assertTrue(mgr.isEnabled())
+        assertEquals(2, mgr.state.value.autoPlayStepsCompleted)
+        assertEquals(2, backend.log.count { it.startsWith("tap(") })
+        // Only ONE final verified completion announcement (silent during moves)
+        assertEquals(1, voice.spoken.size)
+        assertTrue(voice.spoken.first().contains("Solved", ignoreCase = true))
+
+        // Repeated identical failures stop honestly instead of looping infinitely
+        val stuckBackend = FakeTouchBackend(cancelNextGesture = true)
+        val stuckMgr = GamingModeManager(
+            context = null,
+            backendProvider = { stuckBackend },
+            phoneProvider = { phone },
+            voiceControllerProvider = { VoiceRecorder().controller },
+        )
+        var calls = 0
+        val stuckOut = stuckMgr.solveGameOnScreen(
+            goal = "Beat this level",
+            maxSteps = 10,
+            planner = GamePlayPlanner { _, _, _, _, _, _ ->
+                calls++
+                stuckBackend.cancelNextGesture = true
+                GameAutoPlayStep.ExecuteGesture(
+                    GestureSpec(GestureType.TAP, TouchPoint(400f, 400f), targetLabel = "Stuck button"),
+                )
+            },
+        )
+        assertFalse(stuckOut.succeeded)
+        assertEquals(3, calls)
+    }
 }
+

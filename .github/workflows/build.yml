@@ -42,14 +42,25 @@ jobs:
 
           "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0"
 
+      - name: Restore cached debug keystore
+        id: cache_keystore
+        uses: actions/cache/restore@v4
+        with:
+          path: debug.keystore
+          key: stardive-debug-keystore-v1
+
       - name: Restore debug keystore
+        id: restore_keystore
         env:
           DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
           DEBUG_KEYSTORE_PASSWORD: ${{ secrets.DEBUG_KEYSTORE_PASSWORD }}
           DEBUG_KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS }}
+          CACHE_HIT: ${{ steps.cache_keystore.outputs.cache-hit }}
         run: |
+          set -euo pipefail
           STORE_PASS="${DEBUG_KEYSTORE_PASSWORD:-android}"
           KEY_ALIAS="${DEBUG_KEY_ALIAS:-androiddebugkey}"
+          GENERATED="false"
 
           if [ -n "$DEBUG_KEYSTORE_B64" ]; then
             echo "Restoring debug.keystore from DEBUG_KEYSTORE_B64 secret..."
@@ -57,15 +68,42 @@ jobs:
           elif [ -f debug.keystore.base64 ]; then
             echo "Restoring debug.keystore from repository debug.keystore.base64..."
             tr -d ' \t\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+          elif [ -f app/debug.keystore.base64 ]; then
+            echo "Restoring debug.keystore from app/debug.keystore.base64..."
+            tr -d ' \t\r\n' < app/debug.keystore.base64 | base64 -d > debug.keystore
+          elif [ -f debug.keystore ] && [ "$CACHE_HIT" != "true" ]; then
+            echo "Using existing repository debug.keystore..."
+          elif [ -f app/debug.keystore ]; then
+            echo "Copying app/debug.keystore to repository root debug.keystore..."
+            cp app/debug.keystore debug.keystore
+          elif [ -f debug.keystore ] && [ "$CACHE_HIT" = "true" ]; then
+            echo "::warning::Using debug.keystore restored from GitHub Actions cache (stardive-debug-keystore-v1). Add DEBUG_KEYSTORE_B64 secret or commit debug.keystore.base64 for permanent signing."
           else
-            echo "ERROR: Neither DEBUG_KEYSTORE_B64 secret nor debug.keystore.base64 was found."
-            echo "Refusing to generate a random debug keystore because it would break APK updates."
-            exit 1
+            echo "::warning::Neither DEBUG_KEYSTORE_B64 secret nor debug.keystore.base64 was found. Generating debug.keystore and saving it to GitHub Actions cache so future runs keep the same signature. Add DEBUG_KEYSTORE_B64 secret or push debug.keystore.base64 for permanent signing."
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass "$STORE_PASS" \
+              -alias "$KEY_ALIAS" \
+              -keypass "$STORE_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            GENERATED="true"
           fi
 
-          # Verify the restored keystore matches the credentials expected by signingConfigs.debugConfig
+          echo "generated=$GENERATED" >> "$GITHUB_OUTPUT"
+
+          # Verify the keystore matches the credentials expected by signingConfigs.debugConfig
           keytool -list -v -keystore debug.keystore -storepass "$STORE_PASS" -alias "$KEY_ALIAS" \
             | grep -E "Alias name:|Owner:|Valid from:|SHA1:|SHA256:"
+
+      - name: Save generated debug keystore to cache
+        if: steps.restore_keystore.outputs.generated == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: debug.keystore
+          key: stardive-debug-keystore-v1
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

@@ -189,9 +189,15 @@ object LivePhoneTools {
         - ADVANCED WAVY & CURVED CANVAS READING (`read_wavy_canvas`):
           * Automatically call `read_wavy_canvas` whenever the user says "Read this canvas", "Read the entire page", "What is written here?", "Extract all text", "Read this wavy text", or "Read the whole document".
           * It runs the multi-stage geometry detection, illumination/perspective/curved-baseline straightening, overlapping local-region multi-pass OCR, reading-order reconstruction, and verification pipeline — preserving `[unclear]` markers instead of guessing missing text.
-        - GAMING MODE & MULTI-TOUCH GESTURES (`gaming_gesture`):
-          * Use `gaming_gesture` for Gaming Mode activation/exit (`start_gaming_mode`, `stop_gaming_mode`) and precision multi-touch gestures: `long_press`, `double_tap`, `pinch_zoom_in`, `pinch_zoom_out`, `three_finger_screenshot`, `tap`, and `swipe`.
-          * Keep voice feedback short and announce success ONLY when the tool returns `verified=true`. Never claim a screenshot succeeded if the screen is protected.${if (neuralGuidance.isNotBlank()) "\n        - ${neuralGuidance.trim()}" else ""}${if (personalizationGuidance.isNotBlank()) "\n        - ${personalizationGuidance.trim()}" else ""}${if (replyLanguageGuidance.isNotBlank()) "\n        - ${replyLanguageGuidance.trim()}" else ""}
+        - AUTOMATIC GAME DETECTION & AUTONOMOUS GAMEPLAY (`gaming_gesture`):
+          * There is NO manual Gaming Mode toggle on the Home screen. Automatically detect games, puzzles, quizzes, board games, and levels whenever inspecting the screen.
+          * Whenever the user says "let's solve the game", "solve the game on screen", "complete the game", "finish this puzzle", "beat this level", or "play the complete game":
+            1. Call `read_screen(include_image=true)` immediately to visually understand the game rules, board, controls, objective, and current state.
+            2. Silently call `gaming_gesture(gesture="start_gaming_mode", label="...")` to enable fast multi-touch control.
+            3. Plan the solution and play step-by-step using `gaming_gesture` (`tap`, `double_tap`, `long_press`, `pinch_zoom_in`, `pinch_zoom_out`, `swipe`) with accurate normalized `(x, y)` coordinates in `0..1`.
+            4. After each move, re-read the screen with `read_screen(include_image=true)` to verify progress, adapt to the updated board/state, and never repeat stuck moves.
+            5. Keep voice SILENT during intermediate moves and announce ONE final verified result only after the game/level/puzzle shows completion (victory, solved, next level, stage clear) — or explain clearly if blocked/protected.
+          * Never claim a screenshot or move succeeded if the screen is protected or `verified=false`.${if (neuralGuidance.isNotBlank()) "\n        - ${neuralGuidance.trim()}" else ""}${if (personalizationGuidance.isNotBlank()) "\n        - ${personalizationGuidance.trim()}" else ""}${if (replyLanguageGuidance.isNotBlank()) "\n        - ${replyLanguageGuidance.trim()}" else ""}
     """.trimIndent()
     }
 
